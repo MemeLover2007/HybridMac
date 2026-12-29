@@ -189,10 +189,11 @@ pub(crate) struct MetalTexture {
     /// a look-up takes the mark off again.
     reset_orphan: AtomicBool,
     /// mac (`WINMAC_METAL_TARGET_EVICT`): the title's bytes it stands for from
-    /// `memory` on (0: none), and whether they have all ended since it was last
-    /// looked up (`super::ended`); a look-up takes the mark off again.
+    /// `memory` on (0: none), and the frame they had ended in when all of them
+    /// had (`super::ended`; 0: never). It went with them while that is later
+    /// than `last_used` ([`MetalTexture::gone_with_memory`]).
     bytes: usize,
-    memory_ended: AtomicBool,
+    memory_ended: AtomicU64,
     /// mac (`WINMAC_METAL_ALIAS_SHARE`): `(heap, placement, offset, tex_size)`.
     pool: Option<(Arc<super::poolheap::PoolHeap>, u64, u64, u64)>,
     /// mac (`WINMAC_METAL_ATOMIC_ROOM`): outside the pool, the heap it lies in alone, with room behind it. Let go after the
@@ -305,8 +306,9 @@ pub(crate) fn forget_at(memory: u64) {
 ///
 /// A target goes when, for [`TARGET_AGE`] frames, nothing looked it up, at
 /// this look no texture of the title's of its size stands at its memory
-/// (`crate::resource::texture_stands_at`), and nothing but the table holds
-/// it (no heap slot's view, no command list on its way). Its Metal objects
+/// (`crate::resource::texture_stands_at`), nothing but the table holds it
+/// (no command list on its way), and no entry of a heap names it
+/// (`crate::descriptor::metal::named_views`). Its Metal objects
 /// are released as any texture's are ([`MetalTexture`]'s drop). Should the
 /// title make a resource of that size there again later, it gets a new
 /// texture with nothing in it, as a new resource's contents are the
@@ -331,7 +333,10 @@ fn target_evict() -> bool {
     *ON.get_or_init(|| {
         let on = crate::switch::on("WINMAC_METAL_TARGET_EVICT");
         if on {
-            tracing::info!("WINMAC_METAL_TARGET_EVICT: a render target the title gave up at its frame reset is released");
+            tracing::info!(
+                "WINMAC_METAL_TARGET_EVICT: a render target the title gave up at its frame reset, or whose memory it has given back, is \
+                 released once nothing shows it"
+            );
         }
         on
     })
@@ -414,31 +419,18 @@ pub(crate) fn memory_ended(at: usize, len: usize) {
     }
 }
 
-/// Marks the targets all of whose memory has ended since the last look, and since they were last looked up. One in the
-/// alias pool's heap is left out: its memory is the heap's, which goes with the pool ([`evict_stale_pool`]).
+/// Notes on the targets all of whose memory has ended since the last look when that was. One in the alias pool's heap is
+/// left out: its memory is the heap's, which goes with the pool ([`evict_stale_pool`]).
 fn mark_ended() {
     let ended = super::ended::take();
     if ended.is_empty() {
         return;
     }
-    let gone = |t: &MetalTexture| {
-        t.target
-            && t.pool.is_none()
-            && !t.memory_ended.load(Ordering::Relaxed)
-            && ended.covers(t.memory, t.bytes, t.last_used.load(Ordering::Relaxed))
-    };
-    let keys: Vec<(MemoryKey, u64)> = {
-        let map = TEXTURES.read().unwrap_or_else(|e| e.into_inner());
-        map.iter().flatten().filter(|(_, t)| gone(t)).map(|(&k, _)| k).collect()
-    };
-    if keys.is_empty() {
-        return;
-    }
-    // A look-up holds this lock until it has noted its frame and taken the marks off: with it taken for writing, none
-    // is between the two.
-    let map = TEXTURES.write().unwrap_or_else(|e| e.into_inner());
-    for t in keys.iter().filter_map(|k| map.as_ref()?.get(k)).filter(|t| gone(t)) {
-        t.memory_ended.store(true, Ordering::Relaxed);
+    let map = TEXTURES.read().unwrap_or_else(|e| e.into_inner());
+    for t in map.iter().flat_map(|m| m.values()).filter(|t| t.target && t.pool.is_none()) {
+        if let Some(frame) = ended.since(t.memory, t.bytes) {
+            t.memory_ended.store(frame, Ordering::Relaxed);
+        }
     }
 }
 
@@ -447,16 +439,23 @@ fn in_frame_reset() -> bool {
     until != 0 && crate::frame::current() <= until
 }
 
+/// Frames without a use before a target may go, and between two looks for such: some ten seconds.
+const TARGET_AGE: u64 = 300;
+
 fn evict_dead_targets(frame: u64) {
-    if target_evict() {
-        super::targets::look(frame);
-        let_dead_targets_go(frame);
+    static LOOKED: AtomicU64 = AtomicU64::new(0);
+    if !target_evict() {
+        return;
+    }
+    super::targets::look(frame);
+    if frame.saturating_sub(LOOKED.load(Ordering::Relaxed)) >= TARGET_AGE {
+        LOOKED.store(frame, Ordering::Relaxed);
+        let_dead_targets_go(frame, crate::descriptor::metal::named_views);
     }
 }
 
-fn let_dead_targets_go(frame: u64) {
-    /// Frames without a look-up before a target may go: some ten seconds.
-    const TARGET_AGE: u64 = 300;
+/// `named`: which of some texture view ids an entry of a heap names.
+fn let_dead_targets_go(frame: u64, named: impl Fn(&[u64]) -> std::collections::HashSet<u64>) {
     mark_reset_orphans();
     mark_ended();
     // The old ones first, without the liveness look: a frame's targets are looked up in that frame.
@@ -466,17 +465,17 @@ fn let_dead_targets_go(frame: u64) {
         m.iter()
             .filter(|(_, t)| {
                 t.target
-                    && (t.reset_orphan.load(Ordering::Relaxed) || t.memory_ended.load(Ordering::Relaxed))
+                    && (t.reset_orphan.load(Ordering::Relaxed) || t.gone_with_memory())
                     && frame.saturating_sub(t.last_used.load(Ordering::Relaxed)) >= TARGET_AGE
             })
-            .map(|(&k, t)| (k, t.memory, t.width, t.height, t.memory_ended.load(Ordering::Relaxed)))
+            .map(|(&k, t)| (k, t.memory, t.width, t.height, t.gone_with_memory()))
             .collect()
     };
     if old.is_empty() {
         return;
     }
     // What the title placed there and views without a resource went with the memory where that ended.
-    let dead: Vec<_> = old
+    let mut dead: Vec<_> = old
         .into_iter()
         .filter(|&(_, memory, width, height, ended)| match crate::resource::texture_stands_at(memory as u64, width, height) {
             crate::resource::Stands::Resource => false,
@@ -487,29 +486,42 @@ fn let_dead_targets_go(frame: u64) {
     if dead.is_empty() {
         return;
     }
+    // Not one a heap slot shows: its view is used frame after frame with no look-up, the slot does not hold it
+    // (`crate::descriptor::metal` holds the textures the title fills, and depth ones), and the GPU faults on an entry
+    // whose texture is gone (a session with one such target let go ended its next frames in two GPU address faults).
+    // An entry made from here on has asked for its texture first, which the look below sees.
+    let ids: Vec<Vec<u64>> = {
+        let map = TEXTURES.read().unwrap_or_else(|e| e.into_inner());
+        dead.iter().map(|(k, ..)| map.as_ref().and_then(|m| m.get(k)).map_or_else(Vec::new, |t| t.view_ids())).collect()
+    };
+    let named = named(&ids.concat());
+    let mut ids = ids.iter();
+    dead.retain(|_| ids.next().is_some_and(|ids| !ids.iter().any(|id| named.contains(id))));
+    let may_go = |t: &Arc<MetalTexture>| {
+        t.target
+            && super::ended::may_go(
+                t.reset_orphan.load(Ordering::Relaxed),
+                t.gone_with_memory(),
+                frame.saturating_sub(t.last_used.load(Ordering::Relaxed)),
+                TARGET_AGE,
+                Arc::strong_count(t),
+            )
+    };
     let mut evicted = Vec::new();
     {
         let mut map = TEXTURES.write().unwrap_or_else(|e| e.into_inner());
         let Some(m) = map.as_mut() else { return };
         for &(k, ..) in &dead {
-            // Not one looked up since the list was made (in use again), and not one anything else holds: a heap
-            // slot's view of it is used frame after frame with no look-up, and a look-up after it had left the
-            // table would make a second texture of the same memory beside the one the slot shows (a session with
-            // one such target let go ended its next frames in two GPU address faults). Under this lock nothing
-            // can take a new hold of it.
-            let still = m.get(&k).is_some_and(|t| {
-                t.target
-                    && super::ended::may_go(
-                        t.reset_orphan.load(Ordering::Relaxed),
-                        t.memory_ended.load(Ordering::Relaxed),
-                        frame.saturating_sub(t.last_used.load(Ordering::Relaxed)),
-                        TARGET_AGE,
-                        Arc::strong_count(t),
-                    )
-            });
-            if still && let Some(t) = m.remove(&k) {
-                t.evicted.store(true, Ordering::Release);
-                evicted.push((k, t));
+            // Not one asked for since the list was made (in use again), and not one anything else holds: a look-up after
+            // it had left the table would make a second texture of the same memory. Under this lock no look-up runs, but
+            // a kept view finds its texture without the table: it takes hold of it and then asks for this mark. With the
+            // mark set before the look, one of the two sees the other.
+            let Some(t) = m.get(&k) else { continue };
+            t.evicted.swap(true, Ordering::SeqCst);
+            if may_go(t) {
+                evicted.extend(m.remove(&k).map(|t| (k, t)));
+            } else {
+                t.evicted.store(false, Ordering::Release);
             }
         }
     }
@@ -569,8 +581,8 @@ pub(super) fn targets() -> Vec<super::targets::Target> {
             at: t.memory,
             bytes: t.bytes as u64,
             shape: [t.width, t.height, t.depth_or_layers, t.console_format],
-            ended: t.memory_ended.load(Ordering::Relaxed),
-            held: Arc::strong_count(t) > 1,
+            ended: t.gone_with_memory(),
+            ids: t.view_ids(),
         })
         .collect()
 }
@@ -2138,7 +2150,7 @@ fn bare() -> MetalTexture {
         evicted: AtomicBool::new(false),
         reset_orphan: AtomicBool::new(false),
         bytes: 0,
-        memory_ended: AtomicBool::new(false),
+        memory_ended: AtomicU64::new(0),
         pool: None,
         _apart: None,
         twin_diag_flags: AtomicU8::new(0),
@@ -2652,7 +2664,7 @@ fn make_as(memory: usize, desc: &ResourceDesc, more: u64, want: Option<u32>, car
         evicted: AtomicBool::new(false),
         reset_orphan: AtomicBool::new(false),
         bytes: if target { crate::resource::texture_bytes(desc) } else { 0 },
-        memory_ended: AtomicBool::new(false),
+        memory_ended: AtomicU64::new(0),
         pool,
         _apart: apart,
         twin_diag_flags: AtomicU8::new(0),
@@ -3171,18 +3183,33 @@ impl MetalTexture {
         self.evicted.load(Ordering::Acquire)
     }
 
-    /// A look-up gave it to a resource of the title's: neither a frame reset's old target nor one whose memory ended.
+    /// A look-up gave it to a resource of the title's: it is no frame reset's old target.
     fn asked_for_again(&self) {
-        for gone in [&self.reset_orphan, &self.memory_ended] {
-            if self.target && gone.load(Ordering::Relaxed) {
-                gone.store(false, Ordering::Relaxed);
-            }
+        if self.target && self.reset_orphan.load(Ordering::Relaxed) {
+            self.reset_orphan.store(false, Ordering::Relaxed);
         }
+    }
+
+    /// Whether the title's memory under it ended after its last use, and what it held with it (`super::ended`). Every use
+    /// says it is not so by its frame: a look-up's and a kept view's ([`MetalTexture::touch`]).
+    fn gone_with_memory(&self) -> bool {
+        super::ended::gone(self.memory_ended.load(Ordering::Relaxed), self.last_used.load(Ordering::Relaxed))
+    }
+
+    /// The ids a heap entry may name it by: its own, its views' and its writable planes'.
+    fn view_ids(&self) -> Vec<u64> {
+        let mut ids = vec![self.resource_id];
+        ids.extend(self.views.read().unwrap_or_else(|e| e.into_inner()).values().map(|view| view.resource_id));
+        for twin in self.twin.get().into_iter().flatten() {
+            ids.extend(twin.planes.iter().flat_map(|plane| plane.view_ids()));
+        }
+        ids.retain(|&id| id != 0);
+        ids
     }
 
     /// A slot names it in frame `frame` (as [`add_slot`] notes).
     pub(crate) fn touch(&self, frame: u64) {
-        if self.last_used.load(Ordering::Relaxed) != frame {
+        if self.last_used.load(Ordering::Relaxed) < frame {
             self.last_used.store(frame, Ordering::Relaxed);
         }
     }
@@ -4154,7 +4181,7 @@ impl MetalTexture {
                         evicted: AtomicBool::new(false),
                         reset_orphan: AtomicBool::new(false),
                         bytes: 0,
-                        memory_ended: AtomicBool::new(false),
+                        memory_ended: AtomicU64::new(0),
                         pool: None,
                         _apart: apart,
                         twin_diag_flags: AtomicU8::new(0),
@@ -5186,40 +5213,54 @@ mod tests {
         keys.iter().for_each(|key| drop(map.remove(key)));
     }
 
-    /// Without Metal: of four targets the title has done with, the one whose memory ended goes. The one whose memory
-    /// stands, the one looked up again since and the one a heap slot shows stay, the last until the slot lets go.
+    /// Without Metal: of the targets the title has done with, those go whose memory ended. One whose memory stands stays, one
+    /// a kept view gave to a slot since (no look-up says so), one that is given to a slot while the heaps are looked at,
+    /// and those an entry of a heap names or a list holds, until none does.
     #[test]
     fn a_target_goes_with_the_titles_memory_under_it_and_not_before() {
         const MIB: usize = 1 << 20;
+        const ALL: [usize; 7] = [0, 1, 2, 3, 4, 5, 6];
+        let _alone = super::super::ended::ALONE.lock().unwrap_or_else(|e| e.into_inner());
         let at = |i: usize| 0x5000_0000_0000 + i * MIB;
         let desc = of_shape(TEXTURE_2D, 28, 1, 1, 1, RENDER_TARGET);
         let key = |i: usize| (crate::resource::memory_key(at(i) as u64, &desc).expect("a texture's memory"), 0u64);
         let there = |i: usize| TEXTURES.read().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|m| m.contains_key(&key(i)));
-        let target = |i: usize, last: u64| {
+        let made = ALL.map(|i| {
             let mut t = bare();
-            (t.target, t.memory, t.bytes, t.last_used) = (true, at(i), MIB, AtomicU64::new(last));
+            (t.target, t.memory, t.bytes, t.last_used, t.resource_id) = (true, at(i), MIB, AtomicU64::new(40), 100 + i as u64);
             Arc::new(t)
-        };
-        let made = [target(0, 40), target(1, 40), target(2, 60), target(3, 40)];
-        let slot = made[3].clone();
-        {
-            let mut map = TEXTURES.write().unwrap_or_else(|e| e.into_inner());
-            map.get_or_insert_with(HashMap::new).extend(made.into_iter().enumerate().map(|(i, t)| (key(i), t)));
-        }
-        let_dead_targets_go(1000);
-        assert_eq!([0, 1, 2, 3].map(there), [true; 4], "nothing goes for its age alone");
-        for i in [0, 2, 3] {
+        });
+        let [_, _, kept, _, viewed, list, given] = &made;
+        let (kept, list, given) = (Arc::downgrade(kept), list.clone(), Arc::downgrade(given));
+        viewed.views.write().expect("its views").insert((0, 0, 0, 1, 0, 1, 0), Object { handle: 0, resource_id: 77 });
+        TEXTURES
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_insert_with(HashMap::new)
+            .extend(made.into_iter().enumerate().map(|(i, t)| (key(i), t)));
+
+        let none = |_: &[u64]| std::collections::HashSet::new();
+        let_dead_targets_go(1000, none);
+        assert_eq!(ALL.map(there), [true; 7], "nothing goes for its age alone");
+        for i in [0, 2, 3, 4, 5, 6] {
             super::super::ended::note(at(i), MIB, 50);
         }
-        let_dead_targets_go(60 + 299);
-        assert_eq!([0, 1, 2, 3].map(there), [false, true, true, true]);
-        let_dead_targets_go(1000);
-        assert_eq!([1, 2, 3].map(there), [true; 3]);
-        drop(slot);
-        let_dead_targets_go(1000);
-        assert_eq!([1, 2, 3].map(there), [true, true, false]);
+        let_dead_targets_go(40 + 299, none);
+        assert_eq!(ALL.map(there), [true; 7], "used a moment ago");
+        kept.upgrade().expect("in the table").touch(60);
+        let_dead_targets_go(1000, |ids| {
+            given.upgrade().expect("in the table").touch(1000);
+            ids.iter().copied().filter(|&id| id == 103 || id == 77).collect()
+        });
+        assert_eq!(ALL.map(there), [false, true, true, true, true, true, true]);
+        assert!(!given.upgrade().expect("in the table").is_evicted(), "a kept view goes on finding one that stays");
+        drop(list);
+        let_dead_targets_go(1000, none);
+        assert_eq!(ALL.map(there), [false, true, true, false, false, false, true]);
+        let_dead_targets_go(9999, none);
+        assert_eq!(ALL.map(there), [false, true, true, false, false, false, true], "what was used after the end stays for good");
         let mut map = TEXTURES.write().unwrap_or_else(|e| e.into_inner());
-        [1, 2].iter().for_each(|&i| drop(map.as_mut().expect("the table").remove(&key(i))));
+        ALL.iter().for_each(|&i| drop(map.as_mut().expect("the table").remove(&key(i))));
     }
 
     /// The zero-page comparison gives what the full

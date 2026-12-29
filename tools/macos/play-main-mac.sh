@@ -212,9 +212,10 @@ if [ "${WINMAC_GPU:-}" = metal ]; then
   # saves: MetalFX upscaler, frame generation, window scaling and frame-rate counter, changed while it runs. With nothing
   # set in the file it changes nothing. 0 turns it off.
   d WINMAC_SETTINGS_MENU 1
-  # A render target the title gave up at its frame reset is released once nothing has looked it up for 300 frames, no
-  # texture of its size stands at its memory and nothing else holds it. Without it targets from before a reset (a
-  # settings change that "resets") stay beside the new ones: render-target heaps 1.76 -> 3.1 GiB at each reset. 0 turns it off.
+  # A render target the title gave up at its frame reset, or whose memory it has given back, is released once nothing has
+  # asked for it for 300 frames, no texture of its size stands at its memory, no heap slot shows it and nothing else holds
+  # it. Without it targets from before a reset (a settings change that "resets") stay beside the new ones: render-target
+  # heaps 1.76 -> 3.1 GiB at each reset. 0 turns it off.
   d WINMAC_METAL_TARGET_EVICT 1
   # Frame interpolation gets mended motion vectors (placeholder vectors filled from the nearest-depth neighbour, moving
   # edges widened by a pixel) and the title's own camera (near 0.15, far 10000, 38 degrees) in place of a fixed 0.1,

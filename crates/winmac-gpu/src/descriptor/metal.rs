@@ -3094,6 +3094,37 @@ pub(crate) fn watch_entries(fine: &dyn Fn(u64) -> bool) -> u64 {
     asked
 }
 
+/// Which of the texture views `ids` an entry of a live view heap names, or one that waits to be written by the GPU
+/// ([`take_late`]). Only the entries say what a slot shows of a texture the GPU writes: the slot does not hold it
+/// (`texture_entry_of`), and is not looked at again while its record stays the same. A slot that is given another view while
+/// this looks is one of the two; whoever gives it one has asked for the texture in that frame.
+pub(crate) fn named_views(ids: &[u64]) -> HashSet<u64> {
+    let mut named = HashSet::new();
+    if ids.is_empty() {
+        return named;
+    }
+    let ids = crate::metal::ended::Ids::of(ids);
+    {
+        let late = LATE.lock().unwrap_or_else(|e| e.into_inner());
+        named.extend(late.iter().map(|(_, _, entry, _)| entry.view).filter(|&view| ids.has(view)));
+    }
+    let live: Vec<Arc<MetalHeap>> = LIVE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map_or_else(Vec::new, |live| live.values().filter_map(Weak::upgrade).collect());
+    for heap in live.iter().filter(|h| !h.sampler) {
+        for i in 0..heap.count as usize {
+            // SAFETY: the heap has `count` entries as long as it lives; an id is one aligned word.
+            let view = unsafe { (*std::ptr::addr_of!((*heap.entries.add(i)).view).cast::<AtomicU64>()).load(Ordering::Acquire) };
+            if ids.has(view) {
+                named.insert(view);
+            }
+        }
+    }
+    named
+}
+
 /// Live heap twins by pinned `Arc::as_ptr` address (`Weak` so upgrading is
 /// memory-safe and a moved stack value can never be registered).
 static LIVE: Mutex<Option<HashMap<usize, Weak<MetalHeap>>>> = Mutex::new(None);
@@ -7477,6 +7508,43 @@ mod tests {
         drop(h);
         let late = LATE.lock().unwrap_or_else(|e| e.into_inner());
         assert!(!late.iter().any(|e| e.0 == at), "no entry is left for a heap made at its address");
+    }
+
+    /// What lets the textures the GPU writes go asks the entries, as no slot holds such a texture.
+    #[test]
+    fn the_entries_say_which_textures_they_name() {
+        let name = "the_entries_say_which_textures_they_name";
+        let (Some(h), Some(samplers)) = (MetalHeap::new(false, 2048), MetalHeap::new(true, 8)) else {
+            println!("SKIPPED {name}: no Metal bridge");
+            return;
+        };
+        // No texture of Metal's has such an id.
+        let id = |n: u64| (0x7E57 << 48) + n;
+        let names = |n: u64| Entry { view: id(n), ..Entry::default() };
+        let named = || {
+            let found = named_views(&[1, 2, 3, 4, 5].map(id));
+            [1, 2, 3, 4, 5].map(|n| found.contains(&id(n)))
+        };
+        // Another test may hold the heap for a moment, or have its submission write a late entry.
+        let settles = |want: [bool; 5]| {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while named() != want && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            assert_eq!(named(), want);
+        };
+        h.set(0, names(1), false, None);
+        h.set(2047, names(2), false, None);
+        h.set(7, names(9), false, None);
+        samplers.set(3, names(4), false, None);
+        settles([true, true, false, false, false]);
+        h.set(0, Entry::default(), false, None);
+        settles([false, true, false, false, false]);
+        h.set(5, names(3), true, None);
+        settles([false, true, true, false, false]);
+        drop(h);
+        settles([false; 5]);
+        assert!(named_views(&[]).is_empty());
     }
 
     #[test]

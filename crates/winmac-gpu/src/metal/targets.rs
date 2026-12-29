@@ -1,6 +1,7 @@
 //! mac: once a minute, what the textures the GPU writes take outside the alias pool, and which of them grow. They are
-//! what fills the render-target heaps, and one the title has done with goes only when its memory does (`super::ended`):
-//! the line says how many wait for that, so that a player's report tells whether something is left that never goes.
+//! what fills the render-target heaps, and one the title has done with goes only when its memory does and no entry of a
+//! heap names it any more (`super::ended`): the line says how many wait for which, so that a player's report tells whether
+//! something is left that never goes.
 //!
 //! Bytes are the title's for each texture, which is about what Metal takes for it too.
 
@@ -38,26 +39,30 @@ pub(super) fn let_go(n: u64, bytes: u64) {
 struct Look {
     all: Many,
     /// No resource of the title's of its size stands there any more; of those, how many have another texture begin in
-    /// their memory, how many a heap slot still shows, and how many lie in memory that ended.
+    /// their memory, and how many a heap slot still shows.
     left: Many,
     under: Many,
-    held: Many,
+    shown: Many,
+    /// They lie in memory that ended; of those, how many a heap slot still shows, which alone keeps them.
     ended: Many,
+    kept: Many,
     /// Placed by the title and viewed without a resource.
     placed: Many,
     shapes: BTreeMap<Shape, Many>,
 }
 
 impl Look {
-    fn count(&mut self, t: &Target, stands: Stands, under: bool) {
+    /// `under`: another texture begins in its memory. `shown`: a heap slot shows it.
+    fn count(&mut self, t: &Target, stands: Stands, under: bool, shown: bool) {
         let left = stands == Stands::Nothing;
         add(&mut self.all, t.bytes);
         add(self.shapes.entry(t.shape).or_default(), t.bytes);
         for (many, is) in [
             (&mut self.left, left),
             (&mut self.under, left && under),
-            (&mut self.held, left && t.held),
+            (&mut self.shown, left && shown),
             (&mut self.ended, t.ended),
+            (&mut self.kept, t.ended && shown),
             (&mut self.placed, stands == Stands::Placed),
         ] {
             if is {
@@ -90,13 +95,14 @@ impl Look {
             .collect();
         format!(
             "metal targets: {} outside the alias pool; the title has done with {}, of these {} under another texture and {} still \
-             shown by a heap slot; {} lie in memory that ended, {} were placed without a resource; let go since the start {}; \
-             grown since minute {FIRST}: {}",
+             shown by a heap slot; {} lie in memory that ended, of these {} still shown; {} were placed without a resource; let go \
+             since the start {}; grown since minute {FIRST}: {}",
             say(self.all),
             say(self.left),
             say(self.under),
-            say(self.held),
+            say(self.shown),
             say(self.ended),
+            say(self.kept),
             say(self.placed),
             say(gone),
             if grown.is_empty() { "none".to_string() } else { grown.join(", ") },
@@ -123,10 +129,19 @@ pub(super) fn look(frame: u64) {
     said.at = now;
     said.looks += 1;
     let mut look = Look::default();
-    // A list first: the table's lock is not held while the title's resources are asked.
-    for t in super::texture::targets() {
-        let stands = crate::resource::texture_stands_at(t.at as u64, t.shape[0], t.shape[1]);
-        look.count(&t, stands, crate::resource::texture_begins_in(t.at, t.bytes as usize));
+    // A list first: the table's lock is not held while the title's resources and the heaps are asked.
+    let targets: Vec<(Target, Stands)> = super::texture::targets()
+        .into_iter()
+        .map(|t| {
+            let stands = crate::resource::texture_stands_at(t.at as u64, t.shape[0], t.shape[1]);
+            (t, stands)
+        })
+        .collect();
+    let asked = targets.iter().filter(|(t, stands)| t.ended || *stands == Stands::Nothing);
+    let named = crate::descriptor::metal::named_views(&asked.flat_map(|(t, _)| t.ids.iter().copied()).collect::<Vec<u64>>());
+    for (t, stands) in &targets {
+        let under = crate::resource::texture_begins_in(t.at, t.bytes as usize);
+        look.count(t, *stands, under, t.ids.iter().any(|id| named.contains(id)));
     }
     if said.looks <= FIRST {
         said.first = look.clone();
@@ -140,7 +155,8 @@ pub(super) struct Target {
     pub(super) bytes: u64,
     pub(super) shape: [u32; 4],
     pub(super) ended: bool,
-    pub(super) held: bool,
+    /// What an entry of a heap may name it by.
+    pub(super) ids: Vec<u64>,
 }
 
 #[cfg(test)]
@@ -149,34 +165,35 @@ mod tests {
 
     const MIB: u64 = 1 << 20;
 
-    fn target(side: u32, layers: u32, bytes: u64, ended: bool, held: bool) -> Target {
-        Target { at: 0, bytes, shape: [side, side, layers, 28], ended, held }
+    fn target(side: u32, layers: u32, bytes: u64, ended: bool) -> Target {
+        Target { at: 0, bytes, shape: [side, side, layers, 28], ended, ids: Vec::new() }
     }
 
     #[test]
     fn the_line_names_the_shape_that_grew_the_most() {
         let mut first = Look::default();
-        first.count(&target(1024, 1, 4 * MIB, false, true), Stands::Resource, true);
-        first.count(&target(64, 6, MIB, false, true), Stands::Placed, true);
+        first.count(&target(1024, 1, 4 * MIB, false), Stands::Resource, true, true);
+        first.count(&target(64, 6, MIB, false), Stands::Placed, true, true);
         let mut later = first.clone();
         for i in 0..3 {
-            later.count(&target(1024, 1, 4 * MIB, false, i == 0), Stands::Nothing, true);
+            later.count(&target(1024, 1, 4 * MIB, false), Stands::Nothing, true, i == 0);
         }
-        later.count(&target(256, 1, MIB, true, false), Stands::Nothing, false);
-        assert_eq!(later.grown(&first), vec![([1024, 1024, 1, 28], 3, 12 * MIB), ([256, 256, 1, 28], 1, MIB)]);
+        later.count(&target(256, 1, MIB, true), Stands::Nothing, false, false);
+        later.count(&target(256, 1, MIB, true), Stands::Placed, false, true);
+        assert_eq!(later.grown(&first), vec![([1024, 1024, 1, 28], 3, 12 * MIB), ([256, 256, 1, 28], 2, 2 * MIB)]);
         let line = later.line(&first, [2, 8 * MIB]);
-        assert!(line.starts_with("metal targets: 6 (18 MiB) outside the alias pool; the title has done with 4 (13 MiB)"), "{line}");
-        assert!(line.contains("of these 3 (12 MiB) under another texture and 1 (4 MiB) still shown by a heap slot; 1 (1 MiB) lie"), "{line}");
-        assert!(line.contains("1 (1 MiB) were placed without a resource"), "{line}");
+        assert!(line.starts_with("metal targets: 7 (19 MiB) outside the alias pool; the title has done with 4 (13 MiB)"), "{line}");
+        assert!(line.contains("of these 3 (12 MiB) under another texture and 1 (4 MiB) still shown by a heap slot;"), "{line}");
+        assert!(line.contains("; 2 (2 MiB) lie in memory that ended, of these 1 (1 MiB) still shown; 2 (2 MiB) were placed"), "{line}");
         assert!(line.contains("let go since the start 2 (8 MiB)"), "{line}");
-        assert!(line.ends_with("grown since minute 3: 1024x1024x1 f28 +3 (+12 MiB), 256x256x1 f28 +1 (+1 MiB)"), "{line}");
+        assert!(line.ends_with("grown since minute 3: 1024x1024x1 f28 +3 (+12 MiB), 256x256x1 f28 +2 (+2 MiB)"), "{line}");
         assert!(first.line(&first, [0, 0]).ends_with("grown since minute 3: none"));
     }
 
     #[test]
     fn what_shrank_did_not_grow() {
         let mut first = Look::default();
-        first.count(&target(512, 1, MIB, false, false), Stands::Resource, false);
+        first.count(&target(512, 1, MIB, false), Stands::Resource, false, false);
         assert!(Look::default().grown(&first).is_empty());
     }
 }

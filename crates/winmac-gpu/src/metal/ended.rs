@@ -13,9 +13,13 @@
 //! - memory the title gives back to the system (`VirtualFree`), not the pages it only shows elsewhere from now on,
 //! - the memory of a committed resource or of a heap, which goes with the object.
 //!
-//! A target goes when all of its bytes ended after it was last looked up ([`Ended::covers`]), and by the rules there were
-//! before: nothing has looked it up for a while, no resource of its size stands there, and nothing holds it, no heap slot
-//! and no list. Its Metal objects are released once the GPU has run the work that names them (`super::memory::bury`).
+//! A target goes when all of its bytes ended after it was last asked for ([`Ended::since`]: a look-up, or a kept view that
+//! was given to a heap slot), and by the rules there were before: nothing has asked for it for a while, no resource of its
+//! size stands there, and no list holds it. And no heap slot names it. A slot holds the textures the title fills, not
+//! those the GPU writes, and a slot whose record stays the same is not looked at again: memory that ends and is handed out
+//! again for the same texture has the slot go on naming the one there was, and the GPU faults on an entry whose texture is
+//! gone. So the entries of the heaps themselves are asked (`crate::descriptor::metal::named_views`). Its Metal objects are
+//! released once the GPU has run the work that names them (`super::memory::bury`).
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -78,36 +82,82 @@ impl Ended {
         self.0.is_empty()
     }
 
-    /// Whether every byte of `[at, at + len)` ended in a later frame than `last`, the one its texture was last looked up
-    /// in. In the same frame is not later: the look-up may have been for a new resource in the memory handed out again.
-    pub(crate) fn covers(&self, at: usize, len: usize, last: u64) -> bool {
-        let Some(end) = at.checked_add(len).filter(|_| at != 0 && len != 0) else { return false };
-        let mut reached = match self.0.range(..=at).next_back() {
-            Some((_, &(stop, frame))) if stop > at && frame > last => stop,
-            _ => return false,
-        };
+    /// The frame since which some of `[at, at + len)` is gone, if every byte of it ended: the earliest its pieces ended
+    /// in. A texture there went with its memory if that is a later frame than it was last asked for in ([`gone`]).
+    pub(crate) fn since(&self, at: usize, len: usize) -> Option<u64> {
+        let end = at.checked_add(len).filter(|_| at != 0 && len != 0)?;
+        let (_, &(mut reached, mut since)) = self.0.range(..=at).next_back().filter(|(_, piece)| piece.0 > at)?;
         while reached < end {
-            match self.0.get(&reached) {
-                Some(&(stop, frame)) if frame > last => reached = stop,
-                _ => return false,
-            }
+            let &(stop, frame) = self.0.get(&reached)?;
+            (reached, since) = (stop, since.min(frame));
         }
-        true
+        Some(since)
     }
 }
 
+/// Whether memory that ended in frame `ended` (0: it did not) took a texture with it that was last asked for in frame
+/// `last`. In the same frame it did not: that may have been for a new resource in the memory handed out again. Any later use
+/// says so by its frame alone, wherever it comes from.
+pub(crate) fn gone(ended: u64, last: u64) -> bool {
+    ended > last
+}
+
 /// Whether a target may go: the title gave it up at a frame reset (`orphan`) or the memory under it has ended (`ended`),
-/// nothing has looked it up for `least` frames, and its table holds it alone (`holders`: a heap slot's view or a list on
-/// its way holds it too). That no resource of its size stands at its place is asked apart.
+/// nothing has asked for it for `least` frames, and its table holds it alone (`holders`: a depth texture's heap slot or a
+/// list on its way holds it too). That no resource of its size stands at its place and no heap slot names it is asked apart.
 pub(crate) fn may_go(orphan: bool, ended: bool, idle: u64, least: u64, holders: usize) -> bool {
     (orphan || ended) && idle >= least && holders == 1
 }
+
+/// Texture view ids to look for among those the heaps' entries name: a heap has a million of them and hardly one is
+/// looked for, so a table of bits says no before the list is asked.
+pub(crate) struct Ids {
+    sorted: Vec<u64>,
+    bits: Vec<u64>,
+}
+
+impl Ids {
+    const BITS: u32 = 16;
+
+    pub(crate) fn of(ids: &[u64]) -> Ids {
+        let mut sorted = ids.to_vec();
+        sorted.sort_unstable();
+        let mut bits = vec![0; 1 << (Self::BITS - 6)];
+        for &id in &sorted {
+            let bit = Self::bit(id);
+            bits[bit >> 6] |= 1u64 << (bit & 63);
+        }
+        Ids { sorted, bits }
+    }
+
+    #[inline]
+    fn bit(id: u64) -> usize {
+        (id.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (64 - Self::BITS)) as usize
+    }
+
+    #[inline]
+    pub(crate) fn has(&self, id: u64) -> bool {
+        let bit = Self::bit(id);
+        self.bits[bit >> 6] & (1u64 << (bit & 63)) != 0 && self.sorted.binary_search(&id).is_ok()
+    }
+}
+
+/// Held by a test that tells and takes: what is told is the whole process's.
+#[cfg(test)]
+pub(crate) static ALONE: Mutex<()> = Mutex::new(());
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const MIB: usize = 1 << 20;
+
+    impl Ended {
+        /// Whether a texture of `[at, at + len)` that was last asked for in frame `last` went with its memory.
+        fn covers(&self, at: usize, len: usize, last: u64) -> bool {
+            self.since(at, len).is_some_and(|frame| gone(frame, last))
+        }
+    }
 
     #[test]
     fn a_target_goes_only_with_all_of_its_memory_and_only_if_that_ended_after_its_last_use() {
@@ -150,6 +200,16 @@ mod tests {
         assert!(ended.covers(at, 4 * MIB, 29));
     }
 
+    /// What says that it is in use again is the frame of that use, not a mark that every way of using it had to take off.
+    #[test]
+    fn a_later_use_counts_whatever_way_it_came() {
+        let at = 0x100 * MIB;
+        let ended = Ended::of(vec![(at, at + MIB, 50), (at + MIB, at + 2 * MIB, 40)]).since(at, 2 * MIB);
+        assert_eq!(ended, Some(40), "since some of it is gone");
+        assert!(gone(40, 39) && !gone(40, 40) && !gone(40, 41));
+        assert!(!gone(0, 0), "one whose memory never ended");
+    }
+
     /// Against a byte by byte count, over many ranges in no order.
     #[test]
     fn the_pieces_say_what_a_table_of_every_unit_says() {
@@ -178,8 +238,28 @@ mod tests {
         }
     }
 
+    /// Metal's ids are small numbers near each other or addresses: both kinds, and one that is asked for twice.
+    #[test]
+    fn the_ids_looked_for_are_found_and_no_others() {
+        let mut seed = 7u64;
+        let mut next = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            seed >> 20
+        };
+        let near: Vec<u64> = (1..2000).filter(|_| next() % 3 == 0).collect();
+        let far: Vec<u64> = (0..300).map(|_| next()).collect();
+        for ids in [near.clone(), far.clone(), [near, far].concat(), vec![5, 5], Vec::new()] {
+            let looked = Ids::of(&ids);
+            assert!(ids.iter().all(|&id| looked.has(id)));
+            for id in (0..5000).chain((0..5000).map(|_| next())) {
+                assert_eq!(looked.has(id), ids.contains(&id), "{id:#x}");
+            }
+        }
+    }
+
     #[test]
     fn what_is_told_is_taken_once_and_small_pieces_are_not_kept() {
+        let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
         note(0x1000_0000, LEAST - 1, 3);
         note(0, MIB, 3);
         note(usize::MAX - 5, MIB, 3);
@@ -193,7 +273,7 @@ mod tests {
     fn a_target_in_use_or_held_stays() {
         assert!(may_go(false, true, 300, 300, 1) && may_go(true, false, 300, 300, 1));
         assert!(!may_go(false, false, 9999, 300, 1), "its memory still stands: it may be asked for again");
-        assert!(!may_go(true, true, 299, 300, 1), "looked up a moment ago");
-        assert!(!may_go(true, true, 300, 300, 2), "a heap slot or a list holds it");
+        assert!(!may_go(true, true, 299, 300, 1), "asked for a moment ago");
+        assert!(!may_go(true, true, 300, 300, 2), "a list or a depth texture's slot holds it");
     }
 }

@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 @MainActor @Observable
 final class Starter {
     enum Work: Equatable { case none, starting, playing(since: Date), shaders, updating, setup }
-    struct Notice: Identifiable { let id = UUID(); let title, text: String; var unsaved: String?; var setup = false }
+    struct Notice: Identifiable { let id = UUID(); let title, text: String; var unsaved: String?; var setup = false; var photo: URL? }
 
     private(set) var core: Core?
     let installer: Installer
@@ -22,7 +22,8 @@ final class Starter {
     private(set) var checking = false               // the core looks for updates, or for versions to go back to
     private(set) var uploads = false                // may logs go to the own private repo?
     var page = PageName.game { didSet { showingKeys = false } }     // the open tab. It is not kept: the window opens with the game
-    var openLog: SessionLog? { didSet { if openLog == nil { trouble = nil } } }
+    var openLog: SessionLog? { didSet { if openLog == nil { (trouble, photos) = (nil, nil) } } }
+    private(set) var photos: Notice?                // the photos of this session, until somebody has read of them: with its log, or by themselves
     private(set) var trouble: Notice?               // what went wrong in the session whose log is open. It stands on top of that log
     var notice: Notice?
     var importing: SaveImport?                      // the sheet "Import a save" is open
@@ -50,8 +51,8 @@ final class Starter {
     init(core: Core?, installer: Installer = Installer()) { (self.core, self.installer, drawn) = (core, installer, false) }
 
     /// For pictures of the window in every state (pruefen/Picture.swift).
-    init(status: Status?, shaders: Shaders?, work: Work = .none, messages: [Message] = [], progress: Message? = nil, update: Message? = nil, trouble: Notice? = nil, installer: Installer = Installer()) {
-        (core, self.installer, self.trouble, drawn) = (nil, installer, trouble, true)
+    init(status: Status?, shaders: Shaders?, work: Work = .none, messages: [Message] = [], progress: Message? = nil, update: Message? = nil, trouble: Notice? = nil, photos: Notice? = nil, installer: Installer = Installer()) {
+        (core, self.installer, self.trouble, self.photos, drawn) = (nil, installer, trouble, photos, true)
         (self.status, self.shaders, self.work, self.messages, self.progress, self.update) = (status, shaders, work, messages, progress, update)
     }
 
@@ -210,6 +211,7 @@ final class Starter {
         guard popup == nil, !mustPrepare else { return }        // nothing starts under a popup or before "Make native", whatever key got here
         Task {
             saving?.cancel()
+            photos = nil
             await save()
             await perform(.starting, .starter, ["start"] + more + ["--for-app"]) { [self] message in
                 switch message.art {
@@ -217,12 +219,14 @@ final class Starter {
                 case "hang": wait(with: Notice(title: "Please restart your Mac", text: message.text ?? ""), now: message.now == true)
                 case "end" where message.code != 0: wait(with: Notice(title: "The game did not end normally", text: message.text ?? ""))
                 case "dropout": wait(with: Notice(title: "The graphics chip dropped out", text: message.text ?? ""))
+                case "photos": photos = message.photo.map { Notice(title: message.title ?? "", text: message.text ?? "", photo: URL(filePath: $0)) }
                 case "log": finish(message)
                 default: break
                 }
             }
             sayWhatWaits()
             waiting = nil
+            if notice == nil, openLog == nil { (notice, photos) = (photos, nil) }
         }
     }
 

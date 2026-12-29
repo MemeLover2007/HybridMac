@@ -54,7 +54,7 @@ FUER_APP = False    # die App bekommt jede Meldung als JSON-Zeile
 
 
 def sagen(text, art='text', **mehr):
-    """Eine Meldung für den Menschen. art: text, step, note, running, hang, end, log, error."""
+    """Eine Meldung für den Menschen. art: text, step, note, running, hang, end, log, photos, error."""
     try:
         if FUER_APP:
             print(json.dumps(dict(mehr, art=art, text=text.strip()), ensure_ascii=False), flush=True)

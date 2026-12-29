@@ -9,7 +9,7 @@ struct Trouble: LocalizedError {
     var errorDescription: String? { text }
 }
 
-/// One line the core prints while it works. `art` is its kind: text, step, note, running, hang, end, log, progress,
+/// One line the core prints while it works. `art` is its kind: text, step, note, running, hang, end, log, photos, progress,
 /// question, confirm, done, paused, error, and from Setup plan, you, waiting. Update checks answer with the fields from `state` on.
 struct Message: Decodable, Sendable, Identifiable {
     let id = UUID()
@@ -37,11 +37,12 @@ struct Message: Decodable, Sendable, Identifiable {
     var posten: [Download]? // what a question about downloads is about
     var protokoll: String?  // the file with the whole output of what failed
     var datei: String?      // the name of a file that is not Apple's toolkit
+    var photo: String?      // the last photo of this session from the game's photo mode
 
     struct Part: Decodable, Sendable { let id, text: String }
 
     enum CodingKeys: String, CodingKey {
-        case art, text, code, log, offer, now, fertig, gesamt, rest_s, state, subjects, newest, installed, title, yes, no, setup, must, teil, teile, posten, protokoll, datei
+        case art, text, code, log, offer, now, fertig, gesamt, rest_s, state, subjects, newest, installed, title, yes, no, setup, must, teil, teile, posten, protokoll, datei, photo
         case version = "id"
     }
 }

@@ -66,6 +66,7 @@ struct MainWindow: View {
                presenting: starter.notice) { notice in
             if let session = notice.unsaved { Button("Save log") { starter.saveLog(of: session) } }
             if notice.setup { Button("Run Setup", action: starter.runSetup) }
+            if let photo = notice.photo { Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([photo]) } }
             Button("OK", role: .cancel) {}
         } message: { Text($0.text) }
         .confirmationDialog("Switch to the new version now?", isPresented: Binding { starter.switchTo != nil } set: { if !$0 { starter.switchTo = nil } },

@@ -323,6 +323,13 @@ class Orte:
             raise ValueError('pfade.json is not readable.')
         return cls(daten, datei.parent)
 
+    @property
+    def fotos(self):
+        """Wohin die Bilder aus dem Fotomodus des Spiels kommen (tools/metal/bridge/photo-file.h). Angelegt wird der Ordner erst mit dem ersten Foto. None = so, wie er heisst,
+        kann ihn der Zaun nicht nennen, oder dort liegt ein Verweis: Das Spiel darf in genau diesen Ordner schreiben und in keinen, auf den jemand von dort zeigt"""
+        p = (Path.home()/'Pictures').resolve()/'HybridMac'
+        return p if p.resolve() == p and not any(z in str(p) for z in '\\"\n\r') else None
+
     def eigenes(self):
         """Namen der Teile, die der Mensch mitgebracht hat. Den Raytracing-Satz mit dieser Marke hat das Einrichten hier selbst gebaut."""
         return [PRIVAT[f] for f, p in self.privat.items() if f != 'ersatz' or not (p/'gebaut.json').is_file()]

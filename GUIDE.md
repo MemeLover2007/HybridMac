@@ -87,6 +87,7 @@ finished is done twice.
 | The app you open | **HybridMac** in **Applications**. Where that folder needs a password, in the folder Applications in your home folder |
 | What Setup built, your settings, the prepared shaders, and in `Saves` your progress | `~/Library/Application Support/WinMac-Hybrid` |
 | This project with its source code and `Start.command`. The app works with it, so keep it | `~/WinMac-Hybrid` |
+| The photos you take in the game's photo mode | `~/Pictures/HybridMac`, from the first one on |
 
 `~` is your home folder. In Finder, **Go > Go to Folder…** opens such a place. Your copy of the game stays where it is. If you move the folder of the
 project, open `Start.command` in it once; then the app finds it again.
@@ -194,6 +195,9 @@ The profile that suits this Mac is already chosen. The game opens full screen in
   and the game still does not answer to it, try **Controller (backup)** under **Controller**, and tell us in an issue on GitHub. If it is not listed,
   HybridMac cannot use it either. With a cable macOS has a driver for some Xbox controllers only ([which](docs/macos.md#game-controllers)).
 - Without a controller you play with keyboard and mouse, see "Keyboard and mouse" below.
+- A photo you save in the game's photo mode becomes a PNG in **Pictures > HybridMac**, as large as **Output** says and without HybridMac's menu or the
+  frame rate on it. A line in the game says when it is there, and after the game the window shows it to you in Finder. With HDR it is an ordinary
+  picture too. This is about the photo mode only, not the camera of the phone in the game.
 - When the controller switches itself off, the game is told so a second later, as on a console. Switch it on again and press a button, press one on
   another controller that is connected, or go on with the keyboard and the mouse. If the game does not answer to a controller, turn it off, wait two
   seconds and turn it on again before you restart the game.

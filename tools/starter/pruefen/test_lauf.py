@@ -1812,6 +1812,64 @@ class Merker(Basis):
                 self.neu_lesen()
                 self.assertEqual((self.lage.start_fehlt(self.wahl), zaun.bauen(run, self.lage, self.wahl)[0]), ('', '/usr/bin/sandbox-exec'))
 
+    def test_der_zaun_laesst_fotos_in_ihren_ordner_und_nirgends_sonst(self):
+        """Mit dem echten Zaun, in einem Ordner nur fuer diese Pruefung: Das Spiel legt den Ordner selbst an, und daneben schreibt es nichts"""
+        run, bilder = self.w/'lauf', self.w/'Pictures'
+        (run/'Spielkopie').mkdir(parents=True)
+        bilder.mkdir()
+        orte = self.lage.orte
+        with mock.patch.object(type(orte), 'fotos', bilder/'HybridMac'):
+            args, e = zaun.bauen(run, self.lage, self.wahl), umgebung.bauen(self.wahl, self.lage, run)[0]
+        self.assertEqual(e['WINMAC_PHOTOS'], str(bilder/'HybridMac'))
+        sh = lambda befehl: sp.run(args+['/bin/sh', '-c', befehl], cwd=bilder, stderr=sp.DEVNULL).returncode
+        self.assertEqual(sh('/bin/mkdir HybridMac && : > HybridMac/.x.part && /bin/mv HybridMac/.x.part "HybridMac/x y.png"'), 0)
+        for verboten in (': > x.png', '/bin/mkdir anders', ': > HybridMacs', '/bin/mv "HybridMac/x y.png" x.png', '/bin/cat "HybridMac/x y.png"'):
+            self.assertNotEqual(sh(verboten), 0, verboten)
+        self.assertEqual(sorted(str(p.relative_to(bilder)) for p in bilder.rglob('*')), ['HybridMac', 'HybridMac/x y.png'])
+        # Ohne einen Ort dafuer steht nichts davon da, und das Spiel sagt, dass es nicht speichern darf
+        (run/'Spiel.sb').unlink()
+        with mock.patch.object(type(orte), 'fotos', None):
+            zaun.bauen(run, self.lage, self.wahl)
+            self.assertNotIn('WINMAC_PHOTOS', umgebung.bauen(self.wahl, self.lage, run)[0])
+        self.assertNotIn('HybridMac"', (run/'Spiel.sb').read_text())
+        self.assertNotIn('WINMAC_PHOTOS', umgebung.bauen(self.wahl, self.lage)[0])         # Die Werkstatt fragt ohne einen Lauf: Fuer die Shader zaehlt er nicht
+
+    def test_wo_die_fotos_hinkommen(self):
+        """In den Ordner Bilder, auch wenn der auf einer anderen Platte liegt. Nie dorthin, wohin ein Verweis zeigt, der selbst HybridMac heisst: Der koennte auf alles zeigen"""
+        fotos, haus = lambda: self.lage.orte.fotos, self.w/'haus'
+        (haus/'Pictures').mkdir(parents=True)
+        with mock.patch.object(Path, 'home', return_value=haus):
+            self.assertEqual(fotos(), haus/'Pictures/HybridMac')
+            self.assertFalse(fotos().exists())
+            fotos().symlink_to('/')
+            self.assertIsNone(fotos())
+            (haus/'Pictures/HybridMac').unlink()
+            (haus/'Pictures').rename(self.w/'Meine Bilder')
+            (haus/'Pictures').symlink_to(self.w/'Meine Bilder')
+            self.assertEqual(fotos(), self.w/'Meine Bilder/HybridMac')
+            (haus/'Pictures').unlink()
+            (self.w/'Meine Bilder').rename(self.w/'Meine "Bilder"')
+            (haus/'Pictures').symlink_to(self.w/'Meine "Bilder"')
+            self.assertIsNone(fotos())
+
+    def test_nach_dem_spiel_steht_da_wo_die_fotos_sind(self):
+        ordner, gesagt = self.w/'Pictures/HybridMac', []
+        with mock.patch.object(type(self.lage.orte), 'fotos', ordner), mock.patch.object(wache, 'sagen', lambda *a, **k: gesagt.append((a, k))):
+            lauf.fotos_sagen(self.lage.orte, 0)         # nie ein Foto gemacht: Den Ordner gibt es nicht, und niemand liest etwas davon
+            ordner.mkdir(parents=True)
+            for name, wann in (('HybridMac 2026-12-28 at 10.00.00.png', 1000), ('HybridMac 2026-12-29 at 04.50.12 2.png', 3000), ('HybridMac 2026-12-29 at 04.50.12.png', 2000),
+                               ('Urlaub.png', 3000), ('HybridMac 2026-12-29 at 04.50.12.jpg', 3000), ('.HybridMac 2026-12-29 at 04.50.13.png.part', 3000), ('.anderes.part', 3000)):
+                (ordner/name).write_text('x')
+                os.utime(ordner/name, (wann, wann))
+            lauf.fotos_sagen(self.lage.orte, 4000)
+            self.assertEqual(gesagt, [])
+            lauf.fotos_sagen(self.lage.orte, 1500)
+            lauf.fotos_sagen(self.lage.orte, 2500)
+        zweites = str(ordner/'HybridMac 2026-12-29 at 04.50.12 2.png')
+        self.assertEqual(gesagt, [(('2 photos saved in Pictures > HybridMac.', 'photos'), dict(title='2 photos saved', photo=zweites)),
+                                  (('1 photo saved in Pictures > HybridMac.', 'photos'), dict(title='1 photo saved', photo=zweites))])
+        self.assertEqual({p.name for p in ordner.iterdir() if p.name.startswith('.')}, {'.anderes.part'})       # nur was von uns uebrig war, ist weg
+
     def test_nicht_lesbare_korrekturen_halten_den_start_auf(self):
         """Das Spiel liefe sonst ohne sie, und niemand merkte es: Die Probe im Zaun liest auch diese Datei, bevor etwas startet"""
         run, p = self.w/'lauf', self.w/'zustand/nur-lokal/korrekturen/korrekturen.txt'

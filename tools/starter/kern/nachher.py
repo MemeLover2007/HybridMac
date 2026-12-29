@@ -3,6 +3,7 @@
 """Nach dem Spiel: Bildrate, was das Protokoll über die gewählten Optionen beweist, und der Blick auf die Karte nach einem
 Hänger. Eine Einstellung zu verlangen beweist nicht, dass sie gewirkt hat; deshalb wird hier nachgesehen."""
 import collections
+import contextlib
 import heapq
 import mmap
 import re
@@ -182,6 +183,19 @@ def belege(protokoll, wahl):
             mehr['absturz_programm'] = bool(re.search(rb'panicked at|OPT-FALLBACK', m))
             mehr['bytes'] = len(m)
     return ja, mehr
+
+
+def fotos(ordner, seit):
+    """Die Bilder aus dem Fotomodus, die seit `seit` dazukamen, das neueste zuletzt. Gezaehlt wird, was im Ordner liegt, denn nur das findet jemand dort. War das Spiel zu, bevor eines
+    ganz geschrieben war (tools/metal/bridge/photo-file.h), kommt der Rest davon hier weg."""
+    da = []
+    for p in ordner.glob('*HybridMac *') if ordner else ():
+        with contextlib.suppress(OSError):
+            if p.name.startswith('.HybridMac ') and p.name.endswith('.png.part'):
+                p.unlink()
+            elif p.name.startswith('HybridMac ') and p.suffix == '.png' and p.stat().st_mtime >= seit:
+                da.append((p.stat().st_mtime, p))
+    return [p for _, p in sorted(da)]
 
 
 def letzte_zeilen(protokoll, menge=6):

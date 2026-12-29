@@ -6,7 +6,7 @@
 //   SIZE of the window, for example 900x600. Without one it is the first window of a new user. A sheet is as large as it is over such a window.
 //   TAB: game, picture, shaders, performance or mac. A scene without one is on the tab where it happens.
 //   SCENE of the window: idle, loading, starting, playing, preparing (the shaders), paused, setup, updating, update (one was found), result
-//   SCENE for a sheet or another window: benchmark, log, hung (the log after the graphics chip hung), share, inside, messages, keys, signs, ways, guide=REPO, import=FOUND.json, back=VERSIONS.json, install=NAME
+//   SCENE for a sheet or another window: benchmark, log, hung (the log after the graphics chip hung), photos (the log of a session with some), share, inside, messages, keys, signs, ways, guide=REPO, import=FOUND.json, back=VERSIONS.json, install=NAME
 //   NAME, the pages of the first start: question, full, begin, build, wait, failed, stopped, log=FILE. For these the two JSON files may be missing.
 // In a dark picture the guide's list on the left comes out black. Only here: macOS colours a sidebar on the screen, after it was drawn.
 // The scene import=FOUND.json draws the sheet "Import a save" with what `starter.py saves list --json` has said, and
@@ -70,6 +70,7 @@ struct Picture {
         case "update": Starter(status: status, shaders: shaders, update: found)
         case "hung": Starter(status: status, shaders: shaders, trouble: .init(title: "Please restart your Mac", text: "The graphics chip hung. The game was closed right away so that the Mac "
             + "does not freeze with it. It is still busy.\n\nPlease restart your Mac before you play again (Apple menu, Restart…). Until then the game does not start here. Your original save is safe."))
+        case "photos": Starter(status: status, shaders: shaders, photos: .init(title: "3 photos saved", text: "3 photos saved in Pictures > HybridMac.", photo: URL(filePath: "/x.png")))
         default: Starter(status: status, shaders: shaders)
         }
         starter.page = PageName.allCases.first { words.contains($0.rawValue) } ?? (scene == "preparing" ? .shaders : scene.hasPrefix("updat") ? .mac : .game)
@@ -91,7 +92,7 @@ struct Picture {
         case "keys": AnyView(KeysPanel(title: "Keyboard and mouse", keys: status!.keys!))
         case "signs": AnyView(ExplainedPanel(options: status!.options.filter { PlayCard.signs[$0.id] != nil }, signs: PlayCard.signs))
         case "ways": AnyView(ExplainedPanel(options: status!.options.filter { $0.id == "controller" }, signs: [:]))
-        case "log", "hung": AnyView(LogSheet(log: status!.logs.list[0], room: behind.height - Look.titleBar, inside: words.contains("open"), sharing: words.contains("open")))
+        case "log", "hung", "photos": AnyView(LogSheet(log: status!.logs.list[0], room: behind.height - Look.titleBar, inside: words.contains("open"), sharing: words.contains("open")))
         case "result": AnyView(LogSheet(log: status!.logs.list.first { !$0.benchmark.result.isEmpty } ?? status!.logs.list[0]))      // of a benchmark
         case "inside": AnyView(Contents(log: status!.logs.list[0]).padding().frame(width: Look.Sheet.width))
         case "benchmark": AnyView(BenchmarkSheet(benchmark: status!.benchmark))
@@ -101,7 +102,7 @@ struct Picture {
         case _ where scene.hasPrefix("guide="): AnyView(GuideWindow(repo: URL(filePath: String(scene.dropFirst(6)))))
         default: AnyView(MainWindow())
         }
-        let sheet = ["log", "hung", "inside", "share", "benchmark", "messages", "import=", "back=", "install=log="].contains { scene.hasPrefix($0) }, looks = root.look().environment(starter).environment(\.controlActiveState, .key)
+        let sheet = ["log", "hung", "photos", "inside", "share", "benchmark", "messages", "import=", "back=", "install=log="].contains { scene.hasPrefix($0) }, looks = root.look().environment(starter).environment(\.controlActiveState, .key)
         let panel = ["keys", "signs", "ways"].contains(scene)
         var size = scene.hasPrefix("guide=") ? CGSize(width: 980.pt, height: 820.pt) : behind
         if sheet || panel { size = NSHostingView(rootView: looks.fixedSize()).fittingSize }

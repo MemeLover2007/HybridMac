@@ -369,6 +369,17 @@ def abschluss(run, wahl, end):
         wache.sagen(LIEGT_NOCH, 'note')
 
 
+def fotos_sagen(orte, seit):
+    """Wo die Fotos dieser Sitzung liegen. Das Fenster hat dazu einen Knopf, der das letzte im Finder zeigt."""
+    try:
+        da = nachher.fotos(orte.fotos, seit)
+    except Exception:       # auch ein Fehler von uns: Das Aufraeumen danach geht vor
+        return
+    if da:
+        wieviele = '1 photo saved' if len(da) == 1 else '%d photos saved' % len(da)
+        wache.sagen('%s in Pictures > HybridMac.' % wieviele, 'photos', title=wieviele, photo=str(da[-1]))
+
+
 def ueberstanden(end):
     """Die Grafikkarte hat ausgesetzt, und danach arbeitete sie weiter (wache.py)."""
     w = end.get('wache') or {}
@@ -590,8 +601,11 @@ def starten(lage, wahl, saetze=(), melden=False, bench=None, ohne_native=False):
                                                                          str(baum/'target/wine-cx/bin/wineserver')], baum
             meta['fremdlast'] = neben.ergebnis()
             platz(orte)
+            seit = time.time()
             spielen(run, lage, wahl, e, meta, cmd, server, w, end)
             abschluss(run, wahl, end)
+            if eigene:
+                fotos_sagen(orte, seit)
             if eigene:
                 lernen(run, lage, wahl, meta, end)
         finally:

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
-"""Der Zaun von macOS um das Spiel: kein Netz, lesen nur, was es braucht, schreiben nur in die Kopien dieses Laufs.
+"""Der Zaun von macOS um das Spiel: kein Netz, lesen nur, was es braucht, schreiben nur in die Kopien dieses Laufs und Fotos in ihren Ordner (orte.fotos).
 Zum Netz gehoert auch der Namensdienst: Wine fragt beim Start nach dem Namen des eigenen Macs. Ohne diese Zeile zeigt macOS beim
 ersten Start ein Fenster (Geraete im lokalen Netz suchen?), und Wine wartet eine halbe Minute auf eine Antwort."""
 import os
@@ -89,9 +89,9 @@ def bauen(run, lage, wahl):
 (deny file-read-data (subpath "/Users") (subpath "/Volumes") (subpath "%s"))
 (deny file-write* (subpath "/"))
 (allow file-read* file-read-data file-map-executable %s)
-(allow file-write* (subpath "%s") (literal "%s") (subpath "/private/tmp/.wine-%d") (subpath "/dev") (subpath "%s"))
+(allow file-write* (subpath "%s") (literal "%s") (subpath "/private/tmp/.wine-%d") (subpath "/dev") (subpath "%s")%s)
 (deny file-read-data file-write* (subpath "%s/.ssh") (subpath "%s/Library/Keychains"))
-''' % (NETZ, haus, lesen, w, pts, os.getuid(), tmp, haus, haus))
+''' % (NETZ, haus, lesen, w, pts, os.getuid(), tmp, ' (subpath "%s")' % lage.orte.fotos if lage.orte.fotos else '', haus, haus))
     args = ['/usr/bin/sandbox-exec', '-f', str(regeln)]
     aussen, innen = run/'zaun-offen', w/'bereit'
     muss(not aussen.exists() and not aussen.is_symlink(), 'Unexpected test file.')

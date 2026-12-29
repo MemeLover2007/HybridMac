@@ -235,6 +235,8 @@ def orte_eintragen(e, wahl, lage, lauf, bruecke):
         w = lauf/'Spielkopie'
         e.update(HOME=str(w/'home'), TMPDIR=str(w/'tmp')+'/', WINEPREFIX=str(w/'prefix'), WINMAC_CACHE_DIR=win(w/'cache'),
                  WINMAC_METAL_CACHE=str(w/'cache'))
+        if orte.fotos:          # das Spiel hat hier einen eigenen Benutzerordner und faende den richtigen nicht
+            e['WINMAC_PHOTOS'] = str(orte.fotos)
         if wahl['log'] == 'on' and wahl['log_level'] != 'low' and 'WINMAC_RC_PTS' in bruecke:
             e['WINMAC_RC_PTS'] = str(lauf/'frames.pts')
 

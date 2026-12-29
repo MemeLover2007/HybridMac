@@ -131,8 +131,8 @@ OPTIONEN = (
     Option('texture_filter', 'Texture filter', 'picture',
            (Wert('auto', 'Automatic'), Wert('game', "The game's choice"), *(Wert(n, n+'×') for n in ('2', '4', '8', '16'))),
            'How far away the road ahead stays sharp, and everything else you see at a low angle (anisotropic filtering). More samples keep it sharp farther away and take the graphics '
-           'chip some time. The game asks for 1× to 16×, depending on the texture. Automatic raises that to at least 4× on an M1 or M2, 8× on an M3 or M4 and 16× on an M5 or newer. '
-           'A number goes for every texture that is filtered like this.',
+           'chip some time. Where the game filters like this, it asks for 2× to 16×. Automatic raises that to at least 4× on an M1 or M2, 8× on an M3 or M4 and 16× on an M5 or newer. '
+           'A number goes for all of these textures. Those that the game reads with a single sample stay as they are.',
            (Beleg('WINMAC_ANISOTROPY', 'crates/winmac-gpu/src/title_samplers.rs', 'std::env::var("WINMAC_ANISOTROPY")'),
             Beleg('WINMAC_ANISOTROPY_EXACT', 'crates/winmac-gpu/src/title_samplers.rs', 'crate::switch::on("WINMAC_ANISOTROPY_EXACT")'))),
     Option('frame_rate', 'Frame rate', 'picture', (Wert('30', '30'), Wert('40', '40'), Wert('60', '60'), Wert('max', 'No limit')),

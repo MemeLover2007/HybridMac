@@ -1489,6 +1489,12 @@ class Werkstatt(unittest.TestCase):
         x = o.NACH_ID['texture_filter']
         self.assertEqual((o.STANDARD['texture_filter'], [w.name for w in x.werte]), ('auto', ['Automatic', "The game's choice", '2×', '4×', '8×', '16×']))
         self.assertEqual(([k for k, p in profile.PROFILE.items() if 'texture_filter' in p['settings']], benchmark.FEST['texture_filter']), ([], 'game'))
+        # Das Fenster und GUIDE.md nennen dieselben Zahlen, und beide sagen, was unser Programm nie anfasst: Texturen, die das Spiel mit einer einzigen Probe liest
+        lesen = lambda p: (HIER.parents[2]/p).read_text(encoding='utf-8')
+        self.assertIn('filter & 0x180 != 0 || asked == 1 {', lesen('crates/winmac-gpu/src/title_samplers.rs'))
+        for text in (x.text, lesen('GUIDE.md').replace('**', '')):
+            self.assertIn('it asks for 2× to 16×. Automatic raises that to at least %s× on an M1 or M2, %s× on an M3 or M4 and %s× on an M5 or newer.' % u.KARTE['WINMAC_ANISOTROPY'], text)
+            self.assertIn('Those that the game reads with a single sample stay as they are.', text)
         schalter = lambda wahl, lage: tuple(u.bauen(dict(o.STANDARD, raytracing='off', fsr4='off', **wahl), lage)[0].get('WINMAC_ANISOTROPY'+n) for n in ('', '_EXACT'))
         for name, (_, familie, _, _) in MACS.items():
             lage, von_selbst = mac(name), ('4' if familie < M3 else '8' if familie < M5 else '16') if familie else None

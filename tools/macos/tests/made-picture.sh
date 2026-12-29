@@ -139,8 +139,10 @@ static void run(int pictures, double pace, double chip)
     } }
 }
 // What the window showed of the pictures from `from` on: each in its place. Returns how many made ones there were; `late`: how far behind its time the title's own came at the most.
+static double to_screen;                                // the longest from the title's call until its own picture shows
 static int shown(u64 from, double *late, double *held)
 {
+    to_screen = 0;
     int made = 0;
     *late = *held = 0;
     double last = 0;
@@ -157,6 +159,7 @@ static int shown(u64 from, double *late, double *held)
         }
         if (s->real->wanted > 0) *late = fmax(*late, s->real->time - fmax(s->real->wanted, last + window->least));
         *held = fmax(*held, s->back - s->called);
+        to_screen = fmax(to_screen, s->real->time - s->called);
         last = s->real->time;
     }
     return made;
@@ -183,7 +186,7 @@ static void done(const char *name, u64 from, int made, double late, double held)
 {
     chip_rest();
     IS(!atomic_load(&chip_races), "%d races", atomic_load(&chip_races));
-    printf("%s: %llu pictures, %d made ones shown, the title's own at most %.1f ms behind its time, present() %.1f ms at most, %d races%s\n", name, frame - from + 1, made, late * 1e3, held * 1e3, atomic_load(&chip_races), bad ? ", WRONG" : "");
+    printf("%s: %llu pictures, %d made ones shown, the title's own at most %.1f ms behind its time and %.1f behind its call, present() %.1f ms at most, %d races%s\n", name, frame - from + 1, made, late * 1e3, to_screen * 1e3, held * 1e3, atomic_load(&chip_races), bad ? ", WRONG" : "");
 }
 
 int main(int argc, char **argv)
@@ -266,6 +269,7 @@ int main(int argc, char **argv)
         lay = 1;
         atomic_store(&fg_over_on, 1);
         run(40, 0.0333, 0.012);
+        IS(fg_plan.done > 0.008 && fg_plan.done < 0.016, "the plan takes the title's own work for %.1f ms, and it is 12: the networks are not the title's", fg_plan.done * 1e3);
         takes[0] = 0.030; takes[1] = 0.050;
         run(40, 0.0333, 0.012);
         const int made = (chip_rest(), shown(from, &late, &held));
@@ -273,6 +277,7 @@ int main(int argc, char **argv)
         IS(count(log, "computes on the graphics chip again, for 60 s: with the Neural Engine it was late 3 times in a row") == 1, "it says that it went back");
         IS(fg_told.lost >= 3 && fg_told.made >= 70, "the log hears of %d pairs, %d of them without a made one", fg_told.made, fg_told.lost);
         IS(made > 64 && made < 77 && late < 0.006, "%d made ones shown, %.1f ms behind", made, late * 1e3);
+        IS(to_screen < 0.060, "%.1f ms from the call to the screen", to_screen * 1e3);
         IS(held < 0.040, "the title was held up for %.1f ms", held * 1e3);             // the window itself lets go after a second
         done(name, from, made, late, held);
     } else if (!strcmp(name, "hangs")) {                // it never comes back
@@ -322,6 +327,7 @@ int main(int argc, char **argv)
         const int made = (chip_rest(), shown(from, &late, &held));
         IS(made > 150, "%d made ones shown", made);
         IS(held < 0.040, "the title was held up for %.1f ms", held * 1e3);             // it takes 12 and 20 for a picture
+        IS(to_screen < 0.050, "%.1f ms from the call to the screen", to_screen * 1e3);
         done(name, from, made, late, held);
     } else IS(0, "no such test: %s", name);
     if (getenv("WINMAC_MADE_PICTURE")) for (const char *line = strtok(heard(), "\n"); line; line = strtok(NULL, "\n")) if (strncmp(line, "GPUCLOCK", 8)) puts(line);

@@ -376,7 +376,8 @@ WARTEN = ABGEBEN.partition(':')[0]
 #                und dahinter wartet eine gewoehnliche Schranke. So war es mit 5, und auf einem anderen M4 Pro stand die Karte damit in 116 Minuten noch 99-mal still. Bei 16 davon laesst sich
 #                sagen, wo. Sie kosteten 18 Auftraege, und alle 18 haben eines gemeinsam: Der Abschnitt fing mit etwas anderem an und verfolgte erst spaeter Strahlen. In keinem, der mit Strahlen
 #                anfaengt, blieb sie stehen, obwohl rund jedes vierte Programm mit Strahlen in so einem laeuft. Das ist ein Hinweis, kein Beweis: 15 der 18 lagen im selben Abschnitt, dem fuer den
-#                Schatten auf Haaren. 6 trennt solche Abschnitte vor den ersten Strahlen. Es kommt nur Warten dazu, und ob es reicht, kann erst ein M3 oder M4 zeigen. M1 und M2 verfolgen bei uns keine Strahlen
+#                Schatten auf Haaren. 6 trennt solche Abschnitte vor den ersten Strahlen. Es kommt nur Warten dazu, und ob es reicht, kann erst ein M3 oder M4 zeigen. M1 und M2 verfolgen bei uns keine Strahlen.
+#                7 trennt nur die Abschnitte fuer Haar und Spiegelungen. Das gibt es nur im Versuch 'compare', keinem Chip von selbst
 # FWD_PROGRESS   2: Metal erfaehrt, dass die Faeden der Rechenprogramme oft aufeinander warten, sodass jede Gruppe an die Reihe kommen muss (compute-tuning.h, ab macOS 27). Von selbst waehlte es auf einem
 #                M5 Pro fuer alle, die wir fragten, "selten". Programme der Konsole fuer Gruppen von 64 Faeden laufen hier als zwei Haelften zu 32, die sich ueber Schranken treffen, und eines mit
 #                vielen solchen Stellen steht in dem Abschnitt, in dem jener M4 Pro 15 Auftraege verlor. Das urspruengliche Projekt setzt es fuer jeden Chip. Bewiesen ist auch das nicht, und was es kostet,
@@ -470,10 +471,10 @@ DAVOR = {'WINMAC_M4_VIS_ALIAS': '2', 'WINMAC_DRAIN_BEFORE': ABGEBEN, 'WINMAC_MET
                           'WINMAC_METAL_ALIAS_OWN', 'WINMAC_M4_RT_ECKEN', 'WINMAC_M4_RT_NIE', 'WINMAC_M4_RAY_START', 'WINMAC_METAL_FWD_PROGRESS', 'WINMAC_M4_TURNS', 'WINMAC_M4_FSR4_BLAME', 'WINMAC_HAIR_ORDER',
                           'WINMAC_METAL_TARGET_EVICT', 'WINMAC_AMBIENT_OPEN'), '0')}
 VERSUCHE = {
-    'compare': ({'WINMAC_M4_TRIAL': '30:asis,start5,calm+turns', 'WINMAC_M4_TRIAL_OUT': '0'},
-                'every 30 seconds the game changes between three ways to trace rays: the usual one, one with less waiting and one with every extra wait there is for it. The session log counts the dropouts of '
-                'each. So the speed changes every 30 seconds, and a dropout can still end the game: save more often. If ray tracing goes off after a dropout, start the game again, the comparison has ended then. '
-                'About 25 minutes in the city help me most, then send me the log', None),
+    'compare': ({'WINMAC_M4_TRIAL': '30:asis,start5,start7', 'WINMAC_M4_TRIAL_OUT': '0'},
+                'every 30 seconds the game changes between three ways to trace rays: the usual one, the one of version 2026-12-28-6, and a new one between the two. The session log says how many dropouts each has '
+                'in 1,000 pictures. The speed may change every 30 seconds, and a dropout can still end the game: save more often. If ray tracing goes off after a dropout, start the game again, the comparison has '
+                'ended then. 30 minutes or more in the city help me most, then send me the log', None),
     'whole-passes': ({'WINMAC_M4_RAY_START': '5'}, 'a pass that began with other work goes on when it comes to ray tracing, as in version 2026-12-28-6', None),
     'overlap': ({'WINMAC_M4_TURNS': '0'}, 'the graphics chip gets the work with ray tracing before it is done with what comes before it, as up to version 2026-12-28-4',
                 'nothing, it saves about 1 ms a frame'),
@@ -524,7 +525,7 @@ GEGEN = {'layers': 'long black rectangles in the sky', 'soft': 'fine patterns th
 # Manche sind nur fuer manche Chips, und die Fassung muss es koennen: Familien, fuer wen, und woran man es winmac.exe oder der Bruecke ansieht (hair_atomic.rs sagt, wem es das nicht gibt)
 # Zaehlen kann ein winmac.exe erst, seit es dieses Wort kennt (ended.rs): Davor hiesse 'count' dasselbe wie 1, und bis 2026-12-29 tat auch die 1 nichts
 ZAEHLT = (1007, 1008, 1009, 1010, None), '', lambda f: kennt(f.exe, 'WINMAC_METAL_TARGET_EVICT=count')
-NUR_FUER = {'compare': ((1009,), 'M3 and M4', lambda f: kennt(f.so, '[winmac-trial] table')),
+NUR_FUER = {'compare': ((1009,), 'M3 and M4', lambda f: kennt(f.so, 'start7')),
             'whole-passes': ((1009,), 'M3 and M4', None),
             'mesh-passes': ((1007, 1008), 'M1 and M2', lambda f: kennt(f.exe, 'WINMAC_M4_MESH_PASSES')),
             'atomic64': ((1008,), 'M2', lambda f: not kennt(f.exe, 'the GPU family is below Apple9')),

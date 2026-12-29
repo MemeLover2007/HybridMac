@@ -14659,6 +14659,7 @@ static void m4_hoist_diag_note(uint16_t cmd, uint32_t bar_tag, u64 n_jobs, u64 p
 #include "order-programs.h"
 #include "few-marks.h"
 #include "fsr4-blame.h"
+#include "ray-front.h"
 struct m4_cb_blackbox {
     u64 words;
     uint32_t n_render, n_comp_enc, n_disp, n_ind_c, n_ind_d, n_ind_d_recs, n_draw_direct;
@@ -15766,6 +15767,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         const int rs_marks = rs_on || hg_turns_on() > 1;                    // whether anybody asks which orders trace rays
         int rs_last = 0;                                                // the last barrier of the open compute encoder: 1 it has the option, 2 the same and a program that traces rays has dealt with it
         u64 rs_empty = 0;                                               // RS_WORK() as that encoder began
+        u64 rs_whole = 0;                                               // 7: up to this word no encoder is parted ahead of rays (ray-front.h)
         int rs_own = 0;                                                 // it began with a program that traces rays
         u64 rs_pipe = 0;                                                // the program that was asked about last, and whether it traces rays
         int rs_rays = 0;
@@ -16202,13 +16204,30 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             bb.n_ind_split++; \
             if (stats_on) atomic_fetch_add(&ind_direct_splits, 1); \
         } while (0)
+        // 7: the same, and it is a pass that is parted (ray-front.h). Behind all barriers that 5 has there, and no book forgets anything: all of them come behind it as they do with 5, wherever that is.
+#define RS_FRONT(pipe) (rs_way == 7 && !rs_own && RS_WORK() != rs_empty && !use_qbar && m4_ind_fence && !nb_enc && !nq_im && rs_front(w, at, a->words, pipe, &rs_whole))
+#define RS_PART() do { \
+            [ce4 updateFence:m4_ind_fence afterEncoderStages:m4_compute_stages(m4_c_used)]; \
+            [ce4 endEncoding]; \
+            ce4 = [m4_cb computeCommandEncoder]; \
+            atomic_fetch_add(&enc_compute, 1); \
+            bb.n_comp_enc++; \
+            pl_begin(OP_COMPUTE, m4_bb_counts(&bb, OP_COMPUTE))->waits = PL_PARTED; \
+            RS_FRESH(); \
+            [ce4 waitForFence:m4_ind_fence beforeEncoderStages:M4_COMP_STAGES]; \
+            [ce4 barrierAfterEncoderStages:M4_COMP_STAGES beforeEncoderStages:M4_COMP_STAGES visibilityOptions:MTL4VisibilityOptionDevice]; \
+            [ce4 setArgumentTable:m4_arg_c]; \
+            cur_cpipe = 0; \
+        } while (0)
         // ray-start.h. Behind the barriers of the program that comes next, before its pipeline is set. What the books of the barriers say stays as it is: this only adds waiting.
 #define M4_RAY_START(pipe) do { \
             if (rs_marks && RS_RAYS(pipe)) { \
                 hg_rays = 1;                                                /* handoff-gate.h, WINMAC_M4_TURNS=2 */ \
+                const int _rs_new = RS_FRONT(pipe); \
+                if (_rs_new) RS_PART(); \
                 if (RS_WORK() == rs_empty) rs_own = 1; \
                 if (rs_on) tr_ray(rs_last == 1, RS_WORK() == rs_empty); \
-                if (rs_way && (rs_last == 1 || (rs_way >= 5 && !rs_last && RS_WORK() == rs_empty)) && ((m4_c_dirty && rs_way != 4) || rs_step(ce4, m4_arg_c, rs_way == 4))) { \
+                if (rs_way && (rs_last == 1 || (rs_way >= 5 && !rs_last && RS_WORK() == rs_empty)) && ((m4_c_dirty && rs_way != 4 && !_rs_new) || rs_step(ce4, m4_arg_c, rs_way == 4))) { \
                     if (rs_way != 3 || use_qbar || !m4_ind_fence || nb_enc || nq_im) { \
                         [ce4 barrierAfterEncoderStages:m4_compute_stages(m4_c_dirty | MTLStageDispatch) beforeEncoderStages:m4_compute_stages(MTLStageDispatch) visibilityOptions:(rs_way == 2 ? M4_VIS : MTL4VisibilityOptionDevice)]; \
                         cur_cpipe = 0; \

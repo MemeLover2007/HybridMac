@@ -4,6 +4,7 @@
 #   Every number can be meant: the GPU is told the same, word for word. Only behind a wait of the processor it is told the number itself instead of its place.
 #   Garbage among them: whoever came before a call still does, a program that looks at a number comes behind all that the call had waited for, the call takes it from there in an encoder that began behind that,
 #   and every program has its own pipeline, tables and constants, also behind a pass that was parted for this.
+# And with WINMAC_M4_RAY_START=6 and 7 (ray-start.h) nothing waits for less than with 5, the way of version 2026-12-28-6: every command still comes behind all that it came behind, and sees what it saw.
 # No GPU is asked for anything.
 set -eu
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -272,6 +273,9 @@ static int hd_is;
 #define hg_waited(event, value, limit) assert(0)
 // Programs from number 40 on trace rays (ray-start.h)
 static int nb_ohne_strahlen(u64 pipe) { return ((Pipe *)OBJ(pipe))->number < 40; }
+OBJC
+    cat "$root/tools/metal/bridge/ray-front.h"
+    cat <<'OBJC'
 static int hg_rays;
 #define tr_ray(behind_option, first) ((void)(first))
 static int rs_step(Encoder *e, Table *table, int large) { (void)e; (void)table; (void)large; return 1; }
@@ -352,7 +356,7 @@ OBJC
     int nb_enc = 0, nb_ziel = 0, nb_muss = 1, nq_im = 0, m4_c_bar_pending = 0, m4_ind_bar = 0, m4_c_last_no_auto = 0, rs_last = 0, rs_own = 0, rs_rays = 0;
     enum { M4_WAVE_NONE = 0 } m4_c_wave_kind = M4_WAVE_NONE;
     MTLStages va_ohne = 0, m4_c_dirty = 0, m4_c_used = 0, m4_queue_dirty = 0;
-    u64 cur_cpipe = 0, cur_rpipe = 0, cur_rdstate = 0, cur_heap_h[5][2] = {{0}}, rs_empty = 0, rs_pipe = 0, m4_bw_bloom = 0, m4_br_bloom = 0, so_bis = 0, pass_w = 0, pass_h = 0, fp_rp = 0, cur_pass_roots[10] = { 0 }, prev_pass_roots[10] = { 0 };
+    u64 cur_cpipe = 0, cur_rpipe = 0, cur_rdstate = 0, cur_heap_h[5][2] = {{0}}, rs_empty = 0, rs_whole = 0, rs_pipe = 0, m4_bw_bloom = 0, m4_br_bloom = 0, so_bis = 0, pass_w = 0, pass_h = 0, fp_rp = 0, cur_pass_roots[10] = { 0 }, prev_pass_roots[10] = { 0 };
     int prof_slot = M4_PROF_OFF, prof_c_s = -1, prof_r_s = -1, prof_c_is_target = 0;
     u64 prof_c_pipe = 0, prof_r_pipe = 0, prof_c_orig_pipe = 0, prof_c_pipes[1], prof_r_pipes[1], prof_c_ovf_seen[1], prof_r_dir_verts = 0, prof_r_mesh_groups = 0, prof_cache_hits = 0, prof_cache_misses = 0;
     uint8_t prof_c_npipes = 0, prof_r_npipes = 0, prof_c_anchor_seen = 0, prof_c_anchor_state = 0, prof_c_last_tgt = 0, prof_c_after = 0, prof_r_flags = 0;
@@ -445,7 +449,8 @@ OBJC
 static uint32_t dice = 11;
 static uint32_t any(uint32_t below) { dice = dice * 1664525 + 1013904223; return (dice >> 8) % below; }
 static void add(u64 kind, u64 len) { assert(words + len < sizeof w / sizeof *w); memset(w + words, 0, len * sizeof *w); w[words] = len << 16 | kind; cmd_at[words] = cmds; words += len; }
-static struct cmd *next(int kind) { struct cmd *const c = &title[cmds]; *c = (struct cmd){ .kind = kind, .place = -1 }; c->program = 1 + (int)any(any(3) ? 4 : 60); return c; }
+static int rays_too, told_too;                                       // more programs that trace rays; many calls, and only one program with rays among them
+static struct cmd *next(int kind) { struct cmd *const c = &title[cmds]; *c = (struct cmd){ .kind = kind, .place = -1 }; c->program = 1 + (int)any(any(3) ? 4 : 60); if (rays_too && !any(told_too ? 12 : 3)) c->program = 40 + (int)any(told_too ? 1 : 3); return c; }
 static void needs(struct cmd *c)
 {
     for (int i = 0; i < 2; i++) c->heap[i] = (int)any(4);
@@ -499,7 +504,7 @@ static void make(void)
 {
     words = 0; cmds = 0;
     const int n = 3 + (int)any(MOST - 6);
-    while (cmds < n) switch (any(12)) {
+    while (cmds < n) switch (told_too && any(2) ? 3 : any(12)) {
         case 0: case 1: case 2: dispatch(); break;
         case 3: case 4: case 5: told(0); break;
         case 6: case 7: case 8: barrier(1); break;
@@ -549,7 +554,56 @@ static struct result a, b;
 static int round_is, older_is;
 #define HOLDS(what) do { if (!(what)) { printf("line %d: %s does not hold: %s, submission %d, command %d\n", __LINE__, #what, older_is ? "Metal 3" : "Metal 4", round_is, c); if (getenv("BOOK")) printf("without:\n%swith:\n%s", a.book, b.book); return 1; } } while (0)
 
-int main(void)
+// Every submission three times: with 5, 7 and 6. All that a command came behind with 5 it still comes behind with 7, whatever stands between the two and whether the title has asked for it or not, and what it saw
+// with the option it still sees. 6 begins an encoder ahead of the barriers of its first program with rays, so one that nobody asked for can be gone further back: there only what the title asks for has to hold.
+static int ways(void)
+{
+    u64 pairs = 0, saw = 0, more = 0;
+    int parted = 0, fewer = 0;
+    for (round_is = 0; round_is < 60000; round_is++) {
+        int c = -1;
+        // Every other one as an M3 or M4 has it in the game, the rest with anything that a switch can say
+        set = round_is % 2 ? (typeof(set)){ .alias = 3, .fence = 1, .lazy = 1, .direct = 1, .through = 1, .fast = 1 }
+                           : (typeof(set)){ .alias = (int)any(4), .queue = !any(6), .fence = !!any(6), .narrow = (int)any(2), .lazy = (int)any(2), .direct = 1 + !any(4), .fast = (int)any(2), .through = any(8) ? 1 : 2 * (int)any(2) };
+        set.serial = (int)any(4); set.early = (int)any(2); set.hoist = (int)any(2);
+        set.needs = set.alias != 3 || any(2);
+        rays_too = 1; told_too = !any(3);
+        uint32_t before[NUMBERS][3];
+        for (int i = 0; i < NUMBERS; i++) number(before[i]);
+        make();
+        const int check = round_is % 4 / 2 * 2;
+        set.rays = 5; run(&a, 0, check, before);
+        set.rays = 7; run(&b, 0, check, before);
+        const u64 with_7 = b.count.encoders;
+        parted += with_7 > a.count.encoders;
+        for (c = 0; c < cmds; c++) {
+            const struct work *const was = of(&a, c), *const is = of(&b, c);
+            HOLDS(!was == !is);
+            if (!was) continue;
+            HOLDS(!(was->before & ~is->before));
+            HOLDS(!(was->seen & ~is->seen));
+            pairs += (u64)__builtin_popcountll(was->before); saw += (u64)__builtin_popcountll(was->seen); more += (u64)__builtin_popcountll(is->before & ~was->before);
+        }
+        set.rays = 6; run(&b, 0, check, before);
+        fewer += with_7 < b.count.encoders;
+        for (c = 0; c < cmds; c++) {
+            const struct work *const was = of(&a, c), *const is = of(&b, c);
+            HOLDS(!was == !is);
+            if (!was) continue;
+            u64 row = 0;
+            for (int i = c - 1; i >= 0 && title[i].kind < 2; i--) row |= 1ull << i;
+            HOLDS(!(was->before & ~row & ~is->before));
+            HOLDS(!(was->seen & ~row & needed(c) & ~is->seen));
+        }
+    }
+    const int c = 0;
+    HOLDS(pairs > 100000 && more > 5000 && parted > 10000 && fewer > 1000);
+    printf("ok, WINMAC_M4_RAY_START=7: %llu pairs of commands that had waited for each other with 5 still do, and so do %llu with the option. %llu more wait. It parts something in %d submissions of 60000, and less than 6 in %d\n", pairs, saw,
+           more, parted, fewer);
+    return 0;
+}
+
+int main(int parts, char **part)
 {
     freopen("/dev/null", "w", stderr);
     numbers_is = buffer(12 * NUMBERS); numbers = (uint32_t (*)[3])numbers_is->bytes;
@@ -559,6 +613,7 @@ int main(void)
     for (int i = 0; i < 2; i++) { looking[i] = [Pipe new]; looking[i]->number = -1 - i; }
     m4_drain_event = [Event new];
     (void)ir_waits; (void)gk_on_by_itself;
+    if (parts > 1 && !strcmp(part[1], "ways")) return ways();
     for (older_is = 0; older_is < 2; older_is++) {
         typeof(count) without = { 0 }, with = { 0 }, more[2] = { { 0 } };
         int same = 0, known = 0, looks = 0, left_out = 0, pairs = 0, missed = 0, plain;
@@ -566,7 +621,7 @@ int main(void)
             int c = -1;
             plain = round_is % 3 == 0;
             garbage_too = zero_too = !plain;
-            set = (typeof(set)){ .alias = (int)any(4), .queue = !any(6), .fence = !!any(6), .narrow = (int)any(2), .lazy = (int)any(2), .serial = (int)any(4), .direct = 1 + !any(4), .rays = any(2) ? (int)any(7) : 0, .early = (int)any(2), .fast = (int)any(2),
+            set = (typeof(set)){ .alias = (int)any(4), .queue = !any(6), .fence = !!any(6), .narrow = (int)any(2), .lazy = (int)any(2), .serial = (int)any(4), .direct = 1 + !any(4), .rays = any(2) ? (int)any(8) : 0, .early = (int)any(2), .fast = (int)any(2),
                                  .hoist = (int)any(2), .through = any(8) ? 1 : 2 * (int)any(2) };
             set.needs = set.alias != 3 || any(2);
             uint32_t before[NUMBERS][3];
@@ -640,3 +695,4 @@ xcrun clang -fobjc-arc -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-f
     -O1 -framework Foundation "$tmp/check.m" -o "$tmp/check"
 unset WINMAC_M4_GROUP_CHECK
 "$tmp/check"
+"$tmp/check" ways

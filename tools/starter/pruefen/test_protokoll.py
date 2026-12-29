@@ -1437,7 +1437,7 @@ class Benchmark(MitLauf):
         self.assertEqual(s['trial_result'], dict(when='a dropout', ways=[
             dict(way='asis', dropouts=2, without_error=1, seconds=231.9, pictures=14496, first_seconds=dict(dropouts=1, without_error=0, seconds=8.1, pictures=504), out=False),
             dict(way='calm', dropouts=0, without_error=0, seconds=291.9, pictures=12746, first_seconds=dict(dropouts=0, without_error=0, seconds=8.1, pictures=504), out=True)]))
-        soll = ['asis (the usual way): 3 dropouts (1 without an error, 1 in the first second of a turn) in 4.0 min and 15000 pictures', 'calm: 0 dropouts in 5.0 min and 13250 pictures, then it was left out']
+        soll = ['asis (the usual way): 3 dropouts (1 without an error, 1 in the first second of a turn) in 4.0 min and 15000 pictures, 0.20 in 1,000 pictures', 'calm: 0 dropouts in 5.0 min and 13250 pictures, 0.00 in 1,000 pictures, then it was left out']
         zahlen = bericht.zaehlen([(i, int(i*4e7), 40., 39., 1., 0, 5, 0) for i in range(7200)])
         self.assertEqual((re.findall('(?m)^Result     (.*)$', protokoll.als_text(s)), re.findall('(?m)^result of the trial, (.*)$', bericht.text(s, zahlen, 'world')),
                           [z[11:] for z in bericht.eckdaten(s) if z.startswith('Result')]), (soll,)*3)

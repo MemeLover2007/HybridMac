@@ -75,6 +75,8 @@ static u64 va_n[4][VA_STELLEN][2];
 static _Atomic u64 enc_compute;
 #define M4_RESET_COMPUTE_CACHE() do { cur_cpipe = 0; } while (0)
 OBJC
+    sed -n '/^enum {$/,/^};$/{/K_DISPATCH = 1,/,/^};$/p;}' "$bridge" | sed '1s/^/enum { /'
+    cat "$root/tools/metal/bridge/ray-front.h"
     sed -n '/^#define VA_ZAEHLE(/,/^#define RS_PARTS(/p' "$bridge"
     cat <<'OBJC'
 enum { OP_COMPUTE, PL_ALL = 1, PL_VERTICES = 4, PL_BLOCK = 8, PL_PARTED = 16, PL_SECOND = 32 };       // what the log says about a pass (order-programs.h) is not looked at here
@@ -90,11 +92,33 @@ OBJC
 static const int stats_on = 0;
 static _Atomic u64 ind_direct_splits, m4_lazy_bar_elided_n;
 OBJC
-    sed -n '/^#define M4_IND_SPLIT(/,/^        } while (0)$/p; /^#define M4_RAY_START(/,/^        } while (0)$/p' "$bridge"
+    sed -n '/^#define M4_IND_SPLIT(/,/^        } while (0)$/p; /^#define RS_FRONT(/p; /^#define RS_PART() /,/^        } while (0)$/p; /^#define M4_RAY_START(/,/^        } while (0)$/p' "$bridge"
     cat <<'OBJC'
-// One submission. D a program, R one that traces rays (r: another one, of which nothing is known), | a barrier of the title's, P a pass that draws: the encoder ends and the next one begins behind a barrier.
-static void run(const char *s, unsigned rs_way, int option)
+// One submission. D a program, R one that traces rays (r: another one, of which nothing is known), T a program that memory tells how much to run, | a barrier of the title's, P a pass that draws: the encoder ends
+// and the next one begins behind a barrier. A number ahead of a T: so many.
+static u64 program_of(char c) { return program[c == 'R' ? 1 : c == 'r' ? 2 : 0]; }
+static void run(const char *text, unsigned rs_way, int option)
 {
+    static u64 w[1 << 14];                           // the commands as the bridge gets them, for ray-front.h
+    char all[1 << 10], *s = all;
+    struct { u64 words; } args = { 0 }, *const a = &args;
+    for (; *text; text++) {
+        int n = 1;
+        if (*text >= '0' && *text <= '9') { n = (int)strtol(text, (char **)&text, 10); assert(*text == 'T'); }
+        while (n--) {
+            const u64 kind = *text == 'P' ? K_PASS : *text == '|' ? K_BARRIER : *text == 'T' ? K_INDIRECT : K_DISPATCH, len = kind == K_DISPATCH ? 12 : kind == K_INDIRECT ? 17 : 2;
+            assert(s < all + sizeof all - 1 && a->words + len < sizeof w / sizeof *w);
+            memset(w + a->words, 0, len * sizeof *w);
+            w[a->words] = len << 16 | kind;
+            if (kind == K_DISPATCH) w[a->words + 1] = program_of(*text);
+            if (kind == K_INDIRECT) { w[a->words + 1] = 2; w[a->words + 9] = program_of('D'); }
+            a->words += len;
+            *s++ = *text;
+        }
+    }
+    *s = 0;
+    s = all;
+    u64 at = 0, rs_whole = 0;
 OBJC
     sed -n '/^        const int rs_on = /p; /^        const int rs_marks = /p' "$bridge"
     cat <<'OBJC'
@@ -114,7 +138,7 @@ OBJC
     const int rays = strchr(s, 'R') || strchr(s, 'r');
     hg_rays = 0;
     written = 0; book[0] = 0;
-    for (; *s; s++) {
+    for (; *s; at += w[at] >> 16 & 0xffff, s++) {
         if (*s == 'P') { if (ce4) [ce4 endEncoding]; ce4 = nil; continue; }
         if (*s == '|') { if (ce4 && m4_c_dirty) { [ce4 barrierAfterEncoderStages:m4_c_dirty beforeEncoderStages:M4_COMP_STAGES visibilityOptions:M4_VIS]; VA_ZAEHLE(VA_RECHNEN, M4_VIS); m4_c_dirty = 0; } continue; }
         if (!ce4) {
@@ -125,12 +149,12 @@ OBJC
             m4_c_dirty = 0; m4_c_used = 0; cur_cpipe = 0;
             if (m4_alias) { [ce4 barrierAfterEncoderStages:M4_COMP_STAGES beforeEncoderStages:M4_COMP_STAGES visibilityOptions:M4_VIS]; VA_ZAEHLE(VA_RECHNEN_ANFANG, M4_VIS); }
         }
-        const u64 pipe = program[*s == 'D' ? 0 : *s == 'R' ? 1 : 2];
+        const u64 pipe = program_of(*s);
         if (RS_PARTS(pipe)) M4_IND_SPLIT();
         M4_RAY_START(pipe);
         cur_cpipe = pipe;
         bb.n_disp++;
-        note(*s == 'D' ? 'D' : 'R');
+        note(pipe == program[0] ? 'D' : 'R');
         m4_c_dirty |= MTLStageDispatch;
         m4_c_used |= MTLStageDispatch;
     }
@@ -367,9 +391,9 @@ int main(int count, char **word)
         }
         if (count > 1 && !strcmp(word[1], "ways")) {
             submission(1, 0, 0);
-            assert(tr_n == 4 && tr_ways[0].bits == 0 && tr_ways[1].bits == (TR_OPTION | TR_START | 5) && tr_ways[2].bits == (TR_START | TR_NO_CHAIN | 1) && tr_ways[3].bits == (TR_START | 6));
+            assert(tr_n == 4 && tr_ways[0].bits == 0 && tr_ways[1].bits == (TR_OPTION | TR_START | 5) && tr_ways[2].bits == (TR_START | TR_NO_CHAIN | 7) && tr_ways[3].bits == (TR_START | 6));
             // what the encoder gets of each: "asis" is what the environment says, and no number loses anything on the way
-            const unsigned starts[4] = { (unsigned)atoi(getenv("WINMAC_M4_RAY_START")), 5, 1, 6 };
+            const unsigned starts[4] = { (unsigned)atoi(getenv("WINMAC_M4_RAY_START")), 5, 7, 6 };
             u64 n = 1;
             for (int way = 0; way < 4; way++) { n = until(n, way, 0); assert((tr_begin(++n) & RS_BITS) == starts[way]); }
             printf("ok: %s\n", getenv("WINMAC_M4_TRIAL"));
@@ -414,6 +438,9 @@ int main(int count, char **word)
         // 6 as 5, and an encoder that began with something else is parted once, ahead of the first program that traces rays. One that began with such a program stays whole
         IS("R", 6, 1, "NFOSBRE"); IS("DR", 6, 1, "NFODENFOSBRE"); IS("D|r", 6, 1, "NFODOENFOSBRE"); IS("DDRDR|D", 6, 1, "NFODDENFOSBRDRODE"); IS("RDR", 6, 1, "NFOSBRDRE"); IS("D|DPD", 6, 1, "NFODODENFODE");
         IS("DR", 6, 0, "NFDENFSBRE"); IS("DR|RPDR", 6, 0, "NFDENFSBRBRENFDENFSBRE"); IS("RD|RPD", 6, 0, "NFSBRDBRENFDE");
+        // 7 as 6 where few calls behind the program are told by memory or where another one traces rays in the same pass, else as 5
+        IS("R", 7, 1, "NFOSBRE"); IS("D|R|TT", 7, 1, "NFODOENFBSBRODDE"); IS("D|R|15T", 7, 0, "NFDBENFBSBRBDDDDDDDDDDDDDDDE"); IS("D|R|16T", 7, 0, "NFDBRBDDDDDDDDDDDDDDDDE"); IS("DR|20TrD", 7, 0, "NFDENFBSBRBDDDDDDDDDDDDDDDDDDDDRDE");
+        IS("D|R|20T|RT", 7, 1, "NFODOSBRODDDDDDDDDDDDDDDDDDDDOSBRDE"); IS("DR20TPr", 7, 0, "NFDRDDDDDDDDDDDDDDDDDDDDENFSBRE"); IS("DR20TPDR", 7, 0, "NFDRDDDDDDDDDDDDDDDDDDDDENFDENFBSBRE");
         // nothing has the option: nothing to do
         for (unsigned way = 0; way < 5; way++) { IS("D|RrPR|D", way, 0, "NFDBRRENFRBDE"); IS("D|DPD", way, 1, "NFODODENFODE"); }
         int behind = 0;
@@ -425,8 +452,8 @@ int main(int count, char **word)
             run(s, 0, 1);
             behind += right_behind();
             strcpy(was, book);
-            for (unsigned way = 5; way < 7; way++) { run(s, way, 0); for (const char *c = book; *c; c++) if (*c == 'N') { c += strspn(c, "NFB"); assert(*c != 'R'); } }
-            for (unsigned way = 1; way < 7; way++) {
+            for (unsigned way = 5; way < 8; way++) { run(s, way, 0); for (const char *c = book; *c; c++) if (*c == 'N') { c += strspn(c, "NFB"); assert(*c != 'R'); } }
+            for (unsigned way = 1; way < 8; way++) {
                 run(s, way, 1);
                 if (way == 6) for (const char *c = book; (c = strchr(c, 'N')); c++) { const char *const first = strpbrk(c, "DRE"), *const ray = strpbrk(c, "RE"); assert(*ray == 'E' || first == ray); }
                 if (way != 2) assert(!right_behind());
@@ -436,7 +463,41 @@ int main(int count, char **word)
             }
         }
         assert(behind > 1000);
-        printf("ok: in %d of 40000 made-up streams rays began right behind the option, with 1, 3, 4, 5 and 6 in none\n", behind);
+        // 7 is 5 or 6 in every pass, and nothing else: the one that a pass gets is what the commands of it say. Only the barrier at the start of the new encoder never has the option: whatever of 5's needs it is ahead
+        int parted = 0, whole = 0;
+        for (int round = 0; round < 40000; round++) {
+            char s[200] = "", want[4096] = "";
+            const int passes = 1 + (int)any(4), option = (int)any(2);
+            for (int p = 0; p < passes; p++) {
+                char one[40] = "";
+                int n = 0, told = 0;
+                if (any(3)) n = snprintf(one, sizeof one, "%s", any(2) ? "D" : "D|");
+                const int late = n;
+                one[n++] = 'R';
+                for (int k = 0; k < 6; k++) switch (any(6)) {
+                    case 0: one[n++] = '|'; break;
+                    case 1: one[n++] = 'D'; break;
+                    case 2: one[n++] = 'R'; break;
+                    case 3: if (!any(4)) one[n++] = 'r'; break;
+                    default: { const int more = 1 + (int)any(12); told += more; n += snprintf(one + n, sizeof one - (size_t)n, "%dT", more); }
+                }
+                one[n] = 0;
+                const int parts = late && (strchr(one, 'r') || told < 16);
+                parted += parts; whole += late && !parts;
+                run(one, parts ? 6 : 5, option);
+                char *const second = parts ? strstr(book, "ENF") : NULL;
+                assert(!second == !parts);
+                if (parts) { strncat(want, book, (size_t)(second - book)); strcat(want, "ENFB"); strcat(want, second + 3 + (second[3] == 'O')); }
+                else strcat(want, book);
+                if (p) strcat(s, "P");
+                strcat(s, one);
+            }
+            run(s, 7, option);
+            if (strcmp(book, want)) { printf("%s with 7 is %s, not %s\n", s, book, want); return 1; }
+        }
+        assert(parted > 10000 && whole > 10000);
+        printf("ok: %d passes are parted ahead of their rays with 7, as with 6, and %d stay whole, as with 5\n", parted, whole);
+        printf("ok: in %d of 40000 made-up streams rays began right behind the option, with 1, 3, 4, 5, 6 and 7 in none\n", behind);
     }
     return 0;
 }
@@ -448,7 +509,7 @@ WINMAC_M4_RAY_START=1 "$tmp/check"
 "$tmp/check" asks 0
 WINMAC_M4_TURNS=1 "$tmp/check" asks 0
 WINMAC_M4_TURNS=2 "$tmp/check" asks 1
-for start in 5 6; do WINMAC_M4_RAY_START=$start "$tmp/check" asks 1; done
+for start in 5 6 7; do WINMAC_M4_RAY_START=$start "$tmp/check" asks 1; done
 WINMAC_M4_TRIAL=30:asis,calm "$tmp/check" asks 1
 # The bridge starts a program of the title's at two places, one with a size of its own (o[0]) and one that reads it from memory (o[8]). M4_RAY_START is right ahead of both.
 for at in 0 8; do
@@ -461,7 +522,7 @@ for at in 0 8; do
 done
 [ "$(grep -c 'ce4 setComputePipelineState:OBJ(o\[' "$bridge")" = 2 ] || { echo "the title's programs start at another place too: does it have M4_RAY_START?"; exit 1; }
 WINMAC_M4_TRIAL=2:asis,start1,nooption "$tmp/check" trial
-for start in 0 5 6; do WINMAC_M4_RAY_START=$start WINMAC_M4_TRIAL=2:asis,option+start5,start1+nochain,start6 "$tmp/check" ways; done
+for start in 0 5 6; do WINMAC_M4_RAY_START=$start WINMAC_M4_TRIAL=2:asis,option+start5,start7+nochain,start6 "$tmp/check" ways; done
 WINMAC_M4_TRIAL=30:asis,calm WINMAC_M4_TRIAL_OUT=0 "$tmp/check" count
 WINMAC_M4_TRIAL=31:asis,calm "$tmp/check" end
 sum=onequeue+cut+strict+nochain+nobatch+nolazy+rebuild

@@ -51,15 +51,13 @@ struct PadSketch: View {
         let lean = lean(part), path = part.path.offsetBy(dx: lean.width, dy: lean.height), pull = part.button.map(pull) ?? 0
         if part.isFace {
             if let fill = part.fill { context.fill(path, with: .style(fill.paint)) }
-            if pull > 0 {                                                                       // a trigger fills up from its lower edge, any other button as a whole
-                var inside = context
-                inside.clip(to: path)
-                let seen = part.seen
-                inside.fill(Path(CGRect(x: seen.minX, y: seen.maxY - seen.height * pull, width: seen.width, height: path.boundingRect.height + 26)), with: .style(Paint.padLit))
-            }
+            light(path, of: part, pull, .padLit, in: context)
             if let line = part.line { context.stroke(path, with: .style(line.paint), style: Self.line(part.width)) }
         } else if let word = part.word {
             context.draw(Text(word.text).font(.system(size: word.size, weight: .heavy, design: .rounded)).foregroundStyle((part.isOnFace && pull > 0.5 ? .line : word.tone).paint), at: word.at)
+        } else if part.isLower, let fill = part.fill {
+            context.fill(path, with: .style(fill.paint))
+            light(path, of: part, pull, .padLitLow, in: context)
         } else {
             let pressed = part.isOnFace && pull >= 1                                            // the sign on a button that is lit is dark, and it has no shade
             if let fill = part.fill, !(pressed && fill == .keyshade) {
@@ -68,6 +66,14 @@ struct PadSketch: View {
             }
             if let line = part.line { context.stroke(path, with: .style(pressed ? .padLine : line.paint), style: Self.line(part.width)) }
         }
+    }
+
+    /// A trigger fills up from its lower edge, any other button lights up as a whole
+    private func light(_ path: Path, of part: PadPart, _ pull: Double, _ paint: Paint, in context: GraphicsContext) {
+        guard pull > 0 else { return }
+        var inside = context
+        inside.clip(to: path)
+        inside.fill(Path(CGRect(x: part.seen.minX, y: part.seen.maxY - part.seen.height * pull, width: part.seen.width, height: PadArt.size.height)), with: .style(paint))
     }
 
     /// How far a button is down, 0 to 1
@@ -90,7 +96,7 @@ struct PadSketch: View {
 
 /// What a shape is made of. The drawings only say this. Which colour it is by day and by night stands in Look.swift.
 enum PadTone: Sendable {
-    case line, body, shade, grip, dark, dark2, deep, key, keyshade, text, grey, light, teal, pink, blue, lilac, green, red, yellow
+    case line, body, shade, grip, dark, dark2, dark3, deep, key, keyshade, text, grey, light, teal, pink, blue, lilac, green, red, yellow
     case sign, rest                         // only in the signs: what stands on the card itself, and the directions that are not meant
 
     var paint: Paint {
@@ -101,6 +107,7 @@ enum PadTone: Sendable {
         case .grip: .padGrip
         case .dark: .padDark
         case .dark2: .padDarkHigh
+        case .dark3: .padDarkTop
         case .deep: .padDeep
         case .key: .padKey
         case .keyshade: .padKeyShade
@@ -130,6 +137,7 @@ struct PadPart: Sendable {
     var isFace = false                      // the first shape of a button is what lights up
     var isOnFace = false                    // and this is a sign on it. Some have theirs beside them
     var seen = CGRect.zero                  // where it is. Of a trigger only what sticks out above the bumper
+    var isLower = false                     // the lower, darker face of a trigger or a bumper. It fills up together with the whole
     var open: Path?                         // of a trigger or a bumper: the part of it that nothing in front covers
     var button: PadButton? { PadButton(rawValue: id) }
     var isLight: Bool { id == "light" }
@@ -174,6 +182,7 @@ struct PadArt: Sendable {
         }
         for button in [PadButton.l1, .r1, .l2, .r2] {
             guard let i = faces[button] else { continue }
+            for j in parts.indices where j != i && parts[j].button == button && parts[j].fill != nil && parts[j].word == nil { (parts[j].isLower, parts[j].seen) = (true, parts[i].seen) }
             parts[i].open = parts[(i + 1)...].reduce(parts[i].path) { left, part in part.fill == nil || part.button == button || !part.path.boundingRect.intersects(parts[i].seen) ? left : left.subtracting(part.path) }
         }
         (self.parts, self.faces) = (parts, faces)
@@ -284,7 +293,10 @@ private struct PadSign: View {
             for part in art.parts {
                 if let fill = part.fill { context.fill(part.path, with: .style(fill.paint)) }
                 if let line = part.line { context.stroke(part.path, with: .style(line.paint), style: StrokeStyle(lineWidth: part.width, lineCap: .round, lineJoin: .round)) }
-                if let word = part.word { context.draw(Text(word.text).font(.system(size: word.size, weight: .heavy, design: .rounded)).foregroundStyle(word.tone.paint), at: word.at) }
+                if let word = part.word {                                                       // a long word is written narrow, so that its sign is no wider than the others
+                    let font = word.text.count > 3 ? Font.system(size: word.size, weight: .heavy).width(.compressed) : .system(size: word.size, weight: .heavy, design: .rounded)
+                    context.draw(Text(word.text).font(font).foregroundStyle(word.tone.paint), at: word.at)
+                }
             }
         }
         .frame(width: height * art.width / PadSigns.height, height: height)
@@ -362,12 +374,13 @@ private enum PadSigns {
 
     private static func small(_ kind: PadKind, _ button: PadButton) -> Art {
         func disc(_ sign: String) -> Art { (30, [PadPart("", .key, .line, line, circle(15, 15, 13)), PadPart("", nil, .grey, 2.2, sign)]) }
+        func label(_ word: String, _ width: CGFloat) -> Art { (width, [PadPart("", .key, .line, line, pill(width / 2, 15, width / 2 - 1.4, 9.6, round: 6)), PadPart("", word: word, width / 2, 15, 11, .grey)]) }
         let menu = "M9.6 10.4L20.4 10.4M9.6 15L20.4 15M9.6 19.6L20.4 19.6", view = "M12.6 13.2L21.4 13.2L21.4 20.4L12.6 20.4ZM8.8 16.6L8.8 9.4L17.6 9.4"
         switch (button, kind) {
         case (.create, .dualsense): return (24, [PadPart("", nil, .sign, 2.4, "M12 1.6L12 6M5.6 3.2L7.6 7M18.4 3.2L16.4 7"), PadPart("", .key, .line, line, pill(12, 19.6, 5, 9))])
         case (.options, .dualsense): return (24, [PadPart("", nil, .sign, 2, "M6 1.4L18 1.4M6 4.6L18 4.6M6 7.8L18 7.8"), PadPart("", .key, .line, line, pill(12, 20.2, 5, 8.4))])
-        case (.create, .dualshock4): return (58, [PadPart("", .key, .line, line, pill(29, 15, 27.6, 11)), PadPart("", word: "SHARE", 29, 15, 12.5, .grey)])
-        case (.options, .dualshock4): return (74, [PadPart("", .key, .line, line, pill(37, 15, 35.6, 11)), PadPart("", word: "OPTIONS", 37, 15, 12.5, .grey)])
+        case (.create, .dualshock4): return label("SHARE", 36)
+        case (.options, .dualshock4): return label("OPTIONS", 43)
         case (.create, .nintendo): return disc("M9.4 15L20.6 15")
         case (.options, .nintendo): return disc("M9.4 15L20.6 15M15 9.4L15 20.6")
         case (.share, .nintendo): return (30, [PadPart("", .key, .line, line, "M6.6 2.6L23.4 2.6C26 2.6 27.4 4 27.4 6.6L27.4 23.4C27.4 26 26 27.4 23.4 27.4L6.6 27.4C4 27.4 2.6 26 2.6 23.4L2.6 6.6C2.6 4 4 2.6 6.6 2.6Z"),
@@ -379,9 +392,9 @@ private enum PadSigns {
     }
 
     private static func circle(_ x: CGFloat, _ y: CGFloat, _ radius: CGFloat) -> String { "M\(x - radius) \(y)a\(radius) \(radius) 0 1 1 \(2 * radius) 0a\(radius) \(radius) 0 1 1 \(-2 * radius) 0Z" }
-    /// Round at its ends. `wide` and `high`: from its middle
-    private static func pill(_ x: CGFloat, _ y: CGFloat, _ wide: CGFloat, _ high: CGFloat) -> String {
-        let r = min(wide, high)
+    /// Round at its ends, or only at its corners. `wide` and `high`: from its middle
+    private static func pill(_ x: CGFloat, _ y: CGFloat, _ wide: CGFloat, _ high: CGFloat, round: CGFloat = .infinity) -> String {
+        let r = min(wide, high, round)
         return "M\(x - wide + r) \(y - high)H\(x + wide - r)a\(r) \(r) 0 0 1 \(r) \(r)V\(y + high - r)a\(r) \(r) 0 0 1 \(-r) \(r)H\(x - wide + r)a\(r) \(r) 0 0 1 \(-r) \(-r)V\(y - high + r)a\(r) \(r) 0 0 1 \(r) \(-r)Z"
     }
 }

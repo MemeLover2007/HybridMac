@@ -72,7 +72,7 @@ extension Click {
                 let open = PadArt[kind].face(.r2)!.open!
                 let points = stride(from: trigger.minX, to: trigger.maxX, by: 2).flatMap { x in stride(from: trigger.minY + trigger.height * from, to: trigger.minY + trigger.height * to, by: 2).map { CGPoint(x: x, y: $0) } }
                     .filter { open.contains($0) }
-                return Double(points.count { near(held.at($0.x, $0.y), .padLit) }) / Double(max(1, points.count))
+                return Double(points.count { point in [Paint.padLit, .padLitLow].contains { near(held.at(point.x, point.y), $0) } }) / Double(max(1, points.count))
             }
             check("\(kind.name): a trigger is as full as it is pulled", lit(0.55, 0.95) > 0.5 && lit(0, 0.45) == 0)
             let north = PadArt[kind].face(.north)!.seen
@@ -90,6 +90,13 @@ extension Click {
             let at = kind == .dualsense ? (light.midX, light.maxY - 5) : (light.midX, light.midY)
             check("\(kind.name): the light bar has the chosen colour", near(Drawn(PadSketch(kind: kind), size).at(at.0, at.1), .padLight)
                   && Drawn(PadSketch(kind: kind, reading: PadReading(light: Color(red: 1, green: 0, blue: 0))), size).at(at.0, at.1).first ?? 0 > 200)
+        }
+
+        // The words on the small buttons of the DualShock are long. Their signs still fit where all the others do, and no letter touches the edge
+        for button in [PadButton.create, .options] {
+            let sign = PadGlyph(kind: .dualshock4, button: button, height: 60), size = NSHostingView(rootView: sign.fixedSize()).fittingSize, drawn = Drawn(sign, size)
+            check("the sign \(PadKind.dualshock4.label(button)) is narrow, and its word stays inside",
+                  size.width <= 90 && [6.5, size.width - 6.5].allSatisfy { x in stride(from: CGFloat(24), through: 36, by: 2).allSatisfy { near(drawn.at(x, $0), .padKey) } })
         }
 
         // The keyboard: every key can be told apart by day and by night, and what is held lights up

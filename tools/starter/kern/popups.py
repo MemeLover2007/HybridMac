@@ -26,8 +26,20 @@ STELLT_EIN = {('m5_shaders', 'on'): dict(m5_shaders='on', log='on', log_level='m
 
 def alle(lage, wunsch, neu):
     """`neu`: das Update, das wartet (update.wartet). Bevor Setup fertig ist, gehoert das Fenster Setup."""
-    z = [f for f in (karte_voll.fenster(lage.orte, o.angepasst(wunsch, lage)[0]), redstone(lage, wunsch), m5_shaders(lage, wunsch), update(lage, neu)) if f] if lage.orte.da else []
-    return z or [f for f in [lage.orte.da and 'share' in os.environ.get(KNOEPFE, '').split() and lange_sitzung(lage.orte)] if f]       # das fragt nur, wenn sonst nichts ist
+    voll = karte_voll.fenster(lage.orte, o.angepasst(wunsch, lage)[0]) if lage.orte.da else None
+    aussetzer = None if voll or neu or not lage.orte.da else ohne_strahlen(lage, wunsch)
+    if aussetzer:       # allein, und vor dem, was wir sonst anbieten: Es geht um die Sitzung von eben. War der Grafikspeicher voll, geht das vor: Daran liegt es dann eher
+        return [aussetzer]
+    z = [f for f in (voll, redstone(lage, wunsch), m5_shaders(lage, wunsch), update(lage, neu)) if f] if lage.orte.da else []
+    if z or not lage.orte.da:
+        return z
+    return [f for f in [bessere(lage, wunsch) or 'share' in os.environ.get(KNOEPFE, '').split() and lange_sitzung(lage.orte)] if f]       # diese fragen nur, wenn sonst nichts ist
+
+
+def stellt_ein(fenster, knopf):
+    """Welche Einstellungen dieser Knopf dabei macht, {} = keine"""
+    art = (fenster or '')[len(BESSER):] if (fenster or '').startswith(BESSER) and knopf == 'use' else ''
+    return dict(profile.PROFILE[art]['settings']) if art in profile.PROFILE else STELLT_EIN.get((fenster, knopf), {})
 
 
 def native_gezeigt(orte):

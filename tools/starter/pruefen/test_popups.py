@@ -341,6 +341,14 @@ class KarteVoll(tp.MitLauf):
             self.assertEqual([k['id'] for k in z['buttons']], knoepfe, (lage.chip, wunsch))
             self.assertEqual('Ray tracing off' in ' '.join(z['points']), lage is not m2, lage.chip)
             shutil.rmtree(self.w/'Laeufe.noindex')
+        # 4K geht hier nicht, bleibt aber gewuenscht: Der Knopf stellt nur um, was darauf steht
+        gross = dict(self.GROSS, output='4k', inner='1920x1080')
+        starter.auswahl_merken(self.lage, gross)
+        self.sitzung(o.angepasst(gross, self.lage)[0])
+        [z] = zustand(self.lage)['popups']
+        self.assertEqual(z['buttons'][0]['title'], 'Use 1280 × 720')
+        wunsch = zustand(self.lage, '--popup', z['id'], '--button', 'use')['wish']
+        self.assertEqual({n: w for n, w in wunsch.items() if w != gross[n]}, dict(inner='1280x720'))
 
     def test_hoechstens_einmal_je_sitzung(self):
         starter.auswahl_merken(self.lage, self.GROSS)
@@ -368,6 +376,18 @@ class KarteVoll(tp.MitLauf):
         self.assertIsNone(karte_voll.fenster(self.orte, self.GROSS))
         self.sitzung(self.GROSS, 0, '20261224-120000-000001_Hybrid_1')
         self.assertIsNone(karte_voll.fenster(self.orte, self.GROSS))                # es zaehlt nur die letzte
+
+    def test_ohne_die_zeiten_der_karte(self):
+        """Fehlen im Log die Zeilen mit den Zeiten der Karte, weiss es nur der Blick am Ende (nachher.belege), und wie oft es geschah, sagt dann niemand"""
+        starter.auswahl_merken(self.lage, self.GROSS)
+        run = self.lauf(bilder=900, **{n: self.GROSS[n] for n in ('console', 'output', 'inner', 'raytracing')})
+        ende = json.loads((run/'Ende.json').read_text(encoding='utf-8'))
+        ende['protokoll']['karte_voll'] = True
+        (run/'Ende.json').write_text(json.dumps(ende), encoding='utf-8')
+        p = Path(protokoll.packen(run, self.orte)['path'])
+        [z] = zustand(self.lage)['popups']
+        self.assertIn('ran out of memory and dropped work.', z['text'])
+        self.assertIn('\nFull       the graphics memory: work lost. Output 1080p', protokoll.lesen(p)[1])
 
     def test_was_am_meisten_bringt(self):
         """Je Einstellung: was der Knopf umstellt. Eine Zahl steht nur dort, wo sie gezaehlt ist, und wer schon alles klein hat, bekommt keinen Knopf"""

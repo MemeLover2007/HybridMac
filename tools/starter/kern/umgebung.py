@@ -410,6 +410,9 @@ WARTEN = ABGEBEN.partition(':')[0]
 #                bleibt. Ginge eines zu frueh, laese die Karte Speicher, den es nicht mehr gibt. Bis 2026-12-29 ging nie eines. Auf M1 bis M4 liegen manche davon allein in einem eigenen Stueck
 #                Speicher, das dann mitgeht (METAL_ATOMIC_ROOM, metal/room.rs), und das gibt es auf M5 und M6 nicht: Eine Fahrt dort sagt dazu nichts. Darum zuerst nur zaehlen,
 #                auch wenn der Grafikspeicher fast voll ist (WINMAC_METAL_TIGHT)
+# METALFX_DIRECT 1: MetalFX rechnet im Auftrag des Bildes hoch, wie FSR 4, und nicht in einem eigenen daneben. Um den eigenen herum stand die Karte eines M5 Pro rund 2,5 ms je Bild still
+#                (gemessen). Auf M1 bis M4 lief es noch nie, darum bleibt es dort beim eigenen, bis jemand es mit "trial metalfx" gesehen hat. Auf einem M5 ab 20 GPU-Kernen nimmt macOS
+#                eine andere Art Hochrechner, und mit der laesst es die Bruecke auch (mfx-kind.h). Fehlt der Schalter, entscheidet sie nach dem Chip, genau wie hier (mfx-direct.h)
 KARTE = {
     #                                        M1, M2   M3, M4   M5, M6
     'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE': ('1',     '1',     '1'),
@@ -510,7 +513,13 @@ VERSUCHE = {
     'let-go': ({'WINMAC_METAL_TARGET_EVICT': '1'}, 'pictures the game drew into leave the graphics memory once it has given back the memory under them, as on an M5. Nobody has tried that on an M1 to M4 yet, and if one goes '
                'too early, the graphics chip drops out: save more often. Half an hour in the city helps most, then send the log', 'nothing, an M5 does that anyway'),
     'keep-all': ({'WINMAC_METAL_TARGET_EVICT': 'count'}, 'every picture the game drew into stays in the graphics memory, as up to version 2026-12-29, and the session log only counts how many could go',
-                 'no time, but the game needs more memory the longer you play')}
+                 'no time, but the game needs more memory the longer you play'),
+    'checks': ({'WINMAC_METAL_BOUNDS': '1'}, 'every shader looks whether it reads past the end of its data, and gets 0 there as on the console. It reads numbers one by one for that',
+               'On an M5 with 16 GB it costs about 3 ms a frame'),
+    'single-reads': ({'WINMAC_M5_WIDE_WINDOW': '0', 'WINMAC_M5_ADDR_WIDE_V2': '0', 'WINMAC_M5_RAW_COALESCE_V2': '0', 'WINMAC_M5_GATHER_OPT': '6'},
+                     'shaders read numbers one by one that they otherwise read in one go, as with "checks", but nothing looks for the end of the data', None),
+    'metalfx': ({'WINMAC_METALFX_DIRECT': '1'}, 'MetalFX works inside each frame instead of beside it, as on an M5, so the graphics chip should wait less. I have never seen that on an M1 to M4, so save more often. '
+                'It changes something only with MetalFX, not with FSR 4. After half an hour in the city, please send me the log', 'nothing, an M5 does that anyway')}
 # Wogegen ein Versuch ist, wenn nicht gegen Aussetzer
 GEGEN = {'layers': 'long black rectangles in the sky', 'soft': 'fine patterns that flicker', 'let-go': 'memory that grows the longer you play', **dict.fromkeys(('checks', 'single-reads'), 'dark rooms that suddenly turn bright red'), 'metalfx': 'waits around MetalFX'}
 # Manche sind nur fuer manche Chips, und die Fassung muss es koennen: Familien, fuer wen, und woran man es winmac.exe oder der Bruecke ansieht (hair_atomic.rs sagt, wem es das nicht gibt)

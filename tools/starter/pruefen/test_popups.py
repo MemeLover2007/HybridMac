@@ -1310,6 +1310,11 @@ class Bildformat(unittest.TestCase):
             (self.d/'auswahl.json').write_text(json.dumps(dict(frueher, hud='bridge')))
             z = zustand(self.lage)
             self.assertEqual((z['wish']['aspect'], z['wish']['hud'], z['popups']), (wahl[-1], 'bridge', []))
+            if wahl[-1] != '16x9':
+                zustand(self.lage, '--popup', 'memory-full-x', '--button', 'use')          # dieses Fenster stellt auf 16:9 zurueck, und auch das ist die letzte Wahl
+                self.assertEqual((self.auswahl()['aspect'], (self.d/'bildformat-gefragt').read_text()), ('16x9', '16x9'))
+                (self.d/'auswahl.json').write_text(json.dumps(frueher))
+                self.assertEqual(zustand(self.lage)['wish']['aspect'], '16x9')
             (self.d/'bildformat-gefragt').write_text('4x3')             # etwas, das es nicht gibt, gilt nicht
             self.assertEqual((zustand(self.lage)['wish']['aspect'], self.ids()), ('16x9', []))
             (self.d/'bildformat-gefragt').unlink()

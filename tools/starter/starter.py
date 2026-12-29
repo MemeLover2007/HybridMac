@@ -85,7 +85,7 @@ def auswahl_merken(lage, wunsch):
         popups.gefragt(lage.orte).touch()
     if wunsch['frame_generation'] == 'redstone':
         popups.redstone_gezeigt(lage.orte).touch()
-    if lage.format_gewaehlt or not o.normal(wunsch):
+    if lage.format_gewaehlt or popups.gewaehltes_format(lage.orte) != wunsch['aspect']:         # auch wenn ein anderes Fenster es umstellt (karte_voll.leichter)
         umstieg.steht(popups.format_gefragt(lage.orte), wunsch['aspect'])
     return wunsch
 

@@ -1288,7 +1288,9 @@ impl Hub {
                     crate::first_person::toggle();
                 }
             }
+            let printed = state.padmap.as_printed();
             if let Some(guide) = &mut state.guide {
+                guide.moved = !printed;
                 guide.shortcut(&keys, &script_keys, taken);
             }
             let events = state.poll(&self.devices, self.one_pad, pads, keys, &script_keys, mouse, sides, scripted);

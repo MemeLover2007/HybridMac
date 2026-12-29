@@ -12,6 +12,8 @@ pub(super) struct Guide {
     keyboard_only: bool,
     pc: bool,
     hidden: bool,
+    /// The controller has a button of the legend somewhere else (`super::padmap`): better none than a wrong one.
+    pub(super) moved: bool,
     f9: bool,
     last: u32,
     /// The bindings and the layout that the bridge has the keys of; none: those that come with it.
@@ -41,7 +43,7 @@ impl Guide {
         let next = if self.hidden || menu {
             0
         } else if pad && !self.keyboard_only {
-            1
+            u32::from(!self.moved)
         } else if self.pc {
             2 + 2 * u32::from(classic) + u32::from(driving)
         } else {
@@ -112,6 +114,9 @@ mod tests {
         assert_eq!(g.change(true, false, true, true), Some(1));
         assert_eq!(g.change(false, false, true, true), Some(5));
         assert_eq!(g.change(false, false, true, false), Some(4));
+        assert_eq!(g.change(false, false, false, true), Some(3));
+        g.moved = true;
+        assert_eq!(g.change(true, false, false, true), Some(0));
         assert_eq!(g.change(false, false, false, true), Some(3));
         g.keyboard_only = true;
         assert_eq!(g.change(true, false, false, true), None);

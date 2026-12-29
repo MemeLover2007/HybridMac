@@ -921,6 +921,25 @@ fn hints_follow_what_is_used_in_the_game() {
     assert_eq!(game.hints().used, Some(Used::Keys));
 }
 
+/// The legend in the picture says where A, B, X, Y, the shoulders and the triggers are: not while that is not so.
+#[test]
+fn no_legend_for_a_button_that_is_somewhere_else() {
+    let game = Game::new(Room { pad: Some(only(A)), extra: Extra { kind: Some(Kind::DualSense), more: 0 }, seat: Some(Look::Foot), ..Room::default() });
+    game.hub.state().guide = Some(super::super::guide::Guide::default());
+    let moved = |settings: &str, look| {
+        game.hub.state().padmap = PadMap::with(settings);
+        game.after(1_000, |room| room.seat = Some(look));
+        game.hub.state().guide.as_ref().unwrap().moved
+    };
+    assert!(!moved("", Look::Foot));
+    // A second button for the same, or another one that the legend does not have.
+    assert!(!moved("dualsense.both.Paddle1=A\ndualsense.both.L3=Up\nxbox.both.R1=RT", Look::Foot));
+    assert!(moved("dualsense.both.R2=RB", Look::Foot));
+    assert!(moved("dualsense.both.South=", Look::Foot));
+    assert!(!moved("dualsense.car.R1=X\ndualsense.car.West=RB", Look::Foot));
+    assert!(moved("dualsense.car.R1=X\ndualsense.car.West=RB", Look::Wheel(Some(1))));
+}
+
 /// The whole way from the file, in a process of its own as the file is named once: it counts from the start, a change of it
 /// a second later, and the settings menu (F10) keeps what is held in it from the title.
 #[test]

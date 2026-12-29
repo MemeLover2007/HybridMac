@@ -197,7 +197,7 @@ In Terminal, where `both` may be left out:
 
 A trigger that does what a button does is down from half of its way on and up again below 0.4, and a button on a trigger pulls it all the way. A button that is held keeps what it does until it is let go, also when the settings change or
 the player gets into a car meanwhile. The settings menu (F10) and the chord for first person go by the buttons themselves, so nobody can lock themselves out. As they come the touchpad is View, and Share and the paddles do nothing; while one of these
-does something, macOS is asked not to take a picture with Share. Share, the paddles and Nintendo's controllers were tried as stand-ins only.
+does something, macOS is asked not to take a picture with Share. The legend in the picture (`WINMAC_INPUT_GUIDE`) stays away while one of its eight buttons is somewhere else. Share, the paddles and Nintendo's controllers were tried as stand-ins only.
 
 The rest of this section is about the way through Wine and XInput, which the launcher calls "Controller (backup)".
 

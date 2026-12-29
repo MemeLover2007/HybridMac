@@ -707,6 +707,11 @@ impl PadMap {
         }
     }
 
+    /// Whether the title's A, B, X, Y, LB, RB, LT and RT are where the legend in the picture has them (`super::guide`).
+    pub(super) fn as_printed(&self) -> bool {
+        self.prompts.buttons.iter().zip(Input::ALL).take(8).all(|(button, place)| button.1 == Some(place))
+    }
+
     #[cfg(test)]
     fn with(text: &str) -> PadMap {
         let (settings, strange) = Settings::parse(text);

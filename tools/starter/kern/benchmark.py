@@ -21,7 +21,9 @@ ART = {'x': 'Series X', 's': 'Series S'}
 PROFIL = {'x': 'standard', 's': 'compact'}      # beide: 1280 x 720 auf 1080p, Sichtweite 70 %, Fussgaenger und Verkehr 50 %
 # Die Bildrate bleibt bei den 30, die das Spiel selbst verlangt, egal was sonst eingestellt ist: Nur so passen neue Ergebnisse zu den alten. Ebenso der Filter der Texturen, der
 # sonst auf jedem Chip ein anderer ist, und das Bildformat: In einem anderen hat das Bild mehr Pixel
-FEST = dict(aspect=o.NORMAL, prewarmed='on', display='gamemode', hud='apple', log='on', log_level='medium', frame_generation='off', anti_lag='off', hdr='off', texture_filter='game', frame_rate='30')
+# First person zeigt ein anderes Bild, und der Streifen mit den Tasten wird mitgezeichnet: Mit beidem waere es ein anderer Benchmark
+FEST = dict(aspect=o.NORMAL, prewarmed='on', display='gamemode', hud='apple', log='on', log_level='medium', frame_generation='off', frame_rate_shown='max', anti_lag='off', hdr='off', texture_filter='game', heat_haze='on', distance_blur='on', depth_of_field='on',
+            frame_rate='30', first_person='off', input_guide='off')
 FREI = 'version', 'controller'                  # das waehlt jeder selbst, und es steht im Ergebnis
 # Das alles bleibt, wie es jemand eingestellt hat. Maus und Zeichen kosten nichts, und "M3/M4 Experimental Shader Speedup" steht im Ergebnis (anders)
 EIGEN = (*FREI, 'mouse', 'button_symbols', 'm5_shaders')

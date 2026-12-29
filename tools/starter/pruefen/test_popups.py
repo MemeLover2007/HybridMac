@@ -26,7 +26,7 @@ import test_protokoll as tp                                 # noqa: E402
 import test_update as tu                                    # noqa: E402
 from bausteine import redstone_legen                        # noqa: E402
 import update                                               # noqa: E402
-from kern import benchmark, bildformat, lauf, optionen as o, popups, profile, umstieg, wache, werkstatt      # noqa: E402
+from kern import benchmark, bericht, bildformat, karte_voll, lauf, optionen as o, orte, popups, profile, protokoll, umstieg, wache, werkstatt      # noqa: E402
 from kern.lage import Lage                                  # noqa: E402
 from kern.orte import Orte                                  # noqa: E402
 
@@ -277,7 +277,7 @@ class Redstone(unittest.TestCase):
                 self.assertEqual((self.ids(), self.dateien()), ([], []))
         self.assertEqual(self.ids(), ['redstone'])
         app = ''.join(p.read_text(encoding='utf-8') for p in (HIER.parent/'app').glob('*.swift'))
-        self.assertEqual((app.count('"%s": "amd aspect"' % popups.KNOEPFE), app.count('if button.go == "amd" { getAMD() }')), (1, 1))
+        self.assertEqual((app.count('"%s": "amd share use aspect"' % popups.KNOEPFE), app.count('if button.go == "amd" { getAMD() }')), (1, 1))
 
     def test_wer_es_nicht_braucht(self):
         self.assertEqual(self.ids(lage=mac('Apple M5 Pro', 1010, self.d, da=False)), [])          # Setup ist nicht fertig
@@ -437,6 +437,20 @@ class ZweiAmTag(unittest.TestCase):
         self.tag += dt.timedelta(1)
         self.assertEqual(ids(), [])
 
+    def test_was_vor_dem_bildformat_kommt(self):
+        """Voller Grafikspeicher steht davor, und die Frage nach Aussetzern kommt allein: Beides geht um die Sitzung von eben. Voller Speicher wartet nie bis morgen, die Frage schon"""
+        lage, voll, aus = self.mac('M4 Max', 40, 48), dict(id='memory-full-x'), dict(id=popups.AUSSETZER)
+        def ids(voll=None, aus=None, neu=None):
+            with mock.patch.object(popups.karte_voll, 'fenster', return_value=voll), mock.patch.object(popups, 'ohne_strahlen', return_value=aus):
+                return [f['id'] for f in popups.alle(lage, dict(o.STANDARD), neu)]
+        fragen = ['aspect', 'redstone', 'm5_shaders']
+        self.assertEqual((ids(), ids(voll), ids(voll, aus), ids(None, aus)), (fragen, ['memory-full-x', *fragen], ['memory-full-x', *fragen], ['dropouts']))
+        self.assertEqual(ids(None, aus, neues(titel=['Neu'])), [*fragen, 'update'])
+        popups.heute_merken(lage.orte, 'dropouts')
+        self.assertEqual(ids(), fragen)
+        popups.heute_merken(lage.orte, 'aspect')
+        self.assertEqual((ids(None, aus), ids(voll, aus)), ([], ['memory-full-x']))
+
     def test_ein_drittes_wartet(self):
         """Auch das, was kommt, wenn sonst nichts ist, kommt nicht an die Stelle eines wartenden. Nur ansehen zaehlt nicht, und eine kaputte Datei haelt nichts auf"""
         orte = self.mac('M5 Pro', 16, 24).orte
@@ -483,6 +497,8 @@ class KarteVoll(tp.MitLauf):
         p = mock.patch.object(update, 'wartet', return_value=None)
         p.start()
         self.addCleanup(p.stop)
+        with self.orte.hybrid.exe.open('a') as h:            # ein Programm von heute: Es nimmt jede Groesse
+            h.write(' WINMAC_RENDER_AT path as a Series S '+orte.KLEINER)
         self.lage = Lage(self.orte, dict(geraet=dict(chip='Apple M4', familie=1009, ram_gib=16), optionen={}))
         for f in (popups.redstone_gezeigt, popups.gefragt):          # diese Fenster kaemen sonst dazu
             f(self.orte).touch()
@@ -500,17 +516,39 @@ class KarteVoll(tp.MitLauf):
         self.assertEqual((z['id'], z['title'], z['advice'], z['wait'], [(b['id'], b['title'], b['main'], b['go']) for b in z['buttons']]),
                          ('memory-full-'+p.name, 'The graphics memory was full', None, 0, [('use', 'Use 1080p', True, ''), ('no', 'Not now', False, '')]))
         self.assertIn('dropped 131 pieces of work.', z['text'])
-        self.assertEqual(z['points'][:2], ['Output 1080p, rendered at 1280 × 720, needs about 1.3 GB less.', 'Ray tracing off needs less too.'])
+        self.assertEqual(z['points'][:2], ['Output 1080p, rendered at 1280 × 720, needs about 1 GB less.', 'Ray tracing off needs less too.'])
         self.assertEqual(popups.knapp(z['points']), z['points'])           # passt ohne Rollen
         self.assertNotRegex(' '.join([z['title'], z['text'], *z['points']]), r"(?i)\b(we|us|our|ours|let's)\b")
         # Auch die Zusammenfassung und die fertige Nachricht sagen es, und was hilft
         s, text, _ = protokoll.lesen(p)
-        zeile = 'Full       the graphics memory: 131 pieces of work lost. Output 1080p, rendered at 1280 × 720, needs about 1.3 GB less'
+        zeile = 'Full       the graphics memory: 131 pieces of work lost. Output 1080p, rendered at 1280 × 720, needs about 1 GB less'
         self.assertIn('\n'+zeile+'\n', text)
         self.assertIn(zeile, bericht.eckdaten(s))
         z = zustand(self.lage, '--popup', z['id'], '--button', 'use')
         self.assertEqual((z['popups'], {n: z['wish'][n] for n in self.GROSS if z['wish'][n] != self.GROSS[n]}), ([], dict(output='1080p', inner='1280x720')))
         self.assertEqual({n: starter.auswahl_lesen(self.lage)[n] for n in ('console', 'output', 'inner', 'raytracing')}, dict(console='s', output='1080p', inner='1280x720', raytracing='on'))
+
+    def test_es_zaehlt_womit_das_spiel_hier_startet(self):
+        """Mit 16 GB laeuft auch die gewuenschte Series X, die Vorgabe, als Series S mit 1080p, und auf einem M2 gibt es kein Raytracing. Was schon so ist, bietet das Fenster nicht an: Der
+        Knopf taete nichts"""
+        m2 = Lage(self.orte, dict(geraet=dict(chip='Apple M2 Pro', familie=1008, ram_gib=16), optionen={}))
+        x = dict(self.GROSS, console='x', output='1440p')
+        for lage, wunsch, knoepfe in ((self.lage, x, ['ok']), (m2, x, ['ok']), (self.lage, self.GROSS, ['use', 'no']), (m2, self.GROSS, ['use', 'no'])):
+            hier = o.angepasst(wunsch, lage)[0]
+            starter.auswahl_merken(lage, wunsch)
+            self.sitzung(hier)
+            [z] = zustand(lage)['popups']
+            self.assertEqual([k['id'] for k in z['buttons']], knoepfe, (lage.chip, wunsch))
+            self.assertEqual('Ray tracing off' in ' '.join(z['points']), lage is not m2, lage.chip)
+            shutil.rmtree(self.w/'Laeufe.noindex')
+        # 4K geht hier nicht, bleibt aber gewuenscht: Der Knopf stellt nur um, was darauf steht
+        gross = dict(self.GROSS, output='4k', inner='1920x1080')
+        starter.auswahl_merken(self.lage, gross)
+        self.sitzung(o.angepasst(gross, self.lage)[0])
+        [z] = zustand(self.lage)['popups']
+        self.assertEqual(z['buttons'][0]['title'], 'Use 1280 × 720')
+        wunsch = zustand(self.lage, '--popup', z['id'], '--button', 'use')['wish']
+        self.assertEqual({n: w for n, w in wunsch.items() if w != gross[n]}, dict(inner='1280x720'))
 
     def test_hoechstens_einmal_je_sitzung(self):
         starter.auswahl_merken(self.lage, self.GROSS)
@@ -539,27 +577,44 @@ class KarteVoll(tp.MitLauf):
         self.sitzung(self.GROSS, 0, '20261224-120000-000001_Hybrid_1')
         self.assertIsNone(karte_voll.fenster(self.orte, self.GROSS))                # es zaehlt nur die letzte
 
+    def test_ohne_die_zeiten_der_karte(self):
+        """Fehlen im Log die Zeilen mit den Zeiten der Karte, weiss es nur der Blick am Ende (nachher.belege), und wie oft es geschah, sagt dann niemand"""
+        starter.auswahl_merken(self.lage, self.GROSS)
+        run = self.lauf(bilder=900, **{n: self.GROSS[n] for n in ('console', 'output', 'inner', 'raytracing')})
+        ende = json.loads((run/'Ende.json').read_text(encoding='utf-8'))
+        ende['protokoll']['karte_voll'] = True
+        (run/'Ende.json').write_text(json.dumps(ende), encoding='utf-8')
+        p = Path(protokoll.packen(run, self.orte)['path'])
+        [z] = zustand(self.lage)['popups']
+        self.assertIn('ran out of memory and dropped work.', z['text'])
+        self.assertIn('\nFull       the graphics memory: work lost. Output 1080p', protokoll.lesen(p)[1])
+
     def test_was_am_meisten_bringt(self):
-        """Je Einstellung: was der Knopf umstellt. Eine Zahl steht nur dort, wo sie nachgerechnet ist, und wer schon alles klein hat, bekommt keinen Knopf"""
-        for wahl, neu, knopf, zahl in ((dict(output='1440p', inner='game'), dict(output='1080p', inner='1280x720'), 'Use 1080p', True), (dict(output='4k', inner='1472x828'), dict(output='1080p', inner='1280x720'), 'Use 1080p', True),
-                                       (dict(output='1440p', inner='960x544'), dict(output='1080p'), 'Use 1080p', True), (dict(output='1080p', inner='1920x1080'), dict(inner='1280x720'), 'Use 1280 × 720', True),
+        """Je Einstellung: was der Knopf umstellt. Eine Zahl steht nur dort, wo sie gezaehlt ist, und wer schon alles klein hat, bekommt keinen Knopf"""
+        for wahl, neu, knopf, zahl in ((dict(output='1440p', inner='game'), dict(output='1080p', inner='1280x720'), 'Use 1080p', True), (dict(output='4k', inner='1472x828'), dict(output='1080p', inner='1280x720'), 'Use 1080p', False),
+                                       (dict(output='1440p', inner='960x544'), dict(output='1080p'), 'Use 1080p', False), (dict(output='1080p', inner='1920x1080'), dict(inner='1280x720'), 'Use 1280 × 720', False),
                                        (dict(console='x', output='1440p', inner='1472x828'), dict(console='s', output='1080p', inner='1280x720'), 'Use Series S at 1080p', False),
                                        (dict(output='1080p', inner='game'), {}, 'OK', False), (dict(output='1080p', inner='960x544'), {}, 'OK', False),
-                                       (dict(aspect='16x10', output='1080p', inner='1280x720'), dict(aspect='16x9'), 'Use 1080p in 16:9', True), (dict(aspect='21x9', output='1080p', inner='960x544'), dict(aspect='16x9'), 'Use 1080p in 16:9', True),
-                                       (dict(aspect='16x10', output='4k', inner='1920x1080'), dict(aspect='16x9', output='1080p', inner='1280x720'), 'Use 1080p in 16:9', True),
+                                       (dict(aspect='16x10', output='1080p', inner='1280x720'), dict(aspect='16x9'), 'Use 1080p in 16:9', False), (dict(aspect='21x9', output='1080p', inner='960x544'), dict(aspect='16x9'), 'Use 1080p in 16:9', False),
+                                       (dict(aspect='16x10', output='4k', inner='1920x1080'), dict(aspect='16x9', output='1080p', inner='1280x720'), 'Use 1080p in 16:9', False),
                                        (dict(aspect='16x10', console='x', output='1080p', inner='1280x720'), dict(console='s', aspect='16x9'), 'Use Series S at 1080p in 16:9', False)):
             wahl = dict(self.GROSS, **wahl)
             self.assertEqual(karte_voll.leichter(wahl), neu, wahl)
             self.sitzung(wahl)
             z = karte_voll.fenster(self.orte, wahl)
-            self.assertEqual((z['buttons'][0]['title'], '1.3 GB' in z['points'][0], len(z['buttons'])), (knopf, zahl, 1+bool(neu)), wahl)
-            self.assertEqual('1.3 GB' in karte_voll.satz(wahl), zahl)
+            self.assertEqual((z['buttons'][0]['title'], 'about 1 GB less' in z['points'][0], len(z['buttons'])), (knopf, zahl, 1+bool(neu)), wahl)
+            self.assertEqual(('about 1 GB less' in karte_voll.satz(wahl), 'GB' in karte_voll.satz(wahl)), (zahl, zahl))
             shutil.rmtree(self.w/'Laeufe.noindex')
         self.assertEqual(karte_voll.leichter(dict(self.GROSS, version='original')), {})
         quelle_ = (REPO/'tools/metal/bridge/error-reason.h').read_text(encoding='utf-8')
         self.assertIn('case 8: return "%s";' % karte_voll.GRUND, quelle_)
         self.assertEqual(protokoll.GRUND[8], karte_voll.GRUND)
         self.assertIn('", inner %ld%s%s", code, name ? ", " : ""', quelle_)             # daraus wird karte_voll.ZEILE
+
+    def test_was_vorher_geht(self):
+        """Damit es nicht so weit kommt, geben winmac.exe und die Bruecke vorher her, was entbehrlich ist. Das prueft tight-memory.sh an ihrem Text und mit erfundenen Zahlen, ohne Karte"""
+        r = sp.run(['/bin/sh', REPO/'tools/macos/tests/tight-memory.sh'], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout+r.stderr)
 
 
 class LangeSitzung(tp.MitLauf):
@@ -664,6 +719,114 @@ class LangeSitzung(tp.MitLauf):
             for privat in (tp.HAUS, str(self.w), str(Path.home()), Path.home().name, str(self.orte.spiel), self.orte.exe_name, 'karla', 'geheim', '/Users/', 'C:\\'):
                 self.assertNotIn(privat.lower(), t.lower(), wo)
         self.assertTrue(r['link'].startswith('https://github.com/metalwatch-vi/metalwatch-vi.github.io/issues/new?template=benchmark_report.yml&'))
+
+
+class OhneStrahlen(tp.MitLauf):
+    """Nach drei oder mehr Aussetzern auf M3 und M4, bei denen Arbeit mit Strahlen verloren ging, bietet HybridMac einmal an, Raytracing auszuschalten"""
+    def setUp(self):
+        super().setUp()
+        for p in (mock.patch.object(update, 'wartet', return_value=None), mock.patch.dict(os.environ, {popups.KNOEPFE: 'amd share use'})):
+            p.start()
+            self.addCleanup(p.stop)
+        self.lage = self.auf('Apple M4 Max', 1009)
+        popups.redstone_gezeigt(self.orte).touch()
+        popups.gefragt(self.orte).touch()
+
+    def auf(self, chip, familie):
+        return Lage(self.orte, dict(geraet=dict(chip=chip, familie=familie), optionen={}))
+
+    def sitzung(self, name='20261224-100000-000001_Hybrid_1', **guard):
+        p = Path(protokoll.packen(self.lauf(bilder=300, name=name), self.orte)['path'])
+        self.war(p, **guard)
+        return p
+
+    def war(self, p, **guard):
+        self.zip_aendern(p, lambda s, _: (s['settings'].update(raytracing='on'), s['guard'].update(dict(dropouts_survived=3, lost_with_rays=3, lost_without_rays=0, trial=''), **guard)))
+
+    def ids(self, *worte, lage=None):
+        return [z['id'] for z in zustand(lage or self.lage, *worte)['popups']]
+
+    def test_was_darin_steht(self):
+        p = self.sitzung(dropouts_survived=12, lost_with_rays=14)
+        [z] = popups.alle(self.lage, o.STANDARD, None)
+        self.assertEqual((z['id'], z['title'], z['advice'], z['wait'], [(b['id'], b['title'], b['main'], b['go']) for b in z['buttons']]),
+                         ('dropouts', 'The graphics chip stopped 12 times', None, 0, [('use', 'Turn it off', True, ''), ('no', 'Leave it on', False, '')]))
+        self.assertEqual(popups.knapp(z['points']), z['points'])           # passt ohne Rollen
+        alles = z['title']+' '+z['text']+' '+' '.join(z['points'])
+        self.assertRegex(alles, r'in your last session\. All of the work it lost had ray tracing in it\..* I cannot promise .*nobody has measured it yet')
+        self.assertNotRegex(alles, r"(?i)\b(we|us|our|ours|let's|recommend\w*|fix\w*)\b")
+        self.zip_aendern(p, lambda s, _: s['guard'].update(lost_without_rays=2))
+        self.assertIn('. Most of the work it lost had ray', popups.alle(self.lage, o.STANDARD, None)[0]['text'])
+        # Return drueckt den Knopf nicht, der etwas umstellt, und das Fenster sagt, dass es das kann
+        self.assertIn('button.id == "use" ? nil', (HIER.parent/'app/Popups.swift').read_text(encoding='utf-8'))
+
+    def test_wann_keines_kommt(self):
+        p = self.sitzung()
+        for guard in (dict(dropouts_survived=2), dict(lost_with_rays=2), dict(lost_without_rays=2), dict(trial='compare')):
+            self.war(p, **guard)
+            self.assertEqual(self.ids(), [], guard)
+        self.war(p)
+        self.assertEqual(self.ids(), ['dropouts'])
+        for chip, familie in (*CHIPS.items(), *NEU.items(), *FREMD.items()):
+            self.assertEqual(self.ids(lage=self.auf(chip, familie)), ['dropouts'] if familie == 1009 else [], chip)
+        for alt in ('', 'amd', 'amd share'):            # ein Fenster von vor dem Update: Dort drueckte Return den Knopf
+            with mock.patch.dict(os.environ, {popups.KNOEPFE: alt}):
+                self.assertEqual(self.ids(), [])
+        for wahl in (dict(raytracing='off'), dict(version='original')):
+            self.assertEqual(popups.alle(self.lage, dict(o.STANDARD, **wahl), None), [], wahl)
+        update.wartet.return_value = neues(titel=['Neu'])
+        self.assertEqual(self.ids(), ['update'])        # das Update zuerst
+        update.wartet.return_value = None
+        with lauf.allein(self.orte):
+            self.assertEqual(self.ids(), [])            # nie im Spiel
+        for aendern in (lambda s: s['settings'].update(raytracing='off'), lambda s: s['guard'].pop('lost_with_rays')):        # ohne Strahlen gespielt; eine Fassung von frueher
+            self.war(p)
+            self.zip_aendern(p, lambda s, _: aendern(s))
+            self.assertEqual(self.ids(), [])
+        self.war(p)
+        self.assertEqual(self.ids(), ['dropouts'])
+        self.sitzung('20261224-120000-000001_Hybrid_1', dropouts_survived=0, lost_with_rays=0)
+        self.assertEqual(self.ids(), [])                # es zaehlt nur die letzte
+
+    def test_die_knoepfe(self):
+        """"Leave it on" laesst alles, wie es ist, und "Turn it off" aendert nur Raytracing. Danach fragt es nie wieder"""
+        self.sitzung()
+        wahl = lambda: zustand(self.lage)['wish']       # was gespeichert ist, auch das, was auf diesem Mac gerade nicht geht
+        popups.ohne_strahlen_gefragt(self.orte).touch()
+        zustand(self.lage, '--choice', '{"fsr4": "on", "frame_generation": "on", "m5_shaders": "on", "draw_distance": 1.0}', '--save')
+        vorher = wahl()
+        for knopf, soll in (('no', vorher), ('use', dict(vorher, raytracing='off'))):
+            popups.ohne_strahlen_gefragt(self.orte).unlink()
+            self.assertEqual((self.ids(), self.ids(), vorher['raytracing']), (['dropouts'], ['dropouts'], 'on'))       # nur ansehen verbraucht nichts
+            self.assertEqual((self.ids('--popup', 'dropouts', '--button', knopf), wahl()), ([], soll))
+        zustand(self.lage, '--choice', '{"raytracing": "on"}', '--save')
+        self.assertEqual((wahl()['raytracing'], self.ids()), ('on', []))
+
+    def test_nie_mit_einem_anderen(self):
+        """Es kommt allein und vor allem, was HybridMac sonst anbietet, aber nie gleich nach der Antwort auf ein anderes: Erst wenn die App das naechste Mal fragt"""
+        self.sitzung()
+        update.wartet.return_value = neues(titel=['Neu'])
+        self.assertEqual(self.ids(), ['update'])
+        update.wartet.return_value = None
+        self.assertEqual((self.ids('--popup', 'update', '--button', 'later'), self.ids()), ([], ['dropouts']))
+        popups.redstone_gezeigt(self.orte).unlink()
+        popups.gefragt(self.orte).unlink()
+        self.assertEqual((self.ids(), self.ids('--popup', 'dropouts', '--button', 'no')), (['dropouts'], ['redstone', 'm5_shaders']))
+        for datei in (popups.redstone_gezeigt(self.orte), popups.gefragt(self.orte)):
+            datei.touch()
+        popups.ohne_strahlen_gefragt(self.orte).unlink()
+        for spaeter in ('bessere', 'lange_sitzung'):
+            with mock.patch.object(popups, spaeter, return_value=dict(id='better-light')):
+                self.assertEqual((self.ids(), self.ids('--popup', 'dropouts', '--button', 'no'), self.ids()), (['dropouts'], [], ['better-light']), spaeter)
+            popups.ohne_strahlen_gefragt(self.orte).unlink()
+        self.assertEqual(popups.alle(mac('Apple M4 Max', 1009, self.orte.ordner, da=False), o.STANDARD, None), [])       # Setup ist nicht fertig
+
+    def test_volle_platte(self):
+        """Laesst sich die Antwort nicht festhalten, bekommt die App trotzdem ihren Stand"""
+        self.sitzung()
+        with mock.patch.object(Path, 'touch', side_effect=OSError(28, 'voll')):
+            self.assertEqual(self.ids('--popup', 'dropouts', '--button', 'no'), [])
+        self.assertEqual(self.ids(), ['dropouts'])
 
 
 class Bessere(tp.MitLauf):
@@ -989,17 +1152,17 @@ class Bildformat(unittest.TestCase):
         self.assertEqual(self.fenster(MACBOOK, output='1440p', inner='2560x1440')['shapes']['note'], '')           # die gibt es nur bei 16:9: Jedes andere Format zeichnet dann weniger
 
     def test_wenig_speicher(self):
-        """Als Series S nimmt jedes andere Format 1,3 GB mehr, und die hat ein Mac mit weniger als 24 GB vielleicht nicht. Dort ist 16:9 hervorgehoben, und der Grund steht dabei. Wer sie
+        """Als Series S nimmt jedes andere Format mehr Speicher, und den hat ein Mac mit weniger als 24 GB vielleicht nicht. Dort ist 16:9 hervorgehoben, und der Grund steht dabei. Wer sie
         mit seiner Einstellung ohnehin schon braucht, liest davon nichts"""
         def satz(schirme):
-            return ("On an M5 Pro, 16:10 takes about 1 ms longer per picture%s (calculated), here more. %s 1.3 GB more memory. Your 16 GB can run out." % (
+            return ("On an M5 Pro, 16:10 takes about 1 ms longer per picture%s (calculated), here more. %s more memory. Your 16 GB can run out." % (
                 (' and 21:9 about 3 ms', 'Both take') if BREIT in schirme else ('', '16:10 takes')))
         klein = self.mac()
         klein.geraet['ram_gib'] = 16
         for schirme in ([MACBOOK], [MACBOOK, BREIT]):
             for lage, mehr, knapp in ((klein, {}, True), (klein, dict(console='s'), True), (klein, dict(console='s', output='1440p'), False), (self.lage, dict(console='s'), False)):
                 z = self.fenster(*schirme, lage=lage, **mehr)['shapes']
-                self.assertEqual((satz(schirme) == z['note'], '1.3 GB' in z['note'], z['chosen']), (knapp, knapp, '16x9' if knapp else '21x9' if BREIT in schirme else '16x10'), (schirme, mehr))
+                self.assertEqual((satz(schirme) == z['note'], 'more memory' in z['note'], z['chosen']), (knapp, knapp, '16x9' if knapp else '21x9' if BREIT in schirme else '16x10'), (schirme, mehr))
 
     def test_welche_schirme(self):
         """Gefragt wird mit jedem Schirm, nur nicht, wenn niemand einen nennt. Breit ist einer ab 2,2, aussen und nicht gespiegelt. Gespiegelte und hochkant gestellte zaehlen erst, wenn es

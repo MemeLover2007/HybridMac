@@ -127,10 +127,9 @@ def werte(x):
 def kombinationen():
     """Alle Kombinationen der festen Werte. Die Regler wandern dabei ueber ihre Enden und die gefahrenen Werte. Zwischenbilder haengen nur am Bildweg:
     Mit ihnen genuegt je ein Controller, ein Bildschirm, eine Anzeige und eine Aufzeichnung. Ebenso bei den Groessen und
-    Bildraten, die spaeter dazukamen: Alles mit allem waeren elfmal so viele. Das Bildformat, "M3/M4 Experimental Shader Speedup", HDR, die Grenze mit
-    Zwischenbildern, die Tastenleiste, die Knopfsymbole, Anti-lag, die Ichperspektive, die Maus und der Filter der Texturen aendern ueberall dieselben Schalter
-    und haben ihre eigene Pruefung."""
-    haupt = [x for x in o.OPTIONEN if x.id not in REGLER and x.id not in ('aspect', 'm5_shaders', 'hdr', 'frame_rate_shown', 'anti_lag', 'input_guide', 'button_symbols', 'first_person', 'mouse', 'texture_filter')]
+    Bildraten, die spaeter dazukamen: Alles mit allem waeren elfmal so viele. Das Bildformat, "M3/M4 Experimental Shader Speedup", HDR, die Grenze mit Zwischenbildern, die Tastenleiste, die Knopfsymbole, Anti-lag, die Ichperspektive, die Maus, der Filter der Texturen und was die Ferne weich macht
+    aendern ueberall dieselben Schalter und haben ihre eigene Pruefung."""
+    haupt = [x for x in o.OPTIONEN if x.id not in REGLER and x.id not in ('aspect', 'm5_shaders', 'hdr', 'frame_rate_shown', 'anti_lag', 'input_guide', 'button_symbols', 'first_person', 'mouse', 'texture_filter', *o.WEICH)]
     egal = ('controller', 'display', 'prewarmed', 'hud', 'log', 'log_level')
     erste = dict(output=('1080p', '1440p'), inner=('1280x720', '1472x828', 'game'), frame_rate=('30',))
     for spaeter, nur in ((False, erste), (True, {n: (o.STANDARD[n],) for n in egal})):
@@ -1388,14 +1387,14 @@ class Regeln(unittest.TestCase):
                                    ('1440p', '960x544', 0), ('1440p', 'game', 0)):
                 self.assertEqual([satz % gb in t for t in zeilen(mac(name), output=aus, inner=innen)], [gb < 24 and i == wo for i in (0, 1)], (name, aus, innen))
         # Jedes andere Format nimmt sie schon bei der kleinsten Groesse. Dann steht es bei den Groessen, kurz und nur einmal
-        als = 'It takes 1.3 GB more memory than 16:9. Your %d GB can run out.'
+        als = 'It takes more memory than 16:9. Your %d GB can run out.'
         self.assertEqual([fenster.groessenhinweis(dict(o.STANDARD, console='s', aspect='16x10'), mac(name)) for name in ('M4 16', 'M5 Pro 24')], [
-            'Rendered at 1280 × 800, shown at 1920 × 1200. It takes 1.3 GB more memory than 16:9. Your 16 GB can run out.', 'Rendered at 1280 × 800, shown at 1920 × 1200. 11 % more pixels than 16:9, and they cost time.'])
+            'Rendered at 1280 × 800, shown at 1920 × 1200. It takes more memory than 16:9. Your 16 GB can run out.', 'Rendered at 1280 × 800, shown at 1920 × 1200. 11 % more pixels than 16:9, and they cost time.'])
         for name, gb in (('M4 16', 16), ('M5 Pro 24', 24)):
             for k, aus, innen in itertools.product(('16x10', '21x9'), ('1080p', '1440p'), ('960x544', '1280x720', '1920x1080')):
                 lage = self.mac_mit_formaten(name)
                 z = fenster.aufbauen(lage, dict(o.STANDARD, console='s', aspect=k, output=aus, inner=innen))
-                self.assertEqual((als % gb in z['size'], json.dumps(z['options']+[z['size']], ensure_ascii=False).count('1.3 GB more')), (gb < 24, int(gb < 24)), (name, k, aus, innen))
+                self.assertEqual((als % gb in z['size'], json.dumps(z['options']+[z['size']], ensure_ascii=False).count('more memory than')), (gb < 24, int(gb < 24)), (name, k, aus, innen))
         self.assertEqual({fenster.speicherhinweis(dict(o.STANDARD, output='1440p', **x), mac('M4 16'), 'output') for x in (dict(console='s', version='original'), dict(console='x'))}, {''})
         rust = (HIER.parents[2]/'crates/winmac-loader/src/resolution.rs').read_text(encoding='utf-8')
         self.assertRegex(rust, r'if more \|\| larger')

@@ -16,6 +16,7 @@ extension Status {
         let advice: Advice?
         let wait: Int
         let buttons: [Button]
+        var log: String?        // the name of the session log it is about, if it is about one
         var shapes: Shapes?     // of the one with the screens (Shapes.swift)
     }
 
@@ -37,9 +38,12 @@ extension Starter {
     /// core says: if it could not write the answer down, nobody is asked again and again. Before all others comes the one about new shaders. It comes with what the core
     /// says about those, once, and not before the window of an update was opened anew. Only why that happened comes earlier still, and how the picture should fill the
     /// screen: that is said in a moment, and the shaders take long.
+    /// The question about a session never comes right after another window, and the log of that session opens by itself when the game ends. So it only comes when somebody
+    /// opens this window or comes back to it, with nothing else open in the minute before or since then, and not before it is known that there is no update.
     var due: Status.Popup? {
         guard free, newer == nil else { return nil }
-        let next = status?.popups?.list.first { !$0.buttons.isEmpty && (answered[$0.id].map { Date.now.timeIntervalSince($0) > 3600 } ?? true) }
+        let calm = quiet == nil && back.timeIntervalSince(closed) > 60
+        let next = status?.popups?.list.first { !$0.buttons.isEmpty && ($0.log == nil || calm) && (answered[$0.id].map { Date.now.timeIntervalSince($0) > 3600 } ?? true) }
         if !["updated", "aspect"].contains(next?.id), mustPrepare, !justUpdated, let first = shaders?.popups?.list.first(where: { !$0.buttons.isEmpty && answered[$0.id] == nil }) { return first }
         return next
     }

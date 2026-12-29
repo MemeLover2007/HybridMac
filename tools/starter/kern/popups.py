@@ -13,7 +13,7 @@ from . import bericht, bildformat, f10, karte_voll, optionen as o, profile, prot
 from .orte import dieses_update, umwandler_fassung
 from .profile import NEUESTE
 
-KNOEPFE = 'WINMAC_HYBRID_BUTTONS'       # Ziele (`go`) und Arten von Fenstern, die es im ersten nicht gab. Nur das Fenster, das fragt, weiss, ob es sie kennt (app/Core.swift)
+KNOEPFE = 'WINMAC_HYBRID_BUTTONS'       # Ziele (`go`) und Arten von Fenstern, die es im ersten nicht gab, und "use": Den Knopf drueckt Return nicht. Nur das Fenster, das fragt, weiss, ob es sie kennt (app/Core.swift)
 
 BILDWAHL = 'aspect'      # die Kennung des Fensters mit den gezeichneten Schirmen, und unter diesem Namen kennt es die App
 NATIVE = 'native-'       # so beginnt die Kennung des einen Fensters, das nicht in alle() steht
@@ -21,21 +21,26 @@ NEU, ALT = 'updated', 'old-window'       # die beiden aus wechsel.py. Auch sie s
 LANG, LANG_S = 'long-session-', 30*60       # so beginnt die Kennung des Fensters nach einer langen Sitzung, und so lange war jemand dafuer in der Welt
 BESSER, BESSER_FSR4 = 'better-', 'better-fsr4'       # so beginnt die Kennung des Fensters mit den neuen empfohlenen Einstellungen: dahinter das Profil. Das zweite holt erst FSR 4 dafuer
 STATT = 'redstone-instead-'       # so beginnt die Kennung des Fensters, das sagt, dass AMD Redstone gewaehlt ist und hier nicht geht: dahinter, warum
-NACH_DEN_ANDEREN = LANG, BESSER       # diese kommen nie neben einem anderen und nie gleich danach
-JE_TAG, FRAGEN = 2, (BILDWAHL, 'redstone', 'm5_shaders', BESSER, LANG)       # so viele von denen, die etwas fragen oder empfehlen, an einem Tag. Was geschehen ist (ein Update, voller Speicher), zaehlt nicht dazu
+AUSSETZER = 'dropouts'       # die Kennung des Fensters nach einer Sitzung mit Aussetzern der Grafikkarte
+NACH_DEN_ANDEREN = AUSSETZER, LANG, BESSER       # diese kommen nie neben einem anderen und nie gleich danach
+JE_TAG, FRAGEN = 2, (AUSSETZER, BILDWAHL, 'redstone', 'm5_shaders', BESSER, LANG)       # so viele von denen, die etwas fragen oder empfehlen, an einem Tag. Was geschehen ist (ein Update, voller Speicher), zaehlt nicht dazu
 ZEILEN, BREIT = 8, 72       # so viele Punkte passen auch bei der kleinsten Groesse hinein, ohne dass jemand rollen muss
-STELLT_EIN = {('m5_shaders', 'on'): dict(m5_shaders='on', log='on', log_level='medium'),          # Fenster und Knopf -> Einstellungen, die er dabei macht
+STELLT_EIN = {('m5_shaders', 'on'): dict(m5_shaders='on', log='on', log_level='medium'), (AUSSETZER, 'use'): dict(raytracing='off'),          # Fenster und Knopf -> Einstellungen, die er dabei macht
               **{(BILDWAHL, k): dict(aspect=k) for k in o.FORMATE}}
 
 
 def alle(lage, wunsch, neu):
-    """`neu`: das Update, das wartet (update.wartet). Bevor Setup fertig ist, gehoert das Fenster Setup. Das Bildformat zuerst. Hat heute schon jemand auf zwei davon geantwortet, warten
-    die anderen bis morgen (JE_TAG)."""
+    """`neu`: das Update, das wartet (update.wartet). Bevor Setup fertig ist, gehoert das Fenster Setup. Von den Fragen kommt das Bildformat zuerst. Hat heute schon jemand auf zwei davon
+    geantwortet, warten die anderen bis morgen (JE_TAG)."""
     if not lage.orte.da:
         return []
     genug = len(heute(lage.orte)) >= JE_TAG
     frei = lambda *fenster: [f for f in fenster if f and not (genug and f['id'].startswith(FRAGEN))]
-    return (frei(bildwahl(lage, wunsch), karte_voll.fenster(lage.orte, wunsch), redstone_geht_nicht(lage, wunsch) or redstone(lage, wunsch), m5_shaders(lage, wunsch), update(lage, neu)) or
+    voll = karte_voll.fenster(lage.orte, o.angepasst(wunsch, lage)[0])
+    aussetzer = [] if voll or neu else frei(ohne_strahlen(lage, wunsch))
+    if aussetzer:       # allein, und vor dem, was wir sonst anbieten: Es geht um die Sitzung von eben. War der Grafikspeicher voll, geht das vor: Daran liegt es dann eher
+        return aussetzer
+    return (frei(voll, bildwahl(lage, wunsch), redstone_geht_nicht(lage, wunsch) or redstone(lage, wunsch), m5_shaders(lage, wunsch), update(lage, neu)) or
             frei(bessere(lage, wunsch) or 'share' in os.environ.get(KNOEPFE, '').split() and lange_sitzung(lage.orte)))       # diese fragen nur, wenn sonst nichts ist
 
 

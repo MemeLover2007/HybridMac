@@ -213,7 +213,8 @@ def form(s):
 
 
 def bild_text(s):
-    return '%s%d x %d, %sshown at %d x %d, upscaler %s' % (''.join(x+', ' for x in form(s)), *s['rendered'], ''.join('made %d x %d first, ' % tuple(x) for x in zwischenschritt(s)), *s['output'], s['upscaler'] or 'unknown')
+    weg = ', '+s['upscaler_way'] if s.get('upscaler_way') else ''       # nur mit MetalFX, und Logs von frueher nennen ihn nicht
+    return '%s%d x %d, %sshown at %d x %d, upscaler %s%s' % (''.join(x+', ' for x in form(s)), *s['rendered'], ''.join('made %d x %d first, ' % tuple(x) for x in zwischenschritt(s)), *s['output'], s['upscaler'] or 'unknown', weg)
 
 
 def bildschirm(s):

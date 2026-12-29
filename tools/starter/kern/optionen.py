@@ -83,7 +83,7 @@ def innen_text(f):
     return ('The size the game renders at before upscaling, never above the output. The size of the output itself is native: nothing is '
             'scaled up, and FSR 4 or MetalFX only smooths the edges. More pixels show more and cost time: %s has %s times as many as %s%s'
             'The three sizes below %s are for a Mac whose graphics chip cannot keep up: the picture gets softer, and %s has %d %% '
-            'fewer pixels to work on. Where the processor holds the game back they bring nothing. The session log counts the slow frames of both, behind "Stutters". '
+            'fewer pixels to work on. Where the processor holds the game back they bring nothing. The session log counts the slow frames of both, behind "Frames of 50 ms or more". '
             'Every size goes with every output that is not smaller, with FSR 4, with MetalFX and with frame generation. One exception: at %s, frame generation by Apple '
             'MetalFX needs %s or less. What is rendered at %s or less for %s is made %s first, and scaled to the screen from there.' % (
                 name(hd), mal(hd), name(normal), groesste,
@@ -272,7 +272,7 @@ FRUEHERE_OPTIONEN = {'frame_generation_cleanup': Option('frame_generation_cleanu
 # So lief der Hybrid am 24.12.2026 ab 11:27, auch die Aufzeichnung lief dort mit. Bis zum 26.12.2026 war sie hier trotzdem aus. Jetzt ist sie an: Geht etwas
 # schief, gibt es das Log schon, und niemand muss den Fehler noch einmal herbeispielen. Wer eine Fassung von vorher hat, kommt einmal darauf (umstieg.py)
 STANDARD = dict(version='hybrid', console='x', controller='dualsense', mouse='on', input_guide='off', button_symbols='auto', first_person='off', display='gamemode', aspect=NORMAL, output='1080p', inner='1280x720',
-                fsr4='on', sharpness='game', texture_filter='auto', frame_rate='30', frame_generation='off', frame_rate_shown='max', anti_lag='on', hdr='on', raytracing='on', draw_distance=0.7, pedestrians=0.5,
+                fsr4='on', sharpness='game', texture_filter='auto', heat_haze='on', distance_blur='on', depth_of_field='on', frame_rate='30', frame_generation='off', frame_rate_shown='max', anti_lag='on', hdr='on', raytracing='on', draw_distance=0.7, pedestrians=0.5,
                 traffic=0.5, prewarmed='on', m5_shaders='off', hud='apple', log='on', log_level='medium')
 
 
@@ -533,7 +533,7 @@ def moeglich(name, wahl, lage=None):
 
 
 # Was von was abhaengt: zuerst die Fassung und die Konsole, dann das Bildformat, die Ausgabe und die innere Groesse
-REIHE = ('version', 'console', 'aspect', 'output', 'inner', 'fsr4', 'frame_rate', 'frame_generation', 'frame_rate_shown', 'anti_lag', 'hdr', 'raytracing', 'sharpness', 'texture_filter', 'controller', 'mouse', 'input_guide', 'button_symbols',
+REIHE = ('version', 'console', 'aspect', 'output', 'inner', 'fsr4', 'frame_rate', 'frame_generation', 'frame_rate_shown', 'anti_lag', 'hdr', 'raytracing', 'sharpness', 'texture_filter', *WEICH, 'controller', 'mouse', 'input_guide', 'button_symbols',
          'first_person', 'display', 'prewarmed', 'm5_shaders', 'draw_distance', 'pedestrians', 'traffic', 'hud', 'log', 'log_level')
 
 

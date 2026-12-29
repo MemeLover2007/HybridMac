@@ -5,7 +5,7 @@ import os
 import time
 
 from . import benchmark, bildformat, f10, lauf, optionen as o, original, popups, profile, protokoll, spiel, tasten, umgebung, umstieg, wache
-from .lage import REPO
+from .lage import RAM_X, REPO
 from .staende import Staende, datum
 
 
@@ -84,7 +84,7 @@ def speicherhinweis(wahl, lage, name):
     gb = lage.knapp(wahl)
     if not gb or name != o.holt_mehr(wahl):
         return ''
-    return ('It takes 1.3 GB more memory than 16:9. Your %d GB can run out.' if name == 'aspect' else         # kurz: Mehr als zwei Zeilen haben auf der Seite keinen Platz
+    return ('It takes more memory than 16:9. Your %d GB can run out.' if name == 'aspect' else         # kurz: Mehr als zwei Zeilen haben auf der Seite keinen Platz
             'Takes about 1.3 GB more memory than 1080p rendered at 1280 × 720. This Mac has %d GB, and it can run out.') % gb
 
 

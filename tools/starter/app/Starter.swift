@@ -44,6 +44,8 @@ final class Starter {
     var leaving = false                             // the other one is just opening, and this one quits: nobody starts anything here now
     @ObservationIgnored var own = NewWindow.Own()
     @ObservationIgnored var answered: [String: Date] = [:]
+    @ObservationIgnored var closed = Date.distantPast                       // when the last sheet or message over this window was closed
+    @ObservationIgnored var back = Date.now                                 // when somebody opened this window or came back to it
     @ObservationIgnored private var screens = ""            // those the core heard of last
     @ObservationIgnored private var waiting: Notice?        // what went wrong just now, as long as nobody knows whether there is a log
     @ObservationIgnored private var said: Notice.ID?

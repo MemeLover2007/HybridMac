@@ -223,7 +223,7 @@ class Klicks(unittest.TestCase):
             w, (klick, fehler) = Path(d).resolve(), uebersetzt()
             self.assertEqual(fehler, '')
             pfade = mac_bauen(w/'mac')
-            (w/'mac/hybrid/probe.exe').write_text('exe WINMAC_CLOCK_START WINMAC_RENDER_AT path as a Series S '+KLEINER+' WINMAC_FRAME_HZ_NOW WINMAC_FRAME_HZ_SHOWN WINMAC_HDR WINMAC_INPUT_FRESH')      # kennt auch die neuen Groessen, Bildraten und HDR
+            (w/'mac/hybrid/probe.exe').write_text('exe WINMAC_CLOCK_START WINMAC_DISTANCE_BLUR WINMAC_RENDER_AT path as a Series S '+KLEINER+' WINMAC_FRAME_HZ_NOW WINMAC_FRAME_HZ_SHOWN WINMAC_HDR WINMAC_INPUT_FRESH')      # kennt auch die neuen Groessen, Bildraten und HDR
             if 'shapes' in welche:          # heute kennt noch kein Programm ein anderes Bildformat
                 with (w/'mac/hybrid/probe.exe').open('a') as f:
                     f.write(' WINMAC_PICTURE_ASPECT picture shape 16x10 picture shape 21x9')

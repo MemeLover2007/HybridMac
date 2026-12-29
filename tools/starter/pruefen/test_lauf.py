@@ -1200,6 +1200,17 @@ class Benchmark(Basis):
         self.assertIn('needs Metal 4', benchmark.anzeige(alt, self.wahl)['reason'])
         self.assertEqual(a['settings'], 'Always the same settings: 1280 × 720 shown at 1920 × 1080, FSR 4, ray tracing, draw distance 70 %, pedestrians and traffic 50 %, at most 30 frames per second.')
 
+    def test_immer_in_16_9(self):
+        """In einem anderen Format hat das Bild mehr Pixel, dann waeren die Ergebnisse nicht zu vergleichen. Wer eines gewaehlt hat, liest es, und seine Wahl bleibt"""
+        self.lage.merker['bildformate'] = {'16x10', '21x9'}
+        ohne = benchmark.anzeige(self.lage, self.wahl)
+        for k, name in (('16x10', '16:10'), ('21x9', '21:9')):
+            a, eigener = benchmark.anzeige(self.lage, dict(self.wahl, aspect=k)), dict(self.wahl, aspect=k)
+            self.assertEqual(a, dict(ohne, settings=ohne['settings']+' The picture is always 16:9 here, not your %s.' % name))
+            for art in 'xs':
+                self.assertEqual((benchmark.wunsch(art, eigener)['aspect'], eigener['aspect']), ('16x9', k))
+        self.assertNotIn('16:9', ohne['settings'])
+
     def test_zu_wenig_speicher_fuer_beide(self):
         """Genannt wird die Konsole, die weniger braucht. Sonst stehen im selben Fenster zwei Zahlen."""
         nein = {'series_'+k: dict(id='series_'+k, geht='nein', grund='Needs %d GB of memory.' % gb) for k, gb in (('x', 24), ('s', 16))}

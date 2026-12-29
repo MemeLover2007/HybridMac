@@ -148,13 +148,15 @@ def anzeige(lage, eigener):
         gruende[art] = fehlt(art, wahl, lage)
         werte.append(dict(id=art, name=name, text=' '.join(saetze), blocked=gruende[art], rule=False))
     zuerst = next((k for k in (eigener['console'], *ART) if not gruende[k]), 's')
-    return dict(values=werte, chosen=zuerst, reason=gruende[zuerst], steps=schritte(), settings=gleich(), shaders=OHNE_SHADER % '“Make native”')
+    return dict(values=werte, chosen=zuerst, reason=gruende[zuerst], steps=schritte(), settings=gleich(eigener), shaders=OHNE_SHADER % '“Make native”')
 
 
-def gleich():
+def gleich(eigener=o.STANDARD):
+    """`eigener`: Wer sonst in einem anderen Bildformat spielt, liest, dass es hier nicht gilt"""
     s = profile.PROFILE[PROFIL['x']]['settings']
     aussen, innen = o.groesse(s)
-    return GLEICH % ('%d × %d shown at %d × %d' % (*innen, *aussen), *(o.zeigen(n, s[n]) for n in ('draw_distance', 'traffic')))
+    return GLEICH % ('%d × %d shown at %d × %d' % (*innen, *aussen), *(o.zeigen(n, s[n]) for n in ('draw_distance', 'traffic')))+(
+        '' if o.normal(eigener) else ' The picture is always 16:9 here, not your %s.' % o.format_von(eigener).name)
 
 
 # ---- Waehrend des Spiels ------------------------------------------------------------------------------------------------

@@ -64,7 +64,7 @@ def app_von(pid):
 def fenster(pid):
     """Dasselbe, aber nur fuer das Fenster dieses Ordners. Die App zum Laden nennt keinen: Sie richtet nur ein und reicht selbst weiter (app/Installer.swift)"""
     f = app_von(pid)
-    return f if f and (quelle.angaben(f[1]).get('WinMacRepo') == str(quelle.REPO) or not f[1].exists()) else ()
+    return f if f and (quelle.hierher(f[1]) or not f[1].exists()) else ()
 
 
 def steht_an(orte, pid=0):

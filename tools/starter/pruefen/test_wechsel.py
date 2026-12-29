@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 import unittest
 import zipfile
 from pathlib import Path
@@ -296,6 +297,16 @@ class Fremdes(Basis):
         self.legen(self.neu, self.w/'heim/Applications/HybridMac.app')          # unser neues laege da
         self.assertTrue(quelle.auf_der_platte())
         self.nicht()
+
+    def test_ein_umlaut_im_weg(self):
+        """build.sh schreibt den Ordner so hinein, wie er auf der Platte steht, oft mit einem Zeichen fuer ü. Das Fenster gibt ihn dem Starter mit zweien: u und die Punkte"""
+        ort = self.w/unicodedata.normalize('NFC', 'für')
+        ort.mkdir()
+        self.legen(self.neu, WinMacRepo=str(ort))
+        with mock.patch.object(quelle, 'REPO', self.w/unicodedata.normalize('NFD', 'für')):
+            self.assertNotEqual(str(quelle.REPO), str(ort))
+            self.assertEqual((quelle.auf_der_platte(), quelle.warum(os.environ)), (self.app, 'open'))
+            self.assertTrue(self.tauschen())
 
     def test_die_app_zum_laden(self):
         """Sie nennt keinen Ordner, richtet nur ein und reicht am Ende selbst weiter"""

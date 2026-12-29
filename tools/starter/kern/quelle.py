@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
 """Aus welchem Quelltext ist das Fenster? app/build.sh schreibt die Summe in HybridMac.app, und das Fenster gibt sie dem Starter mit (WINMAC_HYBRID_WINDOW). Der Commit taugt
 dafuer nicht: Ein Update baut das Fenster nur neu, wenn sich darin etwas geaendert hat."""
+import contextlib
 import hashlib
 import os
 import plistlib
@@ -36,6 +37,15 @@ def angaben(app):
     return z if isinstance(z, dict) and z.get('CFBundleIdentifier') == KENNUNG else {}
 
 
+def hierher(app):
+    """Ist diese App fuer diesen Ordner gebaut? Verglichen wird der Ordner und nicht sein Name: Das Fenster gibt einen Umlaut darin in zwei Zeichen weiter, und auf der Platte steht
+    er oft als eines"""
+    dort = angaben(app).get('WinMacRepo') or ''
+    with contextlib.suppress(OSError):
+        return dort == str(REPO) or os.path.samefile(dort, REPO)
+    return False
+
+
 def plaetze():
     """Wohin app/applications.sh sie stellt, in seiner Reihenfolge"""
     return [Path(os.environ.get('WINMAC_HYBRID_APPS') or '/Applications')/NAME, Path.home()/'Applications'/NAME, REPO/'aus'/NAME]
@@ -45,7 +55,7 @@ def auf_der_platte():
     """Die App, die zu diesem Starter passt: aus genau diesem Quelltext und fuer diesen Ordner gebaut. None: Es gibt sie nicht"""
     summe = quelle()
     return next((p for p in plaetze() if not p.is_symlink() and os.access(p/'Contents/MacOS/HybridMac', os.X_OK)
-                 and (angaben(p).get('HybridMacSource'), angaben(p).get('WinMacRepo')) == (summe, str(REPO))), None)
+                 and angaben(p).get('HybridMacSource') == summe and hierher(p)), None)
 
 
 def kurz(ort):

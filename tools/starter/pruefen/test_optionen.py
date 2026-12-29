@@ -875,6 +875,16 @@ class Regeln(unittest.TestCase):
                     self.assertEqual(o.sperre('frame_generation', 'redstone', wahl, lage(kann)), '')
                     self.assertEqual(o.sperre('frame_generation', 'redstone', wahl, lage(kann-{pixel})), OHNE_GROESSE_REDSTONE % pixel)       # der Plan einer Fassung von vorher
 
+    @unittest.skipUnless(hasattr(o, 'FORMATE'), 'this starter knows 16:9 alone')
+    def test_redstone_empfohlen_wo_es_gespielt_wurde(self):
+        """Gehen ist noch nicht empfehlen: Von selbst geht Redstone nur in der Form an, in der es jemand gespielt hat (REDSTONE_GEFAHREN), und die Zeiten, die dort gemessen sind, stehen bei keiner anderen"""
+        lage = self.redstone_mac()
+        for form in {*o.FORMATE}-{'16x9'}:
+            wahl = dict(o.STANDARD, aspect=form)
+            with self.subTest(aspect=form):
+                self.assertEqual((lage.redstone_empfohlen(wahl), umstieg.redstone_kommt(lage, wahl)), (False, False))
+                self.assertNotIn(' ms here', o.stand('frame_generation', 'redstone', dict(wahl, output='1440p', inner='1920x1080', frame_generation='redstone'), lage)[1])
+
     def test_redstone_sperren(self):
         """Wo es nicht geht, steht ein kurzer Grund dabei, und statt Redstone gilt MetalFX, wenn das geht, sonst nichts. Der Wunsch bleibt gemerkt"""
         voll = self.redstone_mac()

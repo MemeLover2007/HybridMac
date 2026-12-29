@@ -447,9 +447,9 @@ pub fn run(
         }
     }
     // The title's output size, one of its display modes, and the interface on a plane of its own over one below 3840x2160
-    // (winmac_loader::resolution); off unless asked for. Or both in another shape than 16:9, a trial.
+    // (winmac_loader::resolution); off unless asked for. Or both in another shape than 16:9 (winmac_loader::shape), a trial.
     let series_s = matches!(console, Console::SeriesS);
-    if !trial_shape(image.base() as u64, image.info(), !series_s)
+    if !picture_shape(image.base() as u64, image.info(), title_hash.as_str(), series_s)
         && let Ok(asked) = std::env::var(winmac_loader::resolution::SWITCH)
     {
         match crate::tables::resolution(None) {
@@ -642,31 +642,43 @@ pub fn run(
     Ok(code)
 }
 
-/// `WINMAC_TRIAL_SHAPE` (`winmac_loader::resolution::SHAPE_SWITCH`): gives the title in the image mapped at `base` an output
-/// in another shape. `false`: it has none, for want of the switch, or for the reason a line gives, and nothing was changed.
+/// `WINMAC_TRIAL_SHAPE` (`winmac_loader::shape::SWITCH`): gives the title in the image mapped at `base` a picture in another
+/// shape than 16:9. `false`: it has none, for want of the switch, or for the reason a line gives, and nothing was changed.
 #[cfg(windows)]
-fn trial_shape(base: u64, info: &winmac_pe::ImageInfo, series_x: bool) -> bool {
-    use winmac_loader::resolution::{SHAPE_SWITCH, SWITCH, hud_1080p_wanted, patch_shape, shape_wanted};
+fn picture_shape(base: u64, info: &winmac_pe::ImageInfo, hash: &str, series_s: bool) -> bool {
+    use winmac_loader::resolution::{HUD_1080P_SWITCH, SWITCH, hud_1080p_wanted, patch_shape};
+    use winmac_loader::shape;
     let set = |name: &str| std::env::var(name).ok();
-    let placed = shape_wanted(set(SHAPE_SWITCH).as_deref(), set(SWITCH).as_deref(), series_x, hud_1080p_wanted()).and_then(|shape| {
-        let Some(shape) = shape else { return Ok(None) };
+    let (output, render) = (set(SWITCH), set("WINMAC_RENDER_AT"));
+    let placed = shape::wanted(set(shape::SWITCH).as_deref(), output.as_deref(), render.as_deref()).and_then(|picture| {
+        let Some(picture) = picture else { return Ok(None) };
+        if !series_s && !hud_1080p_wanted() {
+            return Err(format!("as a Series X it needs {HUD_1080P_SWITCH}=1"));
+        }
+        crate::hooks::sets_render_size(base as usize, hash, series_s)?;
         let (table, origin) = crate::tables::resolution(None)?;
-        let (rows, mib) = patch_shape(base, info, shape, &table)?;
-        Ok(Some((shape, rows, table.modes.len(), mib, origin)))
+        Ok(Some((picture, patch_shape(base, info, picture, series_s, &table)?, table.modes.len(), origin)))
     });
     match placed {
         Ok(None) => false,
-        Ok(Some((shape, rows, modes, mib, origin))) => {
-            let ((w, h), [plane_w, plane_h]) = (shape.output, shape.plane);
+        Ok(Some((picture, placed, modes, origin))) => {
+            let ((w, h), [plane_w, plane_h], (render_w, render_h)) = (picture.output.size, picture.output.plane, picture.render);
             println!("resolution     on: the title's output is {w}x{h} ({SWITCH}, {origin})");
             println!(
-                "trial shape    on: {rows} of the title's {modes} display modes are {w}x{h} now, and its interface gets a plane of \
-                 {plane_w}x{plane_h} (both {mib} MiB) ({SHAPE_SWITCH})"
+                "{} on: {w}x{h} from {render_w}x{render_h}, {} of the title's {modes} display modes are that size now, and its \
+                 interface gets a plane of {plane_w}x{plane_h} (both {} MiB) ({})",
+                picture.shape.said,
+                placed.modes,
+                placed.planes,
+                shape::SWITCH
             );
+            if let Some((own, now)) = placed.heap {
+                println!("render heap    on: the title has {now} MiB for its render targets as a Series S instead of {own}");
+            }
             true
         }
         Err(why) => {
-            println!("trial shape    left out, the title keeps its own: {why} ({SHAPE_SWITCH})");
+            println!("picture shape  left out, the title keeps its own: {why} ({})", shape::SWITCH);
             false
         }
     }

@@ -11,7 +11,8 @@
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use winmac_loader::resolution::{Shape, shape_placed};
+use winmac_loader::resolution::shape_placed;
+use winmac_loader::shape::{self, Picture, Size};
 
 /// `xmem_alloc_wc_256_or_break` and `xmem_free_bvh` as they were.
 static BVH_ALLOC: AtomicUsize = AtomicUsize::new(0);
@@ -364,6 +365,22 @@ fn series_x_temporal_scale(output: &str, mode: &str, trial_1440: bool) -> Option
 const RENDER_SIZES: [(i32, i32); 8] =
     [(960, 544), (992, 560), (1120, 624), (1280, 720), (1472, 828), (1664, 936), (1920, 1080), (2560, 1440)];
 const RENDER_OUTPUTS: [(i32, i32); 3] = [(1920, 1080), (2560, 1440), (3840, 2160)];
+// The other shapes of the picture have a size for each of these but the last (`winmac_loader::shape`), so its table has them too.
+const _: () = {
+    let mut i = 0;
+    while i < RENDER_SIZES.len() {
+        let ((w, h), (own_w, own_h)) = (RENDER_SIZES[i], shape::OWN.renders[i]);
+        assert!(w as u32 == own_w && h as u32 == own_h);
+        i += 1;
+    }
+    let mut i = 0;
+    while i < RENDER_OUTPUTS.len() {
+        let ((w, h), (own_w, own_h)) = (RENDER_OUTPUTS[i], shape::OWN.outputs[i].size);
+        assert!(w as u32 == own_w && h as u32 == own_h);
+        i += 1;
+    }
+    assert!(RENDER_SIZES.len() == shape::OWN.renders.len() && RENDER_OUTPUTS.len() == shape::OWN.outputs.len());
+};
 
 /// What the title renders at by itself for a 1080p output, as a Series S and as a Series X.
 const OWN_SIZE: (i32, i32) = (1280, 720);
@@ -381,12 +398,38 @@ fn render_at(output: &str, asked: &str) -> Option<RenderScale> {
     (render.0 <= output.0 && fits).then_some(RenderScale::At { output, render })
 }
 
-/// [`render_at`]. With a `shape` that is not the title's own (`WINMAC_TRIAL_SHAPE`), which the loader has placed before this,
-/// there is one output and one size behind it.
-fn render_in(shape: Option<Shape>, output: &str, asked: &str) -> Option<RenderScale> {
-    let Some(shape) = shape else { return render_at(output, asked) };
-    let named = |(w, h): (u32, u32), text: &str| (text.trim() == format!("{w}x{h}")).then_some((w as i32, h as i32));
-    Some(RenderScale::At { output: named(shape.output, output)?, render: named(shape.render, asked)? })
+/// [`render_at`], or the `picture` of another shape than 16:9 that the loader has placed (`WINMAC_TRIAL_SHAPE`), which has
+/// taken its sizes from the same two switches.
+fn render_in(picture: Option<Picture>, output: &str, asked: &str) -> Option<RenderScale> {
+    picture.map_or_else(|| render_at(output, asked), |picture| Some(behind(picture.output.size, picture.render)))
+}
+
+fn behind(output: Size, render: Size) -> RenderScale {
+    let signed = |(w, h): Size| (w as i32, h as i32);
+    RenderScale::At { output: signed(output), render: signed(render) }
+}
+
+/// Whether [`render_mode`] is going to set the size the title renders at, and why not. A picture in another shape than 16:9
+/// goes only then: at its own two thirds of some of those outputs the title would leave its tiles, or come to a multiple of
+/// 64 high (`winmac_loader::shape`).
+pub fn sets_render_size(base: usize, hash: &str, series_s: bool) -> Result<(), String> {
+    if hash != RENDER_BUILD {
+        return Err("this version of the title is not known".into());
+    }
+    if !winmac_hle::modules::fidelityfx::metal_temporal_selected() {
+        return Err("it goes with FSR 4 and MetalFX temporal alone (WINMAC_FIDELITYFX_METALFX=temporal)".into());
+    }
+    let size = ("render size", &FFX_SIZE, scaled_size as *const () as usize, &RENDER_SIZE);
+    let known = if series_s {
+        group_matches(base, &[size])
+    } else {
+        if std::env::var("WINMAC_SERIES_X_TEMPORAL").as_deref() != Ok("1") {
+            return Err("as a Series X it needs WINMAC_SERIES_X_TEMPORAL=1".into());
+        }
+        let t = crate::tables::series_x_temporal(None).unwrap_or_else(|| Err("no [series_x_temporal] in a title profile".into()))?;
+        group_matches(base, &[size, ("temporal provider", &t.choose, choose_temporal as *const () as usize, &TITLE_SCALER)])
+    };
+    if known { Ok(()) } else { Err("the title's code is not the one that is known".into()) }
 }
 
 /// For the log. HybridMac's window looks for these words in the program: one without them takes no size below the title's own.
@@ -751,29 +794,36 @@ fn a_render_size_by_hand_is_one_of_a_fixed_list() {
 }
 
 #[test]
-fn the_trial_shape_has_one_render_size_and_changes_no_other() {
-    use winmac_loader::resolution::shape_wanted;
-    let shape = shape_wanted(Some("16x10"), Some("1920x1200"), true, true).unwrap();
-    assert!(shape.is_some() && shape_placed().is_none());
+fn a_picture_in_another_shape_has_its_own_render_size_and_changes_no_other() {
+    assert!(shape_placed().is_none());
     let text = |(w, h): (i32, i32)| format!("{w}x{h}");
     let sizes = |scale: Option<RenderScale>| match scale {
         Some(RenderScale::At { output, render }) => Some((output, render)),
         _ => None,
     };
-    // Without it, what goes is what went, and nothing goes behind its output.
-    for render in RENDER_SIZES.map(text).iter().map(String::as_str).chain(["", "1280x800", "960x600"]) {
+    // In 16:9 what goes is what went, and nothing goes with a size of another shape.
+    for render in RENDER_SIZES.map(text).iter().map(String::as_str).chain(["", "1280x800", "960x600", "1712x720"]) {
         for output in RENDER_OUTPUTS.map(text) {
             assert_eq!(sizes(render_in(None, &output, render)), sizes(render_at(&output, render)), "{render} behind {output}");
-            assert!(render_in(shape, &output, render).is_none(), "{render} behind {output}");
         }
-        assert!(render_in(None, "1920x1200", render).is_none(), "{render}");
-        assert_eq!(render_in(shape, "1920x1200", render).is_some(), render == "1280x800", "{render}");
+        for output in shape::SHAPES.iter().flat_map(|shape| shape.outputs).map(|out| out.size) {
+            assert!(render_in(None, &format!("{}x{}", output.0, output.1), render).is_none(), "{render} behind {output:?}");
+        }
     }
-    let scale = render_in(shape, " 1920x1200 ", " 1280x800 ").unwrap();
-    assert_eq!(render_dimensions(scale, 1920, 1200), (1280, 800));
-    assert!(takes(scale, (1920, 1200), (1280, 800), (1280, 800)));
-    for (x, y) in RENDER_OUTPUTS.into_iter().chain([(1280, 720), (3840, 2400)]) {
-        assert_eq!(render_dimensions(scale, x, y), (x, y));
+    for shape in &shape::SHAPES {
+        for output in shape.outputs {
+            for &render in shape.renders.iter().filter(|&&render| shape::goes(output.size, render)) {
+                let scale = render_in(Some(Picture { shape, output, render }), "nothing", "nothing").unwrap();
+                let ((ow, oh), (w, h)) = (output.size, render);
+                let ((ow, oh), (w, h)) = ((ow as i32, oh as i32), (w as i32, h as i32));
+                assert_eq!(render_dimensions(scale, ow, oh), (w, h));
+                assert!(takes(scale, (ow, oh), (ow * 2 / 3, oh * 2 / 3), (w, h)));
+                for (x, y) in RENDER_OUTPUTS.into_iter().chain([(1280, 720), (3840, 2400)]) {
+                    assert_eq!(render_dimensions(scale, x, y), (x, y));
+                    assert!(!takes(scale, (x, y), (x * 2 / 3, y * 2 / 3), (x, y)));
+                }
+            }
+        }
     }
 }
 

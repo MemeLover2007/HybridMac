@@ -414,6 +414,12 @@
    "why": "checksums of our own source, the keys of the shader cache"
   },
   {
+   "rule": "short-id",
+   "words": ["#12836386735d", "#24f4c75cbcb5", "#e5a245678aaa", "#581f97405f22", "#475ee124c471", "#335301d39d95", "#5ab2d8cccff6", "#d61368d47f01", "#c41c256ba780", "#aa239c5e98fb", "#3704c010c093", "#dddc5992859c", "#af37dc3cca5f", "#54ce1f1ad255", "#1f9681f9a697", "#4607346ef30d"],
+   "in": "crates/winmac-loader/tests/sixteen_nine.rs",
+   "why": "checksums of what our loader writes into the made-up title of this test, no shader's"
+  },
+  {
    "rule": "program-name",
    "words": ["#ab35294ae5ff", "#d557dead823a", "#e8b6a8939500", "#e77c81482720", "#a959f082a617", "#988653fcc4e7", "#3ed688dd02ee", "#a7430078048f", "#8856a121e1bd", "#55c1e28d5245", "#b37c7efb2b17", "#cc6983ab11f1", "#e1462a70dfe4", "#a5c9f07b54ab", "#76d472633c75", "#831ca5e12a6a", "#5f795fcaa6ed", "#b194e8d50c9d", "#d70a2bdfbfea", "#4e49fde234c1", "#2f9867de7b21", "#03f23e5a7885", "#87e3d15a36b5", "#3be94e7a24ee"],
    "in": "crates/winmac-gpu/src/title_programs.rs",

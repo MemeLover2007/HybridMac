@@ -196,6 +196,11 @@ The profile that suits this Mac is already chosen. The game opens full screen in
 - If yours does nothing, look whether macOS knows it: System Settings has a page **Game Controllers** once macOS has seen one. If yours is listed there
   and the game still does not answer to it, try **Controller (backup)** under **Controller**, and tell me in an issue on GitHub. If it is not listed,
   HybridMac cannot use it either. With a cable macOS has a driver for some Xbox controllers only ([which](docs/macos.md#game-controllers)).
+- The triggers of a DualSense (L2 and R2) push back while the game wants it, for example with a gun in your hand, or when you press the brake far down.
+  The rest of the time they are free. One thing is mine and not the game's: while you press the gas in a car, it has a soft stop near its end. I tried this
+  with an artificial controller only, so tell me if a trigger feels wrong. In the Terminal, `./Start.command controller set dualsense.trigger off` turns all
+  of it off, and `dualsense.rumble off` does the same for the vibration in the grips. `dualsense.resist.left 50` makes L2 half as strong as the game
+  wants it, `dualsense.resist.right 50` R2. A change counts at once, in a running game too. This needs the title notes that Setup offers.
 - Without a controller you play with keyboard and mouse, see "Keyboard and mouse" below.
 - A photo you save in the game's photo mode becomes a PNG in **Pictures > HybridMac**, as large as **Output** says and without HybridMac's menu or the
   frame rate on it. A line in the game says when it is there, and after the game the window shows it to you in Finder. With HDR it is an ordinary

@@ -118,8 +118,12 @@ impl Default for At {
 impl State {
     pub(super) fn mouse_at(&mut self, now: u64) -> At {
         let held = matches!(self.slots[FALLBACK].history.back(), Some(r) if matches!(r.value, Value::Pad(pad) if pad.left_trigger > 0.25));
-        let drives = self.driving.on() || self.driving.seat.place() == Place::Wheel;
-        let aims = held && !drives;
+        let controls = match self.driving.seat.place() {
+            Place::Wheel => true,
+            Place::Aboard => self.driving.flies,
+            Place::Foot | Place::Unknown => false,
+        };
+        let aims = held && !self.driving.on() && !controls;
         At { aims, near: self.eye.step(aims, sees(), now), map: self.on_map }
     }
 }
@@ -856,6 +860,20 @@ mod tests {
         controls::set(Control::MouseAim, Some(0.25));
         assert_eq!((controls::mouse_updown(0.75), controls::mouse_aim(0.5)), (1.25, 0.25));
         assert_eq!(gain_now(1.0, aims), [0.10 * 0.25, 0.10 * 0.25 * 1.25 / 0.6]);
+        // Its rows: each sets its own share, and every choice counts as it says.
+        use crate::settings::options::{Page, SETTINGS, Target};
+        for (key, least, most) in [("mouse_updown", 0.5, 2.0), ("mouse_aim", 0.25, 1.5)] {
+            let row = SETTINGS.iter().find(|s| s.key == key).unwrap();
+            let Target::Control(control) = row.target else { panic!("{key}") };
+            assert_eq!((row.page, row.choices[0].value, row.choices.last().unwrap().value), (Page::Controls, least, most), "{key}");
+            for choice in row.choices {
+                controls::set(Control::MouseUpDown, None);
+                controls::set(Control::MouseAim, None);
+                controls::set(control, Some(choice.value));
+                let is = if key == "mouse_updown" { [choice.value, 9.0] } else { [9.0, choice.value] };
+                assert_eq!([controls::mouse_updown(9.0), controls::mouse_aim(9.0)], is, "{key} {}", choice.text);
+            }
+        }
         controls::set(Control::MouseUpDown, None);
         controls::set(Control::MouseAim, None);
         assert_eq!(gain_now(1.0, aims), gain(1.0, 1.0, 1.0, aims));
@@ -910,7 +928,7 @@ mod tests {
         };
         // So quick that the rest waits whatever another test sets on the page meanwhile.
         for _ in 0..40 {
-            assert!(step(&mut turn, &mut speed, 40.0, 1.0) > 0.2);
+            assert!(step(&mut turn, &mut speed, 400.0, 1.0) > 0.2);
         }
         assert!(turn.open[0] > 100.0);
         turn.at.map = true;
@@ -933,7 +951,7 @@ mod tests {
         assert_eq!((turn.open, turn.map, turn.at.aims), ([0.0; 2], false, true));
         // The mouse was given back and comes anew.
         for _ in 0..40 {
-            step(&mut turn, &mut speed, 40.0, 1.0);
+            step(&mut turn, &mut speed, 400.0, 1.0);
         }
         assert!(turn.open[0] > 100.0);
         speed = MouseSpeed::default();

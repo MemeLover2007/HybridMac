@@ -84,7 +84,8 @@ The title knows no mouse, only a stick, and turns its camera by how far the stic
 a second to the side and 0.6 times that up and down. Measured on foot, with the title's own settings as they come, at 8 to 25 frames per second, so roughly. In
 between it goes with the third power of the way. `gameinput_look.rs` goes the way back: from how fast the hand moves to the place of the stick where the camera
 turns that fast. So a point of the mouse is about 0.10 degrees at 1x, for a slow hand and a quick one, to the side and up and down. What the hand asks for above
-the title's own limit comes right after, for a quarter of a second at most, and not when the hand has turned round. In a car it is the
+the title's own limit, and before its camera has got to that speed, comes right after: for a quarter of a second at most on foot, 0.3 seconds with a weapon and
+half a second on the map. On foot a hand that turns round leaves that behind, with a weapon and on the map the way back is taken from it. In a car it is the
 same curve. While the player aims with a weapon the camera comes nearer and has another one: with a pistol 21 degrees a second at three quarters of the way and 93
 all the way out, up and down 0.39 times that, and it needs almost half a second to get there. The layer takes that curve when the left trigger is held on foot and
 the field of view that the title tells its upscaler with every picture has become narrow enough, and a point of the mouse then stays the same way over the picture.

@@ -42,11 +42,12 @@ KNOWN = {(1920, 1080): ('57f40cef24459900eff36390bde2da3457d6d0450971149dc1d46b4
          (3840, 2160): ('147b202c44945f34ff6d78d61ca1a40e6187c9885956e0ec2b6adca13d4eb69f', {0: [60, 36], 18: [15, 9], 54: [8, 144], 83: [15, 288], 112: [15, 288], 149: [15, 288], 150: [49, 1], 151: [60, 34], 152: [120, 68], 190: [480, 270], 388: [160, 90], 391: [160, 90], 392: [160, 90]}),
          (1920, 1200): ('c35a9f449e31cec0f18e6835f95bd4dcb1f0690a51382246198328ac5f18ecb9', {0: [32, 20], 18: [8, 5], 54: [4, 80], 83: [8, 160], 112: [8, 160], 149: [8, 160], 150: [189, 1], 151: [30, 19], 152: [60, 38], 190: [240, 150], 388: [80, 50], 391: [80, 50], 392: [80, 50]}),
          (2560, 1600): ('26774badfcfb309af57131064b428d5b559c9d13adaf48f36be9c69edbd87914', {0: [40, 28], 18: [10, 7], 54: [5, 112], 83: [10, 224], 112: [10, 224], 149: [10, 224], 150: [261, 1], 151: [40, 25], 152: [80, 50], 190: [320, 200], 388: [107, 67], 391: [107, 67], 392: [107, 67]}),
+         (3456, 2160): ('9c5100d5b34d21e916a0d0a21b13b0cf085e8a20fc63d46cefebc94e4f9dd1fd', {0: [56, 36], 18: [14, 9], 54: [7, 144], 83: [14, 288], 112: [14, 288], 149: [14, 288], 150: [337, 1], 151: [54, 34], 152: [108, 68], 190: [432, 270], 388: [144, 90], 391: [144, 90], 392: [144, 90]}),
          (2560, 1080): ('ffb922c992d3686bde5cf3988ee1416ae54796113d5e0e0af6c84ff66e8d84e0', {0: [40, 20], 18: [10, 5], 54: [5, 80], 83: [10, 160], 112: [10, 160], 149: [10, 160], 150: [193, 1], 151: [40, 17], 152: [80, 34], 190: [320, 135], 388: [107, 45], 391: [107, 45], 392: [107, 45]}),
          (3440, 1440): ('2c03b36e566616452389181e2dbb9910c8d687ad968725c359123ebf8effe14f', {0: [56, 24], 18: [14, 6], 54: [7, 96], 83: [14, 192], 112: [14, 192], 149: [14, 192], 150: [235, 1], 151: [54, 23], 152: [108, 45], 190: [430, 180], 388: [144, 60], 391: [144, 60], 392: [144, 60]}),
          (3840, 1600): ('10d7fe2ee23c53769d79701338b4f8f75647ee09c747d4e4b157fc0f899b0beb', {0: [60, 28], 18: [15, 7], 54: [8, 112], 83: [15, 224], 112: [15, 224], 149: [15, 224], 150: [45, 1], 151: [60, 25], 152: [120, 50], 190: [480, 200], 388: [160, 67], 391: [160, 67], 392: [160, 67]})}
 RENDERED = ((960, 544), (992, 560), (1120, 624), (1280, 720), (1472, 828), (1664, 936), (1920, 1080), (2560, 1440),
-            (960, 600), (1280, 800), (1472, 920), (1920, 1200), (1720, 720), (2216, 936), (2560, 1080), (1920, 800))
+            (960, 600), (1280, 800), (1472, 920), (1664, 1040), (1920, 1200), (1720, 720), (2216, 936), (2560, 1080), (1920, 800))
 METAL = shutil.which('xcrun') and not subprocess.run(['xcrun', '-f', 'metal'], stdout=subprocess.PIPE, stderr=subprocess.PIPE).returncode
 
 
@@ -378,7 +379,7 @@ class Room(unittest.TestCase):
         return ''
 
     def test_room(self):
-        for display in layout.DISPLAYS+((3456, 2160),):
+        for display in layout.DISPLAYS:
             self.assertEqual(self.problem(display), '', display)
         for display in ((3840, 2400), (5120, 2160), (4096, 2160)):    # AMD hat dafuer ein zweites Netz mit groesseren Feldern. Dieses hier reicht bis 3840x2160.
             self.assertIn('has no room', self.problem(display), display)
@@ -386,7 +387,7 @@ class Room(unittest.TestCase):
     def test_a_row_is_full(self):
         """186 rechnet 32 Punkte auf einmal. Wo eine Zeile damit nicht aufgeht, muss er daneben Nullen schreiben: Das naechste 3x3 liest sie."""
         line = re.search(r'#define ROWS_REACH_OVER (.*)', net_text.COMMON)[1].replace('/', '//')
-        for display in layout.DISPLAYS+((3456, 2160),):
+        for display in layout.DISPLAYS+tuple((n, 1440) for n in range(3200, 3329, 16)):       # auch jeder Rest, den eine Breite haben kann
             step = next(s for s in plan.network('simd', {k: 0 for k in ('edge', 'residual', 'decoder', 'model')}, display) if s['at'] == '186')
             self.assertEqual(eval(line.replace('RS_W', str(display[0]))), 32*step['groups'][0] > 4*layout.second(display)[0], display)
         self.assertEqual([d for d in layout.DISPLAYS if layout.second(d)[0] % 8], [(3440, 1440)])
@@ -406,11 +407,16 @@ class Plan(unittest.TestCase):
         self.assertEqual(whole, json.loads(json.dumps(whole)))
         self.assertEqual(list(whole['displays']), ['%dx%d' % d for d in layout.DISPLAYS])
         self.assertEqual([size for size, p in whole['displays'].items() if 'clean' in p], ['1920x1080'])
-        for p in whole['displays'].values():
-            self.one_size(p, texts, kernels)
+        def around(f):
+            """Die Punkte rings um das Feld, einzeln gezaehlt: eine Zeile darueber und darunter, links einer, rechts bis zu 33, soweit die Zeile reicht"""
+            right = min(f.width+33, f.row//f.pixel-1)
+            return sum(not (0 <= x < f.width and 0 <= y < f.height) for y in range(-1, f.height+1) for x in range(-1, right))
+        for size, p in whole['displays'].items():
+            display = tuple(map(int, size.split('x')))
+            self.one_size(p, texts, kernels, {at: sum(-(-around(f)//32) for f in fields) for at, fields in layout.borders(display).items()})
         self.assertNotIn('ulong,', texts['picture-32'])
 
-    def one_size(self, p, texts, kernels):
+    def one_size(self, p, texts, kernels, rims):
         outside = {'color', 'color_before', 'depth', 'depth_before_full', 'motion', 'output'}
         self.assertEqual(set(p['ways']), {'m5', 'simd', 'simd32'})
         for way, w in p['ways'].items():
@@ -421,7 +427,11 @@ class Plan(unittest.TestCase):
                     self.assertIn(s['kernel'], kernels[s['source']])
                 self.assertIn(s['when'], ('always', 'history', 'first'))
                 self.assertEqual(sum(k in s for k in ('groups', 'grid', 'indirect')), 1)
-                self.assertTrue(all(0 < n < 1000 for n in s['threads']+s.get('groups', [])+s.get('grid', [])), s)
+                self.assertTrue(0 < s['threads'][0]*s['threads'][1]*s['threads'][2] <= 1024, s)
+                if s['kernel'].startswith('rs_border'):             # ein Faden je Punkt am Rand, so viele wie hier abgezaehlt
+                    self.assertEqual((s['threads'], s['groups']), ([32, 1, 1], [rims[int(s['at'])], 1, 1]), s)
+                else:
+                    self.assertTrue(all(0 < n < 1000 for n in s.get('groups', [])+s.get('grid', [])), s)
                 for kind, _, name, *at in s['bind']:
                     known = {'texture': outside | set(p['textures']), 'buffer': {'weights', 'camera'} | set(p['buffers']), 'const': set(p['constants']),
                              'frame': set(p['frame']), 'sampler': {'nearest', 'color'}}[kind]

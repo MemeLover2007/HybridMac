@@ -227,7 +227,8 @@ int main(int argc, char **argv)
         sag((groesse + ", drive in a bend, traffic").c_str(), a, c, um(c, {0.05, 0, 1.0}, 1.8, 0, 0.3), 0.1);
     }
     // 16:10 and 21:9: the title sees more, and the picture shown says how much. Nothing may take it for 16:9.
-    for (const auto &[ow, oh, w, h] : {array{1920, 1200, 960, 600}, array{1920, 1200, 1280, 800}, array{2560, 1600, 1472, 920}, array{2560, 1080, 1288, 544}, array{2560, 1080, 1720, 720},
+    for (const auto &[ow, oh, w, h] : {array{1920, 1200, 960, 600}, array{1920, 1200, 1280, 800}, array{2560, 1600, 1472, 920}, array{3456, 2160, 1280, 800}, array{3456, 2160, 1664, 1040},
+                                       array{2560, 1080, 1288, 544}, array{2560, 1080, 1720, 720},
                                        array{3440, 1440, 1328, 560}, array{3440, 1440, 1720, 720}, array{3840, 1600, 1920, 800}}) {
         W = w; H = h; OW = ow; OH = oh; SEITEN = double(ow) / oh;
         const string groesse = to_string(w) + "x" + to_string(h) + " to " + to_string(ow) + "x" + to_string(oh);

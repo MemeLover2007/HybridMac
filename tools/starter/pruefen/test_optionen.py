@@ -851,7 +851,7 @@ class Regeln(unittest.TestCase):
             self.assertEqual(neu(kaputt).ohne_redstone_groesse((2560, 1440)), '', kaputt)
         umwandler = Path(__file__).resolve().parents[2]/'macos/redstone'
         r = subprocess.run([sys.executable, '-I', '-B', '-c', 'import sys; sys.path.insert(0, sys.argv[1]); import layout; print(layout.DISPLAYS)', str(umwandler)], capture_output=True, text=True)
-        self.assertLessEqual({*o.AUSGABE.values(), (1920, 1200), (2560, 1600), (2560, 1080), (3440, 1440)}, set(ast.literal_eval(r.stdout)))      # alles, was der Starter anbietet, kann der Umwandler
+        self.assertLessEqual({*o.AUSGABE.values(), (1920, 1200), (2560, 1600), (3456, 2160), (2560, 1080), (3440, 1440), (3840, 1600)}, set(ast.literal_eval(r.stdout)))      # alles, was der Starter anbietet, kann der Umwandler
 
     def test_redstone_sperren(self):
         """Wo es nicht geht, steht ein kurzer Grund dabei, und statt Redstone gilt MetalFX, wenn das geht, sonst nichts. Der Wunsch bleibt gemerkt"""

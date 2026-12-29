@@ -647,6 +647,21 @@ fn every_button_can_be_on_every_other_one() {
     assert_eq!(copy.classes[none.iter().find(|n| n.0 == 205).unwrap().1], format!("winmac.Sign{}", sign::number_of(&Sign::Nothing).unwrap()));
 }
 
+/// As it comes each controller has its own signs, and the title's pictures only where they do not say whose they are.
+#[test]
+fn each_controller_has_its_own_signs() {
+    use Control::{Down, Left, Ls, Right, Rs, Up};
+    let title_s = |family| GAME.into_iter().filter(|&control| pad(family, &[]).sign(control) == Sign::Title(control)).collect::<Vec<_>>();
+    assert_eq!(title_s(Family::Xbox), GAME);
+    for (family, same) in [(Family::PlayStation, vec![Up, Down, Left, Right]), (Family::Nintendo, vec![Up, Down, Left, Right, Ls, Rs])] {
+        for control in GAME {
+            let sign = pad(family, &[]).sign(control);
+            assert_eq!(sign == Sign::Title(control), same.contains(&control), "{family:?} {control:?}");
+            assert!(same.contains(&control) || matches!(&sign, Sign::Pad(whose, _) if *whose == family), "{sign:?}");
+        }
+    }
+}
+
 /// The same for a layer that cannot answer: the copy for a binding shows it.
 #[test]
 fn a_copy_for_one_binding_shows_that_binding() {

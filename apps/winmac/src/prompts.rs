@@ -232,7 +232,11 @@ impl Way {
     }
 
     fn number(&self) -> u64 {
-        (self.edition)() ^ self.wish.turn.map_or(0, |turn| (since_start().as_secs() / turn.max(1) + 1) << 48)
+        self.number_at(since_start().as_secs())
+    }
+
+    fn number_at(&self, seconds: u64) -> u64 {
+        (self.edition)() ^ self.wish.turn.map_or(0, |turn| (seconds / turn.max(1) + 1) << 48)
     }
 }
 
@@ -1123,6 +1127,41 @@ mod tests {
             assert_eq!(seen.answer(&way, other.as_bytes()), None, "{other}");
         }
         assert_eq!(seen.answer(&way, b"winmac.Now\xff"), None);
+    }
+
+    /// Somebody moves a button in the very moment in which the answers are worked out: the next question gets the new one.
+    #[test]
+    fn a_change_while_the_answers_are_worked_out_is_not_lost() {
+        static STATE: AtomicU64 = AtomicU64::new(1);
+        let input = || {
+            let pad = if STATE.load(Ordering::Relaxed) == 3 { BTreeMap::from([(Control::Rt, Some(Button::L1))]) } else { BTreeMap::new() };
+            let _ = STATE.compare_exchange(2, 3, Ordering::Relaxed, Ordering::Relaxed);
+            Input { pad, ..Input::default() }
+        };
+        let (seen, way) = game(&whole(), wish(PLAYSTATION, false), true, input, || STATE.load(Ordering::Relaxed));
+        assert!(seen.copy_for(&way, &way.now().1.unwrap()).is_some());
+        let ask = || seen.answer(&way, format!("{ASKS}208").as_bytes());
+        assert_eq!(ask(), Some("winmac.Pad208"));
+        STATE.store(2, Ordering::Relaxed);
+        assert_eq!((ask(), ask(), ask()), (Some("winmac.Pad208"), Some("winmac.Pad205"), Some("winmac.Pad205")));
+    }
+
+    /// The look at all signs (`WINMAC_PROMPTS_TURN`): each has its time, and with each the symbols are told anew.
+    #[test]
+    fn the_look_at_all_signs_goes_round() {
+        let input = || Input { keys: keys(&[(Control::A, "Space")]), ..Input::default() };
+        let (_, way) = game(&whole(), Wish { turn: Some(5), ..wish(None, false) }, true, input, || 9);
+        let shown = |seconds| match way.wish.hands(input(), seconds).unwrap() {
+            Hands::Keys(_) => None,
+            Hands::Pad(family, _) => Some(family),
+        };
+        assert_eq!([0, 5, 10, 15, 20].map(shown), [None, Some(Family::PlayStation), Some(Family::Nintendo), Some(Family::Xbox), None]);
+        for seconds in 1..100 {
+            let same = seconds % 5 != 0;
+            assert_eq!((shown(seconds) == shown(seconds - 1), way.number_at(seconds) == way.number_at(seconds - 1)), (same, same), "{seconds}");
+        }
+        let (_, still) = game(&whole(), wish(None, false), true, input, || 9);
+        assert_eq!((still.number_at(0), still.number_at(1000)), (9, 9));
     }
 
     /// Every symbol that asks gets an answer from the start: a name that the interface does not find is an error in the middle of

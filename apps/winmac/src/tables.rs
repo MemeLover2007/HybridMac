@@ -1059,7 +1059,7 @@ icons = { 3 = "a", 40 = "other" }
         assert_eq!((t.search, sorted(t.icons.0)), (Ok((0x18010, vec![1, 2, 3, 4, 5])), vec![(3, Control::A), (40, Control::Up)]));
         for (was, now) in [
             ("ways = { 40 = \"up\" }\n", ""), ("40 = \"up\"", "40 = \"b\""), ("40 = \"up\"", "40 = \"upwards\""), ("40 = \"up\"", "3 = \"up\""), ("40 = \"up\"", "41 = \"up\""),
-            ("40 = \"up\"", "40 = \"up\", 3 = \"down\""), ("40 = \"up\"", "x = \"up\""), (", bytes = [1, 2, 3, 4, 5]", ""), ("[prompts_live]", "[prompts_live]\nmore = 1"),
+            ("40 = \"up\"", "40 = \"up\", 3 = \"down\""), ("40 = \"up\"", "40 = \"up\", 41 = \"down\""), ("40 = \"up\"", "x = \"up\""), (", bytes = [1, 2, 3, 4, 5]", ""), ("[prompts_live]", "[prompts_live]\nmore = 1"),
         ] {
             assert!(more.contains(was));
             let t = prompts(Some(kept(&more.replace(was, now)))).unwrap().unwrap_or_else(|e| panic!("{e}"));

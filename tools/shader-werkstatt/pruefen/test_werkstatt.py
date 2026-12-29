@@ -2198,6 +2198,19 @@ class Einzelnes(unittest.TestCase):
             self.assertEqual(verbessern.verbessere(b'alt', ('zeros', 'short', 'reciprocal'), ['0'])[0], None)
             self.assertGreaterEqual(len(gerufen), 2)
 
+    def test_abschnitte_ohne_shader(self):
+        """Kommt in eigenen Angaben zum Spiel ein Abschnitt dazu, der keinen Shader nennt, gelten die vorbereiteten weiter: Die Kennung ist die von vorher. Jeder andere zaehlt"""
+        with tempfile.TemporaryDirectory() as t:
+            p = Path(t)/'titel.toml'
+            def kennung(dazu=''):
+                p.write_text('[functions.other]\nrva = 1\n\n[groups]\nlist = [\n  "a",\n]\n'+dazu)
+                return kern.angaben(p)
+            for name in ('first_person', 'prompts', 'prompts_live', 'seat', 'functions.assign_text'):
+                self.assertEqual(kennung('\n[%s]\nx = { rva = 7, bytes = [1] }\n' % name), kennung(), name)
+                self.assertNotEqual(kennung('\n[%s_too]\nx = 1\n' % name), kennung(), name)
+        for name in ('WINMAC_PROMPTS_LIVE', 'WINMAC_PROMPTS_FOLLOW'):       # welche Knopfsymbole zu sehen sind, steht auch in keinem
+            self.assertTrue(kern.NUR_FAHRT.fullmatch(name), name)
+
     def test_nur_fahrtschalter_fallen_weg(self):
         for n in ('WINMAC_LOG', 'WINMAC_OFFSCREEN', 'WINMAC_METAL_CACHE', 'WINMAC_SHADER_HINWEIS', 'WINMAC_M4_NOTBREMSE', 'WINMAC_M4_WEITER', 'WINMAC_M4_NEW_QUEUE', 'WINMAC_M4_NEW_QUEUE_TEST', 'WINMAC_M4_OLD_QUEUE_TEST', 'WINMAC_M4_ERHOLUNG', 'WINMAC_M4_ERHOLUNG_TEST', 'WINMAC_M4_FSR4_BLAME',
                   *('WINMAC_M4_'+n for n in ('MESH_PASSES', 'ROW_WAIT', 'COUNTS_CLEAR', 'GROUP_CHECK', 'ALTE_LUECKEN', 'MARKS_AFTER_ERROR', 'SLOW_PASSES', 'DUMP_DIR', 'MESH_OWN_COUNT', 'LODBIAS')), 'WINMAC_RT_FENCE_SPLIT', 'WINMAC_ANISOTROPY', 'WINMAC_SECOND_LODBIAS', 'WINMAC_METAL_WHOLE_PRIMITIVES', 'WINMAC_METAL_ATOMIC_LAYERS', 'WINMAC_METAL_VIEW_KINDS',

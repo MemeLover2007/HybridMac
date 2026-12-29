@@ -59,7 +59,7 @@ final class Starter {
     private(set) var quiet: (job: Running, end: Task<Void, Never>)?         // looks for updates by itself
     private let drawn: Bool                         // a picture: nothing is asked and nothing is started
 
-    init(core: Core?, installer: Installer = Installer()) { (self.core, self.installer, drawn, hub) = (core, installer, false, PadHub()) }
+    init(core: Core?, installer: Installer = Installer(), hub: PadHub = PadHub()) { (self.core, self.installer, drawn, self.hub) = (core, installer, false, hub) }
 
     /// For pictures of the window in every state (pruefen/Picture.swift).
     init(status: Status?, shaders: Shaders?, work: Work = .none, messages: [Message] = [], progress: Message? = nil, update: Message? = nil, trouble: Notice? = nil, photos: Notice? = nil, installer: Installer = Installer(), hub: PadHub = PadHub()) {

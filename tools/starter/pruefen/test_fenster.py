@@ -233,9 +233,9 @@ class Klicks(unittest.TestCase):
                 with (w/'mac/hybrid/probe.exe').open('a') as f:
                     f.write(' WINMAC_PICTURE_ASPECT picture shape 16x10 picture shape 21x9')
                 bruecke_bauen(w/'mac/hybrid/bruecke/aarch64-unix/winmac_metal.so', namen=(*NAMEN, 'WINMAC_PICTURE_ASPECT', 'picture shape: picture'))
-            if 'keys' in welche:            # und noch keines eigene Tasten
+            if {'keys', 'controls'} & {*welche}:            # und noch keines eigene Tasten
                 with (w/'mac/hybrid/probe.exe').open('a') as f:
-                    f.write(' '+SCHALTER)
+                    f.write(' %s WINMAC_PAD_SETTINGS WINMAC_NATIVE_PADS WINMAC_MOUSE_SENS WINMAC_MOUSE_UPDOWN WINMAC_MOUSE_AIM' % SCHALTER)
             alles = json.loads(pfade.read_text())
             spiel = Path(alles.pop('spiel'))/alles.pop('spiel_exe')         # das Spiel waehlt erst der Klick
             pfade.write_text(json.dumps(alles))
@@ -294,6 +294,12 @@ class Tastenwahl(Klicks):
     """Auch fuer sich: Welche Taste gedrueckt ist, wo sie liegt, was darauf steht, und was der Kern aus ihr macht"""
     def test_eine_handlung_auf_einer_anderen_taste(self):
         self.klicken('keys')
+
+
+class Steuerung(Klicks):
+    """Auch fuer sich: die Seite "Controls", mit dem echten Kern dahinter"""
+    def test_jeder_knopf_tut_was_da_steht(self):
+        self.klicken('controls')
 
 
 class Zeichnungen(Klicks):

@@ -13,7 +13,7 @@ struct PadPlan {
     let kind: PadKind
     let size: CGSize                // of all of it
     let words: CGFloat              // how wide a line is
-    let picture: CGRect             // where the drawing is
+    private(set) var picture: CGRect            // where the drawing is
     let left, right: [PadSpot]
     let step: CGFloat               // from line to line
     private(set) var ways: [Way] = []
@@ -28,6 +28,9 @@ struct PadPlan {
         (self.kind, self.size, step) = (kind, size, size.height / CGFloat(rows))
         self.words = min(words.upperBound, max(words.lowerBound, (size.width - wide) / 2 - gap))
         picture = CGRect(x: (size.width - wide) / 2, y: size.height * 0.02 + (high - wide / 1.5) / 2, width: wide, height: wide / 1.5)
+        // The line of the small button on top goes past above the shoulder buttons. Where they are as high as it, the drawing goes down a little
+        let low = level(0) + 9 * wide / 520 - ([.l2, .r2].compactMap(box).map(\.minY).min() ?? .infinity)
+        if low > 0 { picture.origin.y += min(low, size.height - picture.maxY) }
         for onRight in [false, true] { lay(onRight ? right : left, onRight: onRight) }
     }
 
@@ -139,7 +142,7 @@ struct PadPlan {
     }
 }
 
-private extension PadArt {
+extension PadArt {
     /// The button one sees there
     func top(at point: CGPoint) -> PadButton? { parts.last { $0.fill != nil && $0.path.contains(point) }?.button }
 }

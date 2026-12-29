@@ -138,6 +138,10 @@ struct Click {
             pads(check: check)
             return print("everything works")
         }
+        if words.last == "controls" {       // the page Controls (Steuerung)
+            try await controls(starter.core!, check: check) { await wait($0, until: $1) }
+            return print("everything works")
+        }
         if words.last == "keys" {           // and the last one (Tastenwahl)
             try await keys(starter.core!, check: check) { await wait($0, until: $1) }
             return print("everything works")

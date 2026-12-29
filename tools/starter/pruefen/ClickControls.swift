@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
+// The page Controls: whether its lines end where they say, and what the core makes of a click there. Without a window and without a controller. Click.swift calls this, in a run
+// of its own. The made-up Mac has a program that knows settings of a controller and keys of one's own, and all of the core is the real one.
+import SwiftUI
+
+extension Click {
+    /// What is wrong with the lines beside this controller
+    @MainActor private static func faults(_ plan: PadPlan, _ spots: [PadSpot]) -> [String] {
+        let art = PadArt[plan.kind], scale = plan.picture.width / PadArt.size.width
+        func under(_ point: CGPoint) -> PadButton? { art.top(at: CGPoint(x: (point.x - plan.picture.minX) / scale, y: (point.y - plan.picture.minY) / scale)) }
+        func lines(_ way: PadPlan.Way) -> [CGRect] { zip(way.points, way.points.dropFirst()).map { CGRect(x: min($0.x, $1.x), y: min($0.y, $1.y), width: abs($0.x - $1.x), height: abs($0.y - $1.y)) } }
+        let high: Set<PadButton> = [.l1, .l2, .r1, .r2], all = CGRect(origin: .zero, size: plan.size).insetBy(dx: -0.5, dy: -0.5)
+        var wrong: [String] = []
+        if Set(plan.left + plan.right) != Set(spots) || plan.left.count + plan.right.count != spots.count { wrong.append("not every button has one line") }
+        if !all.contains(plan.picture) { wrong.append("the drawing is cut off") }
+        for (i, way) in plan.ways.enumerated() {
+            let name = "\(way.spots.map { plan.kind.name($0) })"
+            if lines(way).contains(where: { $0.width > 0.01 && $0.height > 0.01 }) { wrong.append("\(name) is slanted") }
+            if way.points.contains(where: { !all.contains($0) }) { wrong.append("\(name) leaves the page") }
+            if let end = way.points.last, way.dot {
+                let aim: PadButton? = switch way.spots[0] {
+                case .button(let button): button
+                case .leftStick: .l3
+                case .rightStick: .r3
+                case .paddle: nil
+                }
+                let here = under(end)
+                let hits = here == aim || aim.flatMap(plan.box).map { $0.insetBy(dx: -1, dy: -1).contains(end) && !high.contains(aim!) } == true
+                if !hits { wrong.append("\(name) ends on \(here.map(plan.kind.label) ?? "nothing")") }
+            }
+            // Over a shoulder button only its own line goes
+            let own = way.spots.compactMap { if case .button(let button) = $0 { button } else { nil } }
+            for (a, b) in zip(way.points, way.points.dropFirst()) {
+                let strange = stride(from: 0.0, through: 1, by: 0.02).compactMap { under(CGPoint(x: a.x + (b.x - a.x) * $0, y: a.y + (b.y - a.y) * $0)) }.first { high.contains($0) && !own.contains($0) }
+                if let strange { wrong.append("\(name) runs over \(plan.kind.label(strange))") }
+            }
+            for other in plan.ways[(i + 1)...] where Set(other.spots).isDisjoint(with: way.spots) && !(way.stub && other.stub && plan.left.contains(way.spots[0]) == plan.left.contains(other.spots[0])) {
+                if lines(way).contains(where: { one in lines(other).contains { one.insetBy(dx: -1.5, dy: -1.5).intersects($0.insetBy(dx: -1.5, dy: -1.5)) } }) {
+                    wrong.append("\(name) meets \(other.spots.map { plan.kind.name($0) })")
+                }
+            }
+        }
+        return wrong
+    }
+
+    @MainActor static func controls(_ real: Core, check: (String, Bool) -> Void, wait: @MainActor (String, () -> Bool) async -> Void) async throws {
+        // Which controller it is: the same as in dualsense.m
+        let kinds: [(String, PadKind)] = [("DualSense", .dualsense), ("DualSense Edge", .dualsense), ("DualShock 4", .dualshock4), ("Xbox One", .xbox), ("Xbox Series X|S", .xbox), ("Switch Pro Controller", .nintendo),
+                                          ("Nintendo Switch Joy-Con (L/R)", .nintendo), ("Joy-Con (L)", .nintendo), ("Stadia Controller", .other), ("Like a DualSense", .other), ("", .other)]
+        check("every kind of controller by its name \(kinds.filter { PadHub.kind($0.0) != $0.1 })", kinds.allSatisfy { PadHub.kind($0.0) == $0.1 })
+
+        // The core has everything the page needs
+        let hub = PadHub(drawn: [.init(id: ObjectIdentifier(NSObject.self), kind: .dualsense, battery: 80)])
+        let starter = Starter(core: Core(repo: real.repo, paths: real.paths, letters: { "{}" }), hub: hub), controls = starter.controls
+        await starter.load()
+        guard let status = controls.status else { return check("the core says what a controller does", false) }
+        check("it can be changed here \(status.blocked)", !controls.isLocked && controls.shown == .pad(.dualsense) && status.situations.count == 9 && status.schemes.map(\.id) == ["default", "classic"])
+        for kind in PadKind.allCases {
+            let lost = controls.spots(kind).filter { spot in spot.id.map { status.kinds[kind.rawValue]?.buttons[$0] == nil } ?? false }
+            check("\(kind.name): the core knows every button of the drawing \(lost)", lost.isEmpty && controls.spots(kind).count >= 18)
+        }
+
+        // The lines, for every controller, in every size, and with the small buttons that have one only if they do something
+        let m = Look.Controls.self
+        for kind in PadKind.allCases {
+            let usual = controls.spots(kind), small = [PadSpot.button(.create), .button(.share)].filter { spot in if case .button(let button) = spot { kind.place(button) != nil && !usual.contains(spot) } else { false } }
+            let sets = [usual] + small.map { usual + [$0] } + (small.count > 1 ? [usual + small] : [])
+            var wrong: Set<String> = []
+            for spots in sets {
+                for step in [m.step, m.stepLow] {
+                    for width in stride(from: 1020.0, through: 1160, by: 20) {
+                        wrong.formUnion(faults(PadPlan(kind, spots, size: CGSize(width: width.pt, height: 9 * step), words: m.narrow...m.widest, gap: m.way), spots).map { "\(Int(width)): \($0)" })
+                    }
+                }
+            }
+            check("\(kind.name): every line ends on its button, and none meets another \(wrong.sorted().prefix(4))", wrong.isEmpty)
+        }
+
+        // Another button for something. The two swap
+        let south = PadSpot.button(.south), east = PadSpot.button(.east), west = PadSpot.button(.west), r1 = PadSpot.button(.r1), create = PadSpot.button(.create)
+        func says(_ spot: PadSpot) -> String { controls.act(spot, on: .dualsense).first }
+        func changed() -> Int { controls.settings(.dualsense)?.changed ?? -1 }
+        check("on foot", [south, east, west, r1].map(says) == ["Jump, climb", "Crouch", "Hit", "Cover"] && changed() == 0)
+        controls.choosing = east
+        check("the field has everything there is, and what the button does is one of it", controls.choices(for: east, on: .dualsense).count == 16 && controls.choices(for: east, on: .dualsense).contains { $0.act.first == "Crouch" })
+        controls.give(east, "X", on: .dualsense)
+        check("the field closes", controls.choosing == nil)
+        await wait("the two have swapped") { says(east) == "Hit" && says(west) == "Crouch" }
+        check("both have changed, and nothing is missing", controls.changed(east, on: .dualsense) && controls.changed(west, on: .dualsense) && !controls.changed(south, on: .dualsense) && controls.missing(.dualsense).isEmpty)
+        controls.situation = "car"
+        check("in a car as well", says(east) == "Hit with the door" && says(west) == "Headlights")
+        controls.reset(west, on: .dualsense)
+        await wait("one of them back, and so is the other") { says(east) == "Headlights" && says(west) == "Hit with the door" && !controls.changed(east, on: .dualsense) }
+
+        // Only in vehicles, chosen while the page shows what is on foot
+        controls.situation = "foot"
+        controls.choosing = r1
+        controls.reach = .car
+        check("the field asks about vehicles then", controls.asked?.place == "car" && controls.choices(for: r1, on: .dualsense).contains { $0.act.first == "Handbrake" })
+        hub.pressed?(south)                         // the wanted button on the controller itself
+        await wait("only in vehicles") { controls.settings(.dualsense)?.buttons["R1"]?.car == "A" }
+        check("and on foot as before", says(r1) == "Cover" && says(south) == "Jump, climb" && controls.settings(.dualsense)?.buttons["South"]?.car == "RB" && hub.pressed == nil && controls.reach == .both)
+        controls.resetAll(.dualsense)
+        await wait("everything as it was at first") { changed() == 0 && controls.settings(.dualsense)?.buttons["R1"]?.car == "RB" }
+
+        // A button that has done nothing yet, and one that nobody has any more
+        check("the small button has no line, the touchpad does the same", !controls.spots(.dualsense).contains(create))
+        controls.give(create, "", on: .dualsense)
+        await wait("it does nothing now, so it has a line") { controls.spots(.dualsense).contains(create) && says(create).isEmpty }
+        controls.give(south, "", on: .dualsense)
+        await wait("somebody could not jump any more, and the page says so") { controls.missing(.dualsense) == ["Jump, climb"] }
+        controls.resetAll(.dualsense)
+        await wait("as at first") { changed() == 0 && controls.missing(.dualsense).isEmpty }
+
+        // The other settings: at once on the page, and a moment later in the core
+        controls.set("vibration", "35", on: .dualsense)
+        controls.set("dead.left", "12", on: .dualsense)
+        controls.set(light: "#2F6BFF", on: .dualsense)
+        check("the page does not wait for the core", controls.number("vibration", 100, on: .dualsense) == 35 && controls.deadZone(.dualsense) == 12 && controls.light(.dualsense) == "#2F6BFF")
+        await wait("then the core has it") { controls.waiting.isEmpty && controls.settings(.dualsense)?.vibration == 35 && controls.settings(.dualsense)?.dead.left == 12 && controls.settings(.dualsense)?.light == "#2F6BFF" }
+        controls.set(light: "off", on: .dualsense)
+        await wait("the light is off") { controls.waiting.isEmpty && controls.settings(.dualsense)?.light == "off" }
+        controls.lightBack(on: .dualsense)
+        await wait("and on again as it was") { controls.waiting.isEmpty && controls.settings(.dualsense)?.light == "#2F6BFF" }
+        check("another controller keeps its own", controls.settings(.xbox)?.changed == 0 && controls.settings(.xbox)?.vibration == 100)
+        controls.set(asPrinted: true)
+        await wait("A and B as printed on a Nintendo controller") { controls.asPrinted }
+        controls.set(asPrinted: false)
+        await wait("and by their place again") { !controls.asPrinted && controls.settings(.nintendo)?.changed == 0 }
+
+        // The control scheme of the game
+        controls.set(scheme: "classic")
+        await wait("the scheme Classic has other buttons") { controls.status?.scheme == "classic" && says(south) == "Run" && says(west) == "Jump, climb" }
+        controls.set(scheme: "default")
+        await wait("back to Default") { controls.status?.scheme == "default" && says(south) == "Jump, climb" }
+
+        // Sticks that are worn out: they rest a little beside the middle and get only 80 % far to one side
+        func at(_ x: Double, _ y: Double) -> PadReading { var now = PadReading(); (now.left, now.right) = (CGPoint(x: x + 0.05, y: y), CGPoint(x: x, y: y - 0.02)); return now }
+        let worn = Calibration(PadReading())
+        check("nothing counts before the sticks have rested", !worn.heard(at(1, 0)) && worn.isResting)
+        worn.rested(at: at(0, 0))
+        let around = (0..<64).map { step -> Bool in let a = Double(step) / 32 * .pi, far = cos(a) > 0.9 ? 0.8 : 1; return worn.heard(at(far * cos(a), far * sin(a))) }
+        check("once around is enough, and less is not", around.last == true && !around[50])
+        check("where they rest and how far they get \(worn.rest) \(worn.reach)", zip(worn.rest, [0.05, 0, 0, -0.02]).allSatisfy { abs($0 - $1) < 0.001 } && worn.reach.allSatisfy { abs($0 - 0.8) < 0.01 })
+        let held = Calibration(PadReading())
+        held.rested(at: at(1, 1))
+        check("somebody who holds it meanwhile does not put the middle at the edge", held.rest.allSatisfy { abs($0) <= Calibration.most })
+
+        // Keyboard and mouse
+        controls.picked = .keys
+        let editor = controls.keys
+        func does(_ key: String) -> [String] { editor.rows.filter { $0.keys.contains { $0.id == key } }.map(\.id) }
+        check("the keys on foot", controls.shown == .keys && does("R") == ["foot.hit"] && does("Q").contains("foot.cover"))
+        editor.give("R", to: "foot.cover")
+        await wait("the key does something else, and the two have swapped") { !editor.working && does("R") == ["foot.cover"] && does("Q").contains("foot.hit") }
+        check("and nobody has lost a key", !editor.rows.contains { $0.keys.isEmpty } && starter.keyChange?.own == 2)
+        editor.take("R", from: "foot.cover")
+        await wait("a key that does nothing") { !editor.working && does("R").isEmpty }
+        editor.reset()
+        await wait("all keys as at first") { !editor.working && starter.keyChange?.own == 0 && does("R") == ["foot.hit"] }
+        check("every key of an action says which button of the game it presses", !editor.rows.contains { $0.button == nil })
+
+        // The mouse. Its sliders are options like any other
+        check("three sliders, all at 1×", starter.status?.options(on: "mouse").map(\.id) == ["mouse_speed", "mouse_updown", "mouse_aim"] && starter.status?.options(on: "mouse").allSatisfy { $0.shown == "1×" && $0.range?.times == true } == true)
+        starter.set("mouse_aim", to: .number(0.6))
+        await wait("slower while aiming") { starter.status?.option("mouse_aim")?.shown == "0.6×" && starter.status?.option("mouse_speed")?.shown == "1×" }
+        check("that is no other profile", starter.status?.profile == "standard")
+        let page = Lines(ControlsPage(), starter).texts
+        check("the page shows it", page.contains("While aiming") && page.contains("0.6×") && page.contains("Up and down"))
+        controls.picked = nil
+        let pad = Lines(ControlsPage(), starter).texts
+        check("without a choice it shows the controller that is connected", controls.shown == .pad(.dualsense) && pad.contains("Sticks") && pad.contains("Triggers and vibration") && !pad.contains("While aiming"))
+        controls.picked = .pad(.xbox)
+        let xbox = Lines(ControlsPage(), starter).texts
+        check("an Xbox controller has no light and no triggers that push back", xbox.contains("Vibration") && !xbox.contains("Light") && !xbox.contains("Triggers and vibration"))
+        controls.picked = .pad(.nintendo)
+        let nintendo = Lines(ControlsPage(), starter).texts
+        check("a Nintendo one has A and B", nintendo.contains("A and B") && !nintendo.contains("Light") && !nintendo.contains("Buttons on the back"))
+        let game = Lines(GamePage(), starter).texts
+        check("the page Game says what is played with", game.contains("You play with") && game.contains("Change") && game.contains("DualSense"))
+    }
+}

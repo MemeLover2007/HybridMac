@@ -131,10 +131,11 @@ pub(crate) fn flush_archive_at_exit() {
     tracing::info!(status, ok = args.ok, dirty = args.dirty, pending = args.pending, "metal archive exit flush");
 }
 
-/// `wm_dualsense_call`'s strictly typed 4-opcode payload (ABI 29, index 24).
+/// `wm_dualsense_call`'s strictly typed 5-opcode payload (ABI 29, index 24).
 /// `op`: `0` = poll (`flags`: [`crate::MetalPads`]; back come in `flags` from bit 8 on what the controller is, and in
 /// `buttons` from bit 32 on the ones that the title's pad has no place for), `1` = 4-motor rumble,
-/// `2` = shutdown, `3` = lightbar/resistance config.
+/// `2` = shutdown, `3` = lightbar/resistance config, `4` = what the triggers do (a word for the left one in `connected`,
+/// for the right one in `buttons`).
 /// Must match `tools/macos/dualsense.m::wm_dualsense_args` byte-for-byte (88 bytes).
 #[repr(C)]
 #[derive(Default, Clone, Copy, Debug)]

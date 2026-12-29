@@ -576,6 +576,15 @@ pub fn metal_dualsense_config(light: Option<[f32; 3]>, resist: Option<[f32; 2]>)
     m.dualsense(&mut a)
 }
 
+/// What L2 and R2 of a DualSense do from now on, for a quarter of a second: `DS_OP_TRIGGERS` in `tools/macos/dualsense.m`
+/// says what is where in these numbers, 0 is nothing. False: this bridge knows nothing of it.
+#[cfg(windows)]
+pub fn metal_dualsense_triggers(left: u64, right: u64) -> bool {
+    let Some(m) = metal::made() else { return false };
+    let mut a = metal::bridge::DualSenseArgs { op: 4, connected: left, buttons: right, ..Default::default() };
+    m.dualsense(&mut a)
+}
+
 #[cfg(windows)]
 pub fn metal_dualsense_shutdown() {
     if let Some(m) = metal::made() {

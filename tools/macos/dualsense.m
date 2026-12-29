@@ -20,7 +20,7 @@
 //    again on the main queue at every connect, and twice a second while the answer is no: a notification that never
 //    came must not silence the controller for good. One of another kind than a DualSense is at rest also until somebody
 //    uses it: what macOS takes for a gamepad may be a throttle, with an axis at its end (ds_note).
-// 5. Strictly typed 4-opcode ABI (88-byte wm_dualsense_args):
+// 5. Strictly typed 5-opcode ABI (88-byte wm_dualsense_args):
 //      op 0 = poll latest snapshot; flags bit 0: any controller with a gamepad's profile will do, from then on, and
 //             none is read once nobody has asked for DS_IDLE_MS; bit 1: the same for good, asked for or not; bit 3:
 //             whoever presses Share or a paddle uses that controller. Back come in flags from bit 8 on what it is
@@ -28,6 +28,9 @@
 //      op 1 = set 4-motor rumble (low, high, left trigger, right trigger in 0..1)
 //      op 2 = shutdown (stops haptics/triggers and the timer, in bounded time; final)
 //      op 3 = lightbar RGB (flags bit 0) / baseline adaptive-trigger resistance (flags bit 1)
+//      op 4 = what L2 (connected) and R2 (buttons) of a DualSense do, one word each (ds_word), 0 for nothing. It counts
+//             for DS_SAID_MS: who wants it for longer says it again. So no trigger stays hard when nobody says anything
+//             any more, and with another controller, in the background and at the end it is over at once.
 //    Zero UB pointer type-punning; unknown opcodes cleanly return ok = 0.
 // 6. No detours in the title, no CoreAudio volume daemon, no raw IOHID USB-audio hacks.
 
@@ -76,6 +79,7 @@ enum {
     DS_OP_RUMBLE   = 1,
     DS_OP_SHUTDOWN = 2,
     DS_OP_CONFIG   = 3,
+    DS_OP_TRIGGERS = 4,
 };
 
 enum {
@@ -131,6 +135,7 @@ enum {
     DS_REMAKE_MS   = 1000,  // from one try to get rumble out of the system to the next
     DS_HUNG_MS     = 2000,  // no answer about rumble or light for this long: say so once
     DS_SHUTDOWN_MS = 500,   // the longest wait at shutdown
+    DS_SAID_MS     = 250,   // what the triggers do is over when nobody has said it again for this long
 };
 
 // One reading of a controller.
@@ -144,6 +149,7 @@ typedef struct {
     float low, high, lt, rt;        // rumble
     float resist_lt, resist_rt;
     float r, g, b;
+    u64   says_lt, says_rt;         // op 4's words
 } wm_ds_wishes;
 
 @interface WinMacDSHapticChannel : NSObject
@@ -193,10 +199,12 @@ typedef struct {
     BOOL                   ready;       // there are engines, and they have not refused
     BOOL                   split;
     uint64_t               made_ms;     // when they were last asked for
-    int                    lt_mode;     // -1=unknown, 0=off, 1=vib, 2=resist
+    int                    lt_mode;     // -1=unknown, 0=off, 1=vib, 2=resist, 3=op 4's word
     int                    rt_mode;
     float                  lt_val;
     float                  rt_val;
+    u64                    lt_word;
+    u64                    rt_word;
     // Guarded by ds_lock.
     uint64_t               busy_ms;     // since when it passes a wish on; 0: it does not
     BOOL                   closed;
@@ -232,6 +240,7 @@ static uint32_t      ds_kind = 0;               // what is read, or was at last
 static wm_ds_reading ds_latest;
 static uint32_t      ds_seq = 0;
 static wm_ds_wishes  ds_wishes;
+static uint64_t      ds_said_ms = 0;            // when op 4 last said something of the triggers
 static BOOL          ds_motors_dirty = NO;
 static BOOL          ds_light_set = NO;
 static BOOL          ds_light_dirty = NO;
@@ -385,8 +394,50 @@ static BOOL ds_haptic_apply(WinMacDSHapticChannel *ch, float level)
     return YES;
 }
 
-static void ds_trigger_apply(GCDualSenseAdaptiveTrigger *trig, float vib, float resist,
-                             int *last_mode, float *last_val)
+// Op 4's word for one trigger, as gameinput_triggers.rs (Effect::word) makes it:
+//   bits 0-3    1: a stop that gives way, 4: resistance, 5: vibration
+//   bits 4-15   of 1: where it begins, where it ends (tenths of the way), how strong (fifteenths)
+//   bits 16-23  of 5: how fast (of 255)
+//   bits 24-63  of 4 and 5: how strong in each tenth of the way (fifteenths), the first one lowest
+enum { DS_DOES_POINT = 1, DS_DOES_PUSH = 4, DS_DOES_BUZZ = 5, DS_ZONES = GCDualSenseAdaptiveTriggerDiscretePositionCount };
+
+static inline unsigned ds_four(u64 word, int at) { return (unsigned)(word >> at & 15); }
+
+// The word without what does not belong to it, and 0 for one that says nothing or makes no sense.
+static u64 ds_word(u64 word)
+{
+    const u64 zones = word >> 24 << 24, speed = word & 0xFF0000;
+    switch (ds_four(word, 0)) {
+    case DS_DOES_POINT: return ds_four(word, 4) < ds_four(word, 8) && ds_four(word, 8) < DS_ZONES && ds_four(word, 12) ? word & 0xFFFF : 0;
+    case DS_DOES_PUSH:  return zones ? zones | DS_DOES_PUSH : 0;
+    case DS_DOES_BUZZ:  return zones && speed ? zones | speed | DS_DOES_BUZZ : 0;
+    default:            return 0;
+    }
+}
+
+static void ds_word_apply(GCDualSenseAdaptiveTrigger *trig, u64 word)
+{
+    GCDualSenseAdaptiveTriggerPositionalResistiveStrengths push;
+    GCDualSenseAdaptiveTriggerPositionalAmplitudes buzz;
+    for (int i = 0; i < DS_ZONES; i++) push.values[i] = buzz.values[i] = (float)ds_four(word, 24 + 4 * i) / 15.0f;
+    switch (ds_four(word, 0)) {
+    case DS_DOES_POINT:
+        [trig setModeWeaponWithStartPosition:(float)ds_four(word, 4) / DS_ZONES
+                                 endPosition:(float)ds_four(word, 8) / DS_ZONES
+                           resistiveStrength:(float)ds_four(word, 12) / 15.0f];
+        break;
+    case DS_DOES_PUSH:
+        [trig setModeFeedbackWithResistiveStrengths:push];
+        break;
+    case DS_DOES_BUZZ:
+        [trig setModeVibrationWithAmplitudes:buzz frequency:(float)(word >> 16 & 0xFF) / 255.0f];
+        break;
+    }
+}
+
+// The title's buzz goes first, then what op 4 says, then the resistance that is always there.
+static void ds_trigger_apply(GCDualSenseAdaptiveTrigger *trig, float vib, u64 word, float resist,
+                             int *last_mode, float *last_val, u64 *last_word)
 {
     if (!trig) return;
     if (vib > 0.01f) {
@@ -394,6 +445,12 @@ static void ds_trigger_apply(GCDualSenseAdaptiveTrigger *trig, float vib, float 
             [trig setModeVibrationWithStartPosition:0.05f amplitude:vib frequency:0.35f];
             *last_mode = 1;
             *last_val = vib;
+        }
+    } else if (word) {
+        if (*last_mode != 3 || word != *last_word) {
+            ds_word_apply(trig, word);
+            *last_mode = 3;
+            *last_word = word;
         }
     } else if (resist > 0.01f) {
         if (*last_mode != 2 || fabsf(resist - *last_val) > 0.015f) {
@@ -455,8 +512,8 @@ static void ds_haptics_apply(WinMacDSOutputs *o, const wm_ds_wishes *w)
 static void ds_triggers_apply(WinMacDSOutputs *o, const wm_ds_wishes *w)
 {
     GCDualSenseGamepad *gp = ds_own_profile(o->controller);
-    ds_trigger_apply(gp.leftTrigger, w->lt, w->resist_lt, &o->lt_mode, &o->lt_val);
-    ds_trigger_apply(gp.rightTrigger, w->rt, w->resist_rt, &o->rt_mode, &o->rt_val);
+    ds_trigger_apply(gp.leftTrigger, w->lt, w->says_lt, w->resist_lt, &o->lt_mode, &o->lt_val, &o->lt_word);
+    ds_trigger_apply(gp.rightTrigger, w->rt, w->says_rt, w->resist_rt, &o->rt_mode, &o->rt_val, &o->rt_word);
 }
 
 // An exception out of the frameworks costs the request, not the process.
@@ -486,7 +543,10 @@ static void ds_outputs_run(WinMacDSOutputs *o)
         o->busy_ms = motors || light ? ds_clock_ms() : 0;
         os_unfair_lock_unlock(&ds_lock);
         if (!motors && !light) return;
-        if (!active) w.low = w.high = w.lt = w.rt = w.resist_lt = w.resist_rt = 0.0f;
+        if (!active) {
+            w.low = w.high = w.lt = w.rt = w.resist_lt = w.resist_rt = 0.0f;
+            w.says_lt = w.says_rt = 0;
+        }
         @autoreleasepool {
             // The rumble last: of the three it is the one that has been seen to fail.
             if (light) ds_try(^{
@@ -545,6 +605,15 @@ static void ds_outputs_close(WinMacDSOutputs *o, BOOL there, dispatch_block_t do
         fprintf(stderr, "winmac_metal: native controller rumble ended after %llu ms\n", ds_clock_ms() - from);
         if (done) done();
     });
+}
+
+// Under ds_lock: the triggers do what op 4 says from now on.
+static void ds_say(u64 left, u64 right)
+{
+    if (ds_wishes.says_lt == left && ds_wishes.says_rt == right) return;
+    ds_wishes.says_lt = left;
+    ds_wishes.says_rt = right;
+    ds_motors_dirty = YES;
 }
 
 // ---- Focus -----------------------------------------------------------------------------------------------------------
@@ -820,6 +889,7 @@ static void ds_attach(WinMacDSPad *p)
     ds_connected = 1;
     atomic_store_explicit(&ds_guide_ps, is_ps, memory_order_relaxed);
     ds_light_dirty = ds_light_set;
+    ds_say(0, 0);       // that was about the one before
     ds_motors_dirty = YES;
     ds_seq++;
     os_unfair_lock_unlock(&ds_lock);
@@ -1009,6 +1079,7 @@ static void ds_tick(void)
 
     os_unfair_lock_lock(&ds_lock);
     ds_latest = r;
+    if (now > ds_said_ms + DS_SAID_MS) ds_say(0, 0);
     ds_seq++;
     os_unfair_lock_unlock(&ds_lock);
     ds_outputs_ask(ds_outputs, now);
@@ -1067,6 +1138,7 @@ static BOOL ds_ensure_init(void)
             (void)note;
             os_unfair_lock_lock(&ds_lock);
             ds_wishes.low = ds_wishes.high = ds_wishes.lt = ds_wishes.rt = 0.0f;
+            ds_say(0, 0);
             ds_motors_dirty = YES;
             os_unfair_lock_unlock(&ds_lock);
         }];
@@ -1192,6 +1264,15 @@ NTSTATUS wm_dualsense_call(void *p)
             ds_wishes.resist_rt = ds_clamp01(a->motor_rt);
             ds_motors_dirty = YES;
         }
+        a->connected = ds_connected;
+        os_unfair_lock_unlock(&ds_lock);
+        a->ok = 1;
+        return 0;
+
+    case DS_OP_TRIGGERS:
+        os_unfair_lock_lock(&ds_lock);
+        ds_say(ds_word(a->connected), ds_word(a->buttons));
+        ds_said_ms = ds_clock_ms();
         a->connected = ds_connected;
         os_unfair_lock_unlock(&ds_lock);
         a->ok = 1;

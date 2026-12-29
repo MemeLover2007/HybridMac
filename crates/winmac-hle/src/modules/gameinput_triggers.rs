@@ -217,9 +217,10 @@ fn title_said() -> [(u64, Option<Effect>); 2] {
 }
 
 /// Tells the bridge. False: it knows nothing of this.
-pub(super) fn tell(left: u64, right: u64) -> bool {
-    // Until the bridge has its part (`DS_OP_TRIGGERS`).
-    let _ = (left, right);
+#[cfg(windows)]
+pub(super) use winmac_gpu::metal_dualsense_triggers as tell;
+#[cfg(not(windows))]
+pub(super) fn tell(_: u64, _: u64) -> bool {
     false
 }
 

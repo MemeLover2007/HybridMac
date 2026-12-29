@@ -192,6 +192,14 @@ def bessere(lage, wunsch):
                 buttons=[knopf('use', 'Use them', main=True), knopf('no', 'Keep mine')])
 
 
+def selbst_gewaehlt(lage, vorher, wunsch):
+    """Jemand hat im Fenster gerade selbst eingestellt, was hier frueher empfohlen war, und daneben stand schon, was es jetzt ist. Das ist die Antwort: Sonst ginge gleich nach dem Klick das
+    Fenster auf, das davon abraet"""
+    alt, neu = profile.fruehere(lage.geraet), profile.fuer(lage)[0]
+    if alt and neu != alt and profile.profil_von(wunsch) == alt != profile.profil_von(vorher):
+        bessere_merken(lage.orte, BESSER+neu)
+
+
 def laufende_bilder(lage, wunsch):
     """Welche Zwischenbilder mit diesem Wunsch hier wirklich laufen"""
     return o.angepasst(wunsch, lage)[0]['frame_generation']

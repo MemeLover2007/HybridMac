@@ -237,6 +237,7 @@ def lage_zeigen(args):
         wunsch = profile.anwenden(args.profile, wunsch)
     if knopf or args.save and (args.choice or args.profile):
         wunsch = auswahl_merken(lage, wunsch)
+        popups.selbst_gewaehlt(lage, vorher, wunsch)
         if klar.get('controller') == 'keyboard':        # im Fenster ausgewaehlt: Es zeigt die Tasten in diesem Augenblick. Ein Profilwechsel zeigt nichts
             tasten.gezeigt(lage.orte).touch()
     if args.popup == 'm5_shaders':

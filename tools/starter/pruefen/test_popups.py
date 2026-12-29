@@ -494,6 +494,24 @@ class Bessere(tp.MitLauf):
             popups.bessere_gefragt(self.orte).unlink()
             self.assertEqual((ids(False, '--popup', 'better-fsr4', '--button', 'no'), ids(False), ids(True)), ([], [], ['better-'+neu]), wer)
 
+    def test_wer_es_gerade_selbst_waehlt(self):
+        """Wer nach dem Update das fruehere Profil anklickt oder seine Werte einzeln zurueckstellt, hat gewaehlt. Sonst ginge gleich darauf das Fenster auf, das davon abraet"""
+        for wer, (alt, neu) in self.WER.items():
+            a, b = (profile.PROFILE[k]['settings'] for k in (alt, neu))
+            einzeln = json.dumps({n: a[n] for n in a if a[n] != b[n]})
+            for vorher, worte in ((neu, ('--profile', alt)), (neu, ('--choice', einzeln)), ('max', ('--profile', alt))):
+                popups.bessere_gefragt(self.orte).unlink(missing_ok=True)
+                self.wahl(vorher)
+                z = zustand(self.mac(*wer), *worte, '--save')
+                self.assertEqual((z['profile'], z['popups'], zustand(self.mac(*wer))['popups']), (alt, [], []), (wer, vorher))
+            # Wer es schon vorher hatte und etwas anderes umstellt, hat dazu nichts gesagt. Und wer waehlt, was ohne FSR 4 empfohlen ist, hoert weiter, was es mit FSR 4 waere
+            popups.bessere_gefragt(self.orte).unlink()
+            self.wahl(alt)
+            self.assertEqual([f['id'] for f in zustand(self.mac(*wer), '--choice', '{"controller": "xbox"}', '--save')['popups']], ['better-'+neu], wer)
+            if 'metalfx' in alt:
+                self.wahl('max')
+                self.assertEqual([f['id'] for f in zustand(self.mac(*wer, fsr4=False), '--profile', alt, '--save')['popups']], ['better-fsr4'], wer)
+
     def test_wer_noch_nie_gespielt_hat(self):
         """Ohne gespeicherte Einstellung gibt es nichts von frueher. Ein neuer Spieler ohne FSR 4 las sonst, er spiele mit den Einstellungen, die hier bisher empfohlen waren"""
         for wer in self.WER:

@@ -118,14 +118,14 @@ def kopf(lage, wunsch, wahl):
 
 
 def tabelle(wahl, lage):
-    for x in (x for x in o.OPTIONEN if o.gilt(x.id, wahl) and o.gibt_es(x.id, lage.familie)):
+    for x in (x for x in o.OPTIONEN if o.gilt(x.id, wahl) and lage.bietet(x.id, wahl)):
         wort = o.marke(x.id, wahl[x.id], wahl, lage)
         grau = {}
         for w in x.werte:
             grund = o.sperre(x.id, w.id, wahl, lage)
             if grund and w.id != wahl[x.id]:
-                grau.setdefault(grund, []).append(w.name)
-        sagen('  %-20s %-24s %s' % (x.titel, o.zeigen(x.id, wahl[x.id]), wort))
+                grau.setdefault(grund, []).append(o.zeigen(x.id, w.id, wahl))
+        sagen('  %-20s %-24s %s' % (x.titel, o.zeigen(x.id, wahl[x.id], wahl), wort))
         for grund, namen in grau.items():
             sagen('  %-20s   not here · %s: %s' % ('', ', '.join(namen), grund))
     sagen('  %-20s %-24s' % ('Hang protection', 'not in Original' if wahl['version'] == 'original' else 'always on'))
@@ -496,7 +496,16 @@ def einrichten(args):
               dict(os.environ, **({'WINMAC_HYBRID_PFADE': str(Path(args.pfade).absolute())} if args.pfade else {})))
 
 
-def parser():
+def in_hilfe(x):
+    """Das Bildformat nennt die Hilfe erst, wenn das Programm auf diesem Mac es kann. Ohne eines, oder wenn pfade.json nicht zu lesen ist, sagt sie davon nichts."""
+    try:
+        return x.id != 'aspect' or not Orte.lesen().hybrid.ohne_bildformat()
+    except (OSError, ValueError):
+        return False
+
+
+def parser(hilfe=False):
+    """`hilfe`: Jemand liest sie gleich. Nur dann lohnt der Blick in das Programm (in_hilfe)"""
     p = argparse.ArgumentParser(prog='starter.py', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--pfade', metavar='FILE', help='another pfade.json (otherwise ~/Library/Application Support/WinMac-Hybrid)')
     u = p.add_subparsers(dest='tun', metavar='COMMAND')
@@ -504,7 +513,7 @@ def parser():
     wahl.add_argument('--profile', type=profile.heutige, choices=list(profile.PROFILE), help='; '.join('%s = %s' % (k, v['name']) for k, v in profile.PROFILE.items()))
     for x in o.OPTIONEN:
         art = '|'.join([w.id for w in x.werte]+(['%g to %g' % (x.regler.von, x.regler.bis)] if x.regler else []))
-        wahl.add_argument('--'+x.id.replace('_', '-'), dest=x.id, metavar='VALUE', help='%s: %s' % (x.titel, art.replace('%', '%%')))
+        wahl.add_argument('--'+x.id.replace('_', '-'), dest=x.id, metavar='VALUE', help='%s: %s' % (x.titel, art.replace('%', '%%')) if not hilfe or in_hilfe(x) else argparse.SUPPRESS)
     for name, tun, hilfe, zweit in (('show', zeigen, 'this Mac and your settings', []), ('check', pruefen, 'check, start nothing', []),
                                     ('start', starten, 'start the game', []), ('env', umgebung_zeigen, 'only print the switches', ['umgebung'])):
         q = u.add_parser(name, parents=[wahl], help=hilfe, description=hilfe, aliases=zweit)
@@ -594,7 +603,7 @@ def main(argv):
         import update
         if update.weiter():
             os.execv(sys.executable, [sys.executable, '-I', '-B', '-S', '-u', str(HIER/'starter.py'), *argv])
-    p = parser()
+    p = parser(bool({'-h', '--help'} & set(argv)))
     args = p.parse_args(argv)
     if not args.tun:
         args = p.parse_args([*argv, 'show'])

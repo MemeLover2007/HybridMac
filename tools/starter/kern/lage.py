@@ -132,6 +132,14 @@ class Lage:
             self.merker[name] = tun()
         return self.merker[name]
 
+    def bietet(self, id, wahl):
+        """Steht diese Option hier im Fenster und im Terminal? Das Bildformat erst, wenn das benutzte Programm es kann. Wer schon ein anderes gewaehlt hat und dann zu einem aelteren
+        Programm zurueckgeht, sieht es weiter, grau und mit dem Grund."""
+        return o.gibt_es(id, self.familie) and (id != 'aspect' or not o.normal(wahl) or not self._ohne_bildformat())
+
+    def _ohne_bildformat(self):
+        return self.einmal('ohne_bildformat', self.orte.hybrid.ohne_bildformat)
+
     def _vom_chip(self, name, wert):
         """Was der Chip nicht kann. Unabhaengig davon, ob schon eingerichtet ist."""
         if (name, wert) == ('raytracing', 'on') and self.familie and self.familie < M3:
@@ -227,13 +235,13 @@ class Lage:
         will, etwa ein Profil aus 1472x828, faellt darum auf 1080p. Wer 1440p selbst anklickt, bekommt es (optionen.mitziehen)."""
         if self.notizen or wahl['console'] != 'x':
             return ''
-        if (name, wert) in (('fsr4', 'on'), ('frame_generation', 'on'), ('frame_generation', 'redstone')):
+        if (name, wert) in (('fsr4', 'on'), ('frame_generation', 'on'), ('frame_generation', 'redstone')) or name == 'aspect':      # eine Groesse, die das Spiel nicht selbst nimmt
             return 'With Series X this needs the %s.%s' % (NOTIZEN, HOLEN)
         if (name, wert) == ('output', '4k') or name == 'inner' and wert != 'game' and (wahl['output'], wert) != ('1080p', '1280x720'):
             return 'Needs the %s.%s' % (NOTIZEN, HOLEN)
         # Bei 1080p steht innen 1280x720, das heisst noch nicht, dass jemand 1440p daraus will
         if (name, wert) == ('output', '1440p') and wahl['inner'] != 'game' and (wahl['output'] == '1440p' or wahl['inner'] != '1280x720'):
-            return '1440p rendered at %s needs the %s.%s' % (o.zeigen('inner', wahl['inner']), NOTIZEN, HOLEN)
+            return '%s rendered at %s needs the %s.%s' % (o.zeigen('output', wert, wahl), o.zeigen('inner', wahl['inner'], wahl), NOTIZEN, HOLEN)
         return ''
 
     @property
@@ -278,7 +286,7 @@ class Lage:
         if name == 'output' and (wert == '4k' or s and wert != '1080p') or name == 'inner' and o.neue_groesse(dict(wahl, inner=wert)):
             return self.einmal('groessen_s' if s else 'groessen', lambda: teile.hybrid.ohne_groessen(s))
         if (name, wert) == ('fsr4', 'on'):
-            return self._fsr4()[0] or (self.einmal('fsr4_nur_1080', teile.fsr4_nur_1080) if wahl['output'] != '1080p' else '')
+            return self._fsr4()[0] or (self.einmal('fsr4_nur_1080', teile.fsr4_nur_1080) if o.ueber_1080p(wahl) else '')
         if name == 'frame_rate' and wert != '30':
             return self.einmal('bildrate', teile.hybrid.ohne_bildrate)
         if (name, wert) == ('frame_generation', 'on'):
@@ -344,11 +352,12 @@ class Lage:
         ohne = redstone.moeglich() and bool(self._ohne_redstone())
         if name == 'fsr4':
             return ('Get FSR 4 and Redstone' if ohne else 'Get FSR 4') if fsr4 else None
-        return 'Get AMD Redstone' if ohne and not fsr4 else None
+        return 'Get AMD Redstone' if ohne and not fsr4 and o.redstone_format(wahl) else None        # sonst holte jemand etwas, was er dann nicht waehlen kann
 
     def amd_setup(self, wahl):
-        """Der Knopf neben Setup: {title, again}. Fehlt etwas davon, ist es derselbe wie bei den Optionen. Ist beides da, holt er es noch einmal ganz neu. None = dieser
-        Chip kann es nicht, oder Setup muss erst laufen"""
+        """Der Knopf neben Setup: {title, again}. Fehlt etwas davon, ist es derselbe wie bei den Optionen, gleich in welchem Bildformat jemand gerade spielt. Ist beides da, holt er
+        es noch einmal ganz neu. None = dieser Chip kann es nicht, oder Setup muss erst laufen"""
+        wahl = dict(wahl, aspect=o.NORMAL)
         if self._vom_chip('version', 'hybrid') or self._vom_chip('fsr4', 'on') or not self.orte.da:
             return None
         holen = self.amd_knopf('fsr4', wahl) or self.amd_knopf('frame_generation', wahl)
@@ -361,6 +370,8 @@ class Lage:
             return self.einmal('original', lambda: original.fehlt(self.orte))
         if wahl.get('version') == 'original' and name != 'version':
             return ''
+        if name == 'aspect':
+            return self._ohne_bildformat() or self.ohne_notizen(name, wert, wahl) if wert != o.NORMAL else ''
         return self._vom_chip(name, wert) or self._ohne_ordner(name, wert, wahl) or (self._von_den_teilen(name, wert, wahl) if self.orte.da else '')
 
     def start_fehlt(self, wahl):

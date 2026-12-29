@@ -1,15 +1,19 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
 """Alles, was das Fenster zeigt, als ein JSON-Objekt. Die App rechnet nichts selbst, darum sagen App und Terminal dasselbe."""
+import os
 import time
 
-from . import benchmark, f10, lauf, optionen as o, original, popups, profile, protokoll, spiel, tasten, umgebung, umstieg, wache
-from .lage import RAM_X, REPO
+from . import benchmark, bildformat, f10, lauf, optionen as o, original, popups, profile, protokoll, spiel, tasten, umgebung, umstieg, wache
+from .lage import REPO
 from .staende import Staende, datum
 
 
 def zur_wahl(x, wahl, lage):
-    """Das Original steht nur da, wenn es hier eingerichtet wurde (oder noch gewaehlt ist, dann grau und mit dem Grund)."""
+    """Das Original steht nur da, wenn es hier eingerichtet wurde (oder noch gewaehlt ist, dann grau und mit dem Grund). 21:9 nur mit einem breiten Schirm, oder wenn es noch
+    gewaehlt ist."""
+    if x.id == 'aspect':
+        return [w for w in x.werte if w.id in bildformat.angebot(os.environ) or w.id == wahl['aspect']]
     return [w for w in x.werte if w.id != 'original' or wahl['version'] == 'original' or original.stand(lage.orte)]
 
 
@@ -22,12 +26,14 @@ def knoepfe(x, wahl, lage):
 
 def option(x, wahl, lage):
     wert = wahl[x.id]
-    satz, text = o.stand(x.id, wert, wahl, lage)[1], x.text
+    satz, text = o.stand(x.id, wert, wahl, lage)[1], o.text(x, wahl)
     if x.id == 'frame_generation' and lage.redstone_empfohlen(wahl):
         text += ' Recommended for your %s: %s.' % (popups.heisst(lage), o.zeigen(x.id, 'redstone'))
     statt = {wert: umstieg.LOG_AN if x.id == 'log' else s for s in [umstieg.satz(lage, wahl, x.id)] if s}      # beim Log steht der Schalter schon daneben
     if x.id == 'controller' and wahl['version'] != 'original' and umstieg.aelter(lage):
         statt = dict(dualsense=umstieg.NUR_DUALSENSE)
+    if x.id == 'aspect':
+        statt = {w.id: bildformat.hinweis(w.id, os.environ) for w in x.werte}
     aus_f10 = f10.neben(lage.orte, x.id, x.id != 'fsr4' or not o.sperre('fsr4', 'on', wahl, lage)) if wahl['version'] != 'original' else ''
     knapp = speicherhinweis(wahl, lage, 'output') if x.id == 'output' else ''
     if aus_f10 or knapp:
@@ -35,9 +41,9 @@ def option(x, wahl, lage):
     r, proben = x.regler, umgebung.karte(umgebung.familie(lage)).get('WINMAC_ANISOTROPY')
     name = lambda w: o.wertname(x.id, w, wahl)+(', %s×' % proben if (x.id, w.id) == ('texture_filter', 'auto') and proben else '')      # so viele sind es auf diesem Chip
     # `rule`: gesperrt nur wegen der uebrigen Einstellung (z. B. eine innere Groesse ueber der Ausgabe), nicht wegen dieses Macs
-    return dict(id=x.id, title=x.titel, card=x.karte, text=text, value=wert, shown=o.zeigen(x.id, wert), badge=o.marke(x.id, wert, wahl, lage), remark=satz,
+    return dict(id=x.id, title=x.titel, card=x.karte, text=text, value=wert, shown=o.zeigen(x.id, wert, wahl), badge=o.marke(x.id, wert, wahl, lage), remark=satz,
                 applies=o.gilt(x.id, dict(wahl, log='on')),       # ob die Stufe zu sehen ist, entscheidet das Fenster ohne Wartezeit
-                values=[dict(id=w.id, name=name(w), text=statt.get(w.id, w.text), blocked=o.sperre(x.id, w.id, wahl, lage), rule=bool(o.sperre(x.id, w.id, wahl)))
+                values=[dict(id=w.id, name=name(w), text=statt.get(w.id, o.im_format(w.text, wahl)), blocked=o.sperre(x.id, w.id, wahl, lage), rule=bool(o.sperre(x.id, w.id, wahl)))
                         for w in zur_wahl(x, wahl, lage)],
                 range=dict(low=r.von, high=r.bis, step=r.schritt) if r else None, **knoepfe(x, wahl, lage))
 
@@ -69,8 +75,8 @@ def groessentext(wahl):
     if (ib, ih) == (ab, ah):
         return 'Native: rendered and shown at %d × %d, nothing is scaled up' % (ab, ah)
     ueber = o.skaliert_auf(wahl)
-    return 'Rendered at %s%d × %d, %sshown at %d × %d' % ('about ' if wahl['inner'] == 'game' and wahl['output'] == '1440p' else '', ib, ih,
-                                                          'made %d × %d first, ' % o.AUSGABE[ueber] if ueber != wahl['output'] else '', ab, ah)
+    return 'Rendered at %s%d × %d, %sshown at %d × %d' % ('about ' if wahl['inner'] == 'game' and any(n % 3 for n in (ab, ah)) else '', ib, ih,
+                                                          'made %d × %d first, ' % o.ausgabe(wahl, ueber) if ueber != wahl['output'] else '', ab, ah)
 
 
 def speicherhinweis(wahl, lage, name):
@@ -85,11 +91,10 @@ def speicherhinweis(wahl, lage, name):
 def groessenhinweis(wahl, lage):
     """Der Satz unter der inneren Groesse: welche es sind, und was sie kosten. Eine Zahl steht nur dort, wo es eine Fahrt gab."""
     bilder, (b, h) = o.probe(wahl), o.groesse(wahl)[1]
-    if speicherhinweis(wahl, lage, 'inner'):
-        return '%s. %s' % (groessentext(wahl), speicherhinweis(wahl, lage, 'inner'))
-    if o.kleiner((b, h)):
-        weniger = 100-round(100*b*h/(o.KLEINSTES_BILD[0]*o.KLEINSTES_BILD[1]))
-        return '%s. Softer, with %d %% fewer pixels than 1280 × 720. Faster only where the graphics chip is what holds the game back.' % (groessentext(wahl), weniger)
+    (kb, kh) = kleinstes = o.kleinstes(wahl)
+    if (b, h) < kleinstes:
+        weniger = 100-round(100*b*h/(kb*kh))
+        return '%s. Softer, with %d %% fewer pixels than %d × %d. Faster only where the graphics chip is what holds the game back.' % (groessentext(wahl), weniger, kb, kh)
     return '%s. %s' % (groessentext(wahl), 'On an M5 Pro that was about %d frames per second, standing still.' % bilder if bilder else
                        'More pixels show more and cost time.')
 
@@ -103,7 +108,7 @@ def aufbauen(lage, wunsch, updates=None, neu=None):
     daneben = [x for x in o.OPTIONEN if wunsch[x.id] != wahl[x.id] and not o.sperre(x.id, wunsch[x.id], wahl) and o.sperre(x.id, wunsch[x.id], wahl, lage)]
     if daneben:
         def heisst(x):          # "60" oder "No limit" allein sagte niemandem etwas
-            wert = o.zeigen(x.id, wunsch[x.id])
+            wert = o.zeigen(x.id, wunsch[x.id], wunsch)
             if x.id == 'frame_generation' and wunsch[x.id] != 'on':
                 return '%s (%s)' % (x.titel, wert)
             return x.titel if wunsch[x.id] == 'on' else wert if x.id != 'frame_rate' else 'no frame limit' if wunsch[x.id] == 'max' else 'Frame rate '+wert
@@ -121,6 +126,8 @@ def aufbauen(lage, wunsch, updates=None, neu=None):
     def schild(p):
         if fuer_original:
             return False, 'Original uses its own settings'
+        if not o.normal(wahl):
+            return False, 'Not tested yet with %s' % o.format_von(wahl).name
         if not p['tested'] or o.stand('version', wahl['version'], wahl, lage)[0] != o.TESTED:
             return False, 'Estimate, not tested yet'
         hier = o.angepasst(dict(wunsch, **p['settings']), lage)[0]
@@ -135,8 +142,8 @@ def aufbauen(lage, wunsch, updates=None, neu=None):
         profile=dieses, recommended=empfohlen, recommendation=warum,
         profiles=[dict(id=k, name=p['name'], note=profile.notiz(k, lage.notizen), tested=schild(p)[0], label=schild(p)[1]) for k, p in profile.PROFILE.items()],
         game=dict(ok=not grund, reason=grund, folder=orte.spiel.name if orte.spiel else '', file=orte.exe_name),
-        wish=wunsch, choice=wahl, notes=saetze, options=[option(x, wahl, lage) for x in o.OPTIONEN if o.gibt_es(x.id, lage.familie)],
-        size='' if fuer_original else groessenhinweis(wahl, lage), saves=None if fuer_original else spielstaende(orte),
+        wish=wunsch, choice=wahl, notes=saetze, options=[option(x, wahl, lage) for x in o.OPTIONEN if lage.bietet(x.id, wunsch)],
+        size='' if fuer_original else groessenhinweis(wahl), saves=None if fuer_original else spielstaende(orte),
         guard=dict(on=not fuer_original, text=original.OHNE_SCHUTZ if fuer_original else 'Hang protection: always on'),
         start=dict(ok=not fehlt, reason=fehlt), benchmark=benchmark.anzeige(lage, wunsch), blocked=gesperrt, running=laeuft,
         logs=dict(list=logs, bytes=sum(x['bytes'] for x in logs), unsaved=offen[0] if offen else ''), keys=tasten.anzeige(orte), updates=updates,

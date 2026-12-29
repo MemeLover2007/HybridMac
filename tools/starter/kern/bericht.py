@@ -514,7 +514,7 @@ def eckdaten(s):
     """Was man als Erstes wissen will, eine Angabe je Zeile, das Wichtigste vorn: Wird der Link zu lang, faellt es von hinten weg."""
     from .protokoll import dauer_s
     m, w, p, st_, k, g = s['mac'], s['settings'], s['performance'], s['stutters'], s['memory'], s['guard']
-    anders = ['%s %s' % (o.NACH_ID[n].titel, o.zeigen(n, x)) for n, x in w.items() if n in o.NACH_ID and n != 'log' and x != o.STANDARD.get(n)]
+    anders = ['%s %s' % (o.NACH_ID[n].titel, o.zeigen(n, x, w)) for n, x in w.items() if n in o.NACH_ID and n != 'log' and x != o.STANDARD.get(n)]
     n, dauer = g.get('dropouts_survived') or 0, dauer_s(s)
     z = ['Mac        %s, %s GPU cores, %s GB, macOS %s%s (%s)' % (m['chip'], m['gpu_cores'], m['memory_GB'], m['macos'], ' '+m['build'] if m.get('build') else '', m['model'] or 'model unknown'),
          *fassungs_zeilen(s),

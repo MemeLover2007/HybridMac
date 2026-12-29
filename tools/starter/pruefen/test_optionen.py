@@ -24,7 +24,7 @@ HIER = Path(__file__).resolve().parent
 sys.path[:0] = [str(HIER), str(HIER.parent), str(HIER.parents[1]/'einrichten')]
 import starter                                              # noqa: E402
 from bausteine import redstone_legen                        # noqa: E402
-from kern import benchmark, fenster, kopie, lage as kern_lage, lauf, messlauf, optionen as o, profile, umgebung as u, umstieg, werkstatt, zaun      # noqa: E402
+from kern import benchmark, bildformat, fenster, kopie, lage as kern_lage, lauf, messlauf, nachher, optionen as o, profile, umgebung as u, umstieg, werkstatt, zaun      # noqa: E402
 from kern.lage import M3, M5, RAM_X, Lage                   # noqa: E402
 from kern.orte import AELTER, ALT_REDSTONE, DURCHGEFALLEN_REDSTONE, OHNE_GROESSE_REDSTONE, Fassung, Orte      # noqa: E402
 from kern.orte import OHNE_REDSTONE as SATZ             # noqa: E402
@@ -121,9 +121,10 @@ def werte(x):
 def kombinationen():
     """Alle Kombinationen der festen Werte. Die Regler wandern dabei ueber ihre Enden und die gefahrenen Werte. Zwischenbilder haengen nur am Bildweg:
     Mit ihnen genuegt je ein Controller, ein Bildschirm, eine Anzeige und eine Aufzeichnung. Ebenso bei den Groessen und
-    Bildraten, die spaeter dazukamen: Alles mit allem waeren elfmal so viele. "M3/M4 Experimental Shader Speedup", HDR, die Grenze mit Zwischenbildern, die Tastenleiste, die Knopfsymbole, Anti-lag, die Ichperspektive, die Maus, der Filter der Texturen und was die Ferne weich macht
-    aendern ueberall dieselben Schalter und haben ihre eigene Pruefung."""
-    haupt = [x for x in o.OPTIONEN if x.id not in REGLER and x.id not in ('m5_shaders', 'hdr', 'frame_rate_shown', 'anti_lag', 'input_guide', 'button_symbols', 'first_person', 'mouse', 'texture_filter', *o.WEICH)]
+    Bildraten, die spaeter dazukamen: Alles mit allem waeren elfmal so viele. Das Bildformat, "M3/M4 Experimental Shader Speedup", HDR, die Grenze mit
+    Zwischenbildern, die Tastenleiste, die Knopfsymbole, Anti-lag, die Ichperspektive, die Maus und der Filter der Texturen aendern ueberall dieselben Schalter
+    und haben ihre eigene Pruefung."""
+    haupt = [x for x in o.OPTIONEN if x.id not in REGLER and x.id not in ('aspect', 'm5_shaders', 'hdr', 'frame_rate_shown', 'anti_lag', 'input_guide', 'button_symbols', 'first_person', 'mouse', 'texture_filter')]
     egal = ('controller', 'display', 'prewarmed', 'hud', 'log', 'log_level')
     erste = dict(output=('1080p', '1440p'), inner=('1280x720', '1472x828', 'game'), frame_rate=('30',))
     for spaeter, nur in ((False, erste), (True, {n: (o.STANDARD[n],) for n in egal})):
@@ -624,6 +625,188 @@ class Alle(unittest.TestCase):
             self.assertEqual(o.paar(aus, innen), innen[0] <= aus[0] and aus[0] < b*innen[0] and aus[1] < h*innen[1], (aus, innen))
 
 
+BREITE = 'built-in 1512x982;external 3440x1440'
+
+
+class Bildformat(unittest.TestCase):
+    """16:9, 16:10 und 21:9: eine Tabelle fuer alle Groessen (optionen.FORMATE). Bei 16:9 ist alles wie vorher, und solange das benutzte Programm es nicht kann, ist nichts davon zu sehen"""
+    def mac(self, *worte, kann=True, **mehr):
+        lage = mac(*worte, **mehr)
+        lage.merker['ohne_bildformat'] = '' if kann else AELTER
+        return lage
+
+    def test_die_tabelle(self):
+        """Jede Stufe hat in jedem Format eine Groesse, etwa in dessen Form, mit geraden Zahlen und mehr Pixeln als bei 16:9. Und aus jeder Stufe gehen dieselben Ausgaben: Darum
+        gelten alle Regeln fuer jedes Format"""
+        self.assertEqual([(k, f.name) for k, f in o.FORMATE.items()], [('16x9', '16:9'), ('16x10', '16:10'), ('21x9', '21:9')])
+        self.assertEqual((o.STANDARD['aspect'], [w.id for w in o.NACH_ID['aspect'].werte], [w.name for w in o.NACH_ID['aspect'].werte]), ('16x9', [*o.FORMATE], ['16:9', '16:10', '21:9']))
+        eigen = o.FORMATE['16x9']
+        self.assertEqual((eigen.innen, eigen.vorgabe, {k: p for k, (_, p) in eigen.ausgabe.items()}, [n for n, _ in eigen.ausgabe.values()]), (o.INNEN, o.VORGABE_INNEN, o.AUSGABE, ['1080p', '1440p', '4K']))
+        for k, f in o.FORMATE.items():
+            form = {'16x9': 16/9, '16x10': 1.6, '21x9': 64/27}[k]
+            self.assertEqual(([*f.innen], [*f.ausgabe], [*f.vorgabe]), ([*o.INNEN], [*o.AUSGABE], [*o.AUSGABE]), k)
+            self.assertEqual([p for p in f.innen.values()], sorted(f.innen.values()), k)
+            for stufe, (b, h) in [*f.innen.items(), *((s, p) for s, (_, p) in f.ausgabe.items())]:
+                normal = o.INNEN.get(stufe) or o.AUSGABE[stufe]
+                self.assertTrue(b % 2 == h % 2 == 0 and abs(b/h/form-1) < .012, (k, stufe))
+                self.assertGreaterEqual(b*h, normal[0]*normal[1], (k, stufe))
+            for a, i in itertools.product(o.AUSGABE, o.INNEN):
+                self.assertEqual((o.paar(f.ausgabe[a][1], f.innen[i]), f.ausgabe[a][1] == f.innen[i]), (o.paar(o.AUSGABE[a], o.INNEN[i]), o.AUSGABE[a] == o.INNEN[i]), (k, a, i))
+        self.assertEqual([o.mehr_pixel(k) for k in o.FORMATE], [0, 11, 34])
+
+    def test_solange_das_programm_es_nicht_kann(self):
+        """So ist es heute: nirgends zu sehen, auch nicht in der Hilfe, und wer es trotzdem verlangt, erfaehrt den Grund. Hat es jemand gewaehlt und geht dann zu einem aelteren Programm
+        zurueck, sieht er es grau, und seine Wahl bleibt"""
+        lage = self.mac(kann=False)
+        with mock.patch.dict(os.environ, {bildformat.SCHIRME: BREITE}):
+            z, alt = fenster.aufbauen(lage, o.STANDARD), fenster.aufbauen(lage, dict(o.STANDARD, aspect='21x9'))
+        self.assertEqual((o.sperre('aspect', '16x10', o.STANDARD, lage), [x['id'] for x in z['options'] if x['id'] == 'aspect'], z['notes']), (AELTER, [], fenster.aufbauen(mac(), o.STANDARD)['notes']))
+        self.assertNotIn('Aspect', json.dumps([z['options'], z['notes']]))
+        [x] = [x for x in alt['options'] if x['id'] == 'aspect']
+        self.assertEqual((alt['wish']['aspect'], alt['choice']['aspect'], [(w['id'], w['blocked']) for w in x['values']]), ('21x9', '16x9', [('16x9', ''), ('16x10', AELTER), ('21x9', AELTER)]))
+        self.assertIn('Not everything you chose is possible here yet: 21:9. The reason is next to each.', alt['notes'])
+        for kann in (False, True):
+            with contextlib.redirect_stdout(io.StringIO()) as aus:
+                starter.tabelle(o.STANDARD, self.mac(kann=kann))
+            self.assertEqual('Aspect ratio' in aus.getvalue(), kann)
+            with mock.patch.object(starter.Orte, 'lesen', return_value=mock.Mock(hybrid=mock.Mock(ohne_bildformat=lambda: '' if kann else AELTER))), contextlib.redirect_stdout(io.StringIO()) as aus:
+                with self.assertRaises(SystemExit):
+                    starter.main(['start', '--help'])
+            self.assertEqual(('--aspect' in aus.getvalue(), '--output' in aus.getvalue()), (kann, True))
+        with tempfile.TemporaryDirectory() as d:
+            exe, so = Path(d)/'winmac.exe', Path(d)/'bruecke/aarch64-unix/winmac_metal.so'
+            so.parent.mkdir(parents=True)
+            f, name = Fassung(dict(exe=str(exe), bruecke=str(so.parents[1]))), b'x WINMAC_PICTURE_ASPECT y'
+            for programm, bruecke, soll in ((b'..', b'..', AELTER), (name, b'..', AELTER), (b'..', name, AELTER), (name, name, '')):
+                exe.write_bytes(programm)
+                so.write_bytes(bruecke)
+                self.assertEqual(f.ohne_bildformat(), soll, (programm, bruecke))
+        self.assertEqual(Fassung({}).ohne_bildformat(), AELTER)         # noch nicht eingerichtet: Dann weiss es niemand
+
+    def test_schalter(self):
+        """Bei 16:9 ist die Umgebung Zeichen fuer Zeichen die von vorher. Sonst kommt genau ein Schalter dazu, und die Groessen sind die des Formats, mit beiden Konsolen. Alles geht durch
+        dieselbe Pruefung vor dem Start"""
+        lage = self.mac()
+        for konsole, a, i, fg in itertools.product('xs', o.AUSGABE, [*o.INNEN, 'game'], ('off', 'on')):
+            wahl = dict(o.STANDARD, console=konsole, output=a, inner=i, frame_generation=fg)
+            if o.fehler(wahl, lage):
+                continue
+            normal, _ = u.bauen(wahl, lage)
+            self.assertNotIn('WINMAC_PICTURE_ASPECT', normal)
+            for k in ('16x10', '21x9'):
+                f, dort = o.FORMATE[k], dict(wahl, aspect=k)
+                self.assertEqual((o.fehler(dort, lage), o.angepasst(dort, lage)), ([], (dort, [])))
+                e, angaben = u.bauen(dort, lage)
+                self.assertEqual({n for n in {*e, *normal} if e.get(n) != normal.get(n)}-{'WINMAC_PICTURE_ASPECT', 'WINMAC_OUTPUT', 'WINMAC_RENDER_AT', 'WINMAC_UPSCALER_MODE', 'WINMAC_TEST_SERIES_X_1440'}, set())
+                auf, innen = f.ausgabe[o.skaliert_auf(wahl)][1], f.innen.get(i)
+                self.assertEqual((e['WINMAC_PICTURE_ASPECT'], e['WINMAC_OUTPUT'], e.get('WINMAC_RENDER_AT')), (k, '%dx%d' % auf, innen and '%dx%d' % innen))
+                self.assertEqual((angaben['ausgabe'], angaben['skaliert'], angaben['innen']), (f.ausgabe[a][1], auf, innen or tuple(round(n*2/3) for n in auf)))
+        e = u.bauen(dict(o.STANDARD, aspect='16x10'), lage)[0]
+        for falsch in (dict(WINMAC_PICTURE_ASPECT='4x3'), dict(WINMAC_RENDER_AT='1280x720'), dict(WINMAC_OUTPUT='1920x1080')):
+            with self.assertRaises(ValueError):
+                u.pruefen(dict(e, **falsch), 'series-x')
+
+    def test_saetze_mit_den_groessen_des_formats(self):
+        """Was fuer 16:9 geschrieben ist, nennt in den anderen deren Groessen und Namen, und nirgends bleibt eine von 16:9 stehen"""
+        lage = self.mac()
+        def zeigt(**mehr):
+            return {x['id']: x for x in fenster.aufbauen(lage, dict(o.STANDARD, **mehr))['options']}
+        hoch, breit = zeigt(aspect='16x10'), zeigt(aspect='21x9')
+        self.assertEqual([[w['name'] for w in x['output']['values']] for x in (zeigt(), hoch, breit)], [['1080p', '1440p', '4K'], ['1200p', '1600p', '4K'], ['1080p', '1440p', '5K']])
+        self.assertEqual([w['name'] for w in hoch['inner']['values']][3:8], ['1280 × 800', '1472 × 920', '1664 × 1040', '1920 × 1200, native', '2560 × 1600'])
+        self.assertEqual((hoch['output']['text'].count('1200p or 1600p'), breit['output']['values'][2]['text']), (1, 'Only a 5K screen shows all of it. Every frame takes longer.'))
+        self.assertIn('More pixels show more and cost time: 1920 × 1200 has 2.25 times as many as 1280 × 800, and 2560 × 1600 has 4 times as many. Its own choice', hoch['inner']['text'])
+        self.assertIn('960 × 600 has 44 % fewer', hoch['inner']['text'])
+        self.assertIn('2560 × 1080 has 2.24 times as many as 1712 × 720', breit['inner']['text'])
+        self.assertEqual([w['blocked'] for w in hoch['inner']['values'] if w['id'] == 'game'], ['At 1200p the game chooses 1280 × 800 anyway.'])
+        for k in ('16x10', '21x9'):
+            for a, i, fg in itertools.product(o.AUSGABE, o.INNEN, ('off', 'on')):
+                z = fenster.aufbauen(lage, dict(o.STANDARD, aspect=k, output=a, inner=i, frame_generation=fg))
+                alles = json.dumps([[x for x in z['options'] if x['id'] in ('output', 'inner', 'frame_generation')], z['size'], z['notes'], fenster.groessentext(z['choice'])], ensure_ascii=False)
+                fremd = {'%d × %d' % p for p in [*o.INNEN.values(), *o.AUSGABE.values()]}-{'%d × %d' % p for p in [*o.FORMATE[k].innen.values(), *(p for _, p in o.FORMATE[k].ausgabe.values())]}
+                self.assertEqual([x for x in fremd if x in alles], [], (k, a, i))
+        self.assertEqual(fenster.groessenhinweis(dict(o.STANDARD, aspect='16x10')), 'Rendered at 1280 × 800, shown at 1920 × 1200. More pixels show more and cost time.')
+        self.assertEqual(fenster.groessenhinweis(dict(o.STANDARD, aspect='16x10', output='4k', inner='960x544')),
+                         'Rendered at 960 × 600, made 2560 × 1600 first, shown at 3840 × 2400. Softer, with 44 % fewer pixels than 1280 × 800. Faster only where the graphics chip is what holds the game back.')
+        self.assertEqual(o.zeilen(dict(o.STANDARD, aspect='21x9', output='4k'))[8:11], [('Aspect ratio', '21:9'), ('Output', '5K'), ('Rendered at', '1712 × 720')])
+
+    def test_was_nur_bei_16_9_stimmt(self):
+        """Keine gemessene Zahl von 16:9 und kein "Tested" steht bei einem anderen Format"""
+        lage = self.mac()
+        for k in ('16x10', '21x9'):
+            for konsole, a, i in itertools.product('xs', o.AUSGABE, o.INNEN):
+                wahl = dict(o.STANDARD, aspect=k, console=konsole, output=a, inner=i)
+                self.assertIsNone(o.probe(wahl))
+                for name in ('aspect', 'output', 'inner'):
+                    self.assertEqual(o.stand(name, wahl[name], wahl, lage)[0], o.UNTESTED, (k, name))
+                self.assertNotIn('frames per second', o.stand('inner', i, wahl, lage)[1])
+            z = fenster.aufbauen(lage, dict(o.STANDARD, aspect=k))
+            self.assertEqual(({p['label'] for p in z['profiles']}, {p['tested'] for p in z['profiles']}, z['profile']), ({'Not tested yet with '+o.FORMATE[k].name}, {False}, 'standard'))
+
+    def test_redstone_kennt_nur_16_9(self):
+        """Die Regel steht an einer Stelle, und sie stimmt mit dem ueberein, was Redstone kann. Der Wunsch bleibt: Zurueck bei 16:9 ist es wieder da"""
+        spec = importlib.util.spec_from_file_location('redstone_layout', HIER.parents[1]/'macos/redstone/layout.py')
+        layout = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(layout)
+        self.assertEqual([k for k, f in o.FORMATE.items() if {p for _, p in f.ausgabe.values()} <= {*layout.DISPLAYS}], [*o.REDSTONE_FORMATE], 'layout.py knows other sizes now: REDSTONE_FORMATE in optionen.py')
+        with tempfile.TemporaryDirectory() as d:
+            lage, wunsch = self.mac(ordner=redstone_ordner(Path(d))), dict(o.STANDARD, frame_generation='redstone')
+            self.assertEqual((o.angepasst(wunsch, lage)[0]['frame_generation'], 'WINMAC_REDSTONE_ROOT' in u.bauen(wunsch, lage)[0]), ('redstone', True))
+            for k in ('16x10', '21x9'):
+                z = fenster.aufbauen(lage, dict(wunsch, aspect=k))
+                self.assertEqual((z['wish']['frame_generation'], z['choice']['frame_generation']), ('redstone', 'on'))
+                self.assertIn('Frame generation: Apple MetalFX. Only with 16:9.', z['notes'])
+                self.assertNotIn('WINMAC_REDSTONE_ROOT', u.bauen(z['choice'], lage)[0])      # sonst schaltete F10 es ein
+                self.assertFalse(umstieg.redstone_kommt(lage, dict(o.STANDARD, aspect=k)))
+            self.assertEqual(o.angepasst(dict(wunsch, aspect='16x10', output='4k', inner='1472x828'), lage)[0]['frame_generation'], 'off')
+        # Fehlen nur seine Dateien, bietet sie hier niemand an, neben Setup aber schon
+        ohne = self.mac()
+        with mock.patch.object(Lage, '_fsr4', return_value=('', False)):
+            self.assertEqual([ohne.amd_knopf('frame_generation', dict(o.STANDARD, aspect=k)) for k in o.FORMATE], ['Get AMD Redstone', None, None])
+            ohne.orte.da = True
+            self.assertEqual([ohne.amd_setup(dict(o.STANDARD, aspect=k)) for k in o.FORMATE], [dict(title='Get AMD Redstone', again=False)]*3)
+
+    def test_im_reiter(self):
+        """21:9 steht mit einem breiten Schirm da, sobald er angesteckt ist. Zieht ihn jemand ab, bleibt die Wahl, und der Satz darunter sagt, wie es dann aussieht"""
+        lage, ohne = self.mac(), 'built-in 1512x982'
+        def zeigt(schirme, **mehr):
+            with mock.patch.dict(os.environ, {bildformat.SCHIRME: schirme}):
+                [x] = [x for x in fenster.aufbauen(lage, dict(o.STANDARD, **mehr))['options'] if x['id'] == 'aspect']
+            return x['card'], [w['name'] for w in x['values']], next(w['text'] for w in x['values'] if w['id'] == x['value']), x['badge']
+        self.assertEqual(zeigt(ohne), ('picture', ['16:9', '16:10'], '', ''))
+        self.assertEqual(zeigt(BREITE), ('picture', ['16:9', '16:10', '21:9'], '', ''))
+        self.assertEqual(zeigt(ohne, aspect='16x10')[2:], ('11 % more pixels than 16:9, and they cost time.', 'untested'))
+        self.assertEqual(zeigt(BREITE, aspect='21x9')[1:], (['16:9', '16:10', '21:9'], '34 % more pixels than 16:9, and they cost time.', 'untested'))
+        self.assertEqual(zeigt(ohne, aspect='21x9')[1:3], (['16:9', '16:10', '21:9'], '34 % more pixels than 16:9, and they cost time. No wide screen is connected: black bars stay above and below.'))
+        reihe = [x.id for x in o.OPTIONEN]
+        self.assertEqual(reihe[reihe.index('aspect'):][:3], ['aspect', 'output', 'inner'])
+
+    def test_im_terminal(self):
+        """Dort nennt niemand die Schirme, und waehlen kann man jedes. Der Benchmark bleibt bei 16:9, damit sich seine Zahlen vergleichen lassen"""
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d)/'nur-lokal').mkdir()
+            (Path(d)/'nur-lokal/titel.toml').touch()
+            lage = self.mac(ordner=d)
+            for wort, k in (('21:9', '21x9'), ('16x10', '16x10'), ('16:9', '16x9')):
+                args = starter.parser().parse_args(['start', '--aspect', wort])
+                self.assertEqual([x['aspect'] for x in starter.wuenschen(args, lage)[:2]], [k]*2)
+            with self.assertRaisesRegex(ValueError, 'Aspect ratio takes'):
+                starter.wuenschen(starter.parser().parse_args(['start', '--aspect', '4:3']), lage)
+            with self.assertRaisesRegex(ValueError, 'does not know this yet'):
+                starter.wuenschen(starter.parser().parse_args(['start', '--aspect', '16:10']), self.mac(ordner=d, kann=False))
+        self.assertEqual({benchmark.wunsch(art, dict(o.STANDARD, aspect='16x10'))['aspect'] for art in 'xs'}, {'16x9'})
+
+    def test_nach_dem_spiel(self):
+        """Das Protokoll wird mit den Groessen des Formats verglichen"""
+        wahl = dict(o.STANDARD, aspect='16x10')
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d)/'Spiel.log'
+            for aus, innen, soll in (('1920x1200', '1280x800', (True, True, False)), ('1920x1080', '1280x720', (False, False, True))):
+                p.write_text("resolution     on: the title's output is %s (WINMAC_OUTPUT, built in)\nwinmac_fsr4: first FSR 4 frame encoded in the frame %s -> %s\n" % (aus, innen, aus))
+                ja, mehr = nachher.belege(p, wahl)
+                self.assertEqual((ja['output'], ja['inner'], mehr['zu_klein']), soll)
+
+
 def texte(datei):
     """Alle Zeichenketten eines Python-Programms ausser den Beschreibungen seiner Funktionen."""
     baum = ast.parse(datei.read_text(encoding='utf-8'))
@@ -814,7 +997,7 @@ class Regeln(unittest.TestCase):
         self.assertEqual(self.gelesen(voll, alt), eigenes)
         with self.assertRaises(ValueError):
             o.fertig(dict(frame_generation_cleanup='on'))
-        self.assertEqual((o.zeilen(alt)[-1], len(o.zeilen(dict(alt, kommt_erst_noch='on')))), (('FG motion clean-up', 'Off'), len(alt)))
+        self.assertEqual((o.zeilen(alt)[-1], len(o.zeilen(dict(alt, kommt_erst_noch='on')))), (('FG motion clean-up', 'Off'), len(alt)-1))       # 16:9 steht nicht da
         self.assertEqual([o.zeigen('version', x) for x in ('classic', 'x')], ['Classic', 'x'])
 
     def test_redstone_werte_und_schalter(self):

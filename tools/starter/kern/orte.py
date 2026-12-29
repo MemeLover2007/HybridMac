@@ -232,6 +232,11 @@ class Fassung:
         """Die Bruecke davor zeigt dunkle Stellen in HDR zu dunkel. Waehlen kann man es dort, von selbst geht es nicht an (umstieg.py)."""
         return '' if self.bruecke is None or kennt(self.so, 'WINMAC_HDR_LOOK') else AELTER
 
+    def ohne_bildformat(self):
+        """Ein anderes Bildformat als 16:9 brauchen beide, das Programm fuer das Bild und die Bruecke fuer das Fenster und die Balken. Solange eines davon den Schalter nicht kennt,
+        bietet der Starter es nirgends an (lage.bietet). Auch ohne ein eingerichtetes Programm nicht: Dann weiss es niemand. Die Bruecke zuerst, sie ist viel kleiner."""
+        return '' if self.exe and self.bruecke and all(kennt(p, 'WINMAC_PICTURE_ASPECT') for p in (self.so, self.exe)) else AELTER
+
     def ohne_bildgrenze(self):
         return '' if self.exe is None or kennt(self.exe, 'WINMAC_FRAME_HZ_SHOWN') else AELTER
 

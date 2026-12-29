@@ -78,8 +78,10 @@ def schattenliste(lage):
 def bild(wahl):
     """Schalter fuer Konsole, Ausgabe und innere Groesse. Die Regeln stehen in hooks.rs, render_mode(). Nur ein Paar, das es frueher nicht gab, nennt seine
     Groesse selbst (WINMAC_RENDER_AT). "quality" steht dabei, damit es nicht unter zwei Drittel faellt, falls das Programm sie doch nicht nimmt.
-    Fuer das Spiel ist die Ausgabe die, auf die der Skalierer rechnet."""
-    e, neu = dict(WINMAC_OUTPUT='%dx%d' % o.AUSGABE[o.skaliert_auf(wahl)]), o.neue_groesse(wahl)
+    Fuer das Spiel ist die Ausgabe die, auf die der Skalierer rechnet. Das Bildformat steht nur da, wenn es ein anderes als 16:9 ist: Sonst bleibt die Umgebung, wie sie war."""
+    e, neu = dict(WINMAC_OUTPUT='%dx%d' % o.ausgabe(wahl, o.skaliert_auf(wahl))), o.neue_groesse(wahl)
+    if not o.normal(wahl):
+        e['WINMAC_PICTURE_ASPECT'] = wahl['aspect']
     if wahl['console'] == 's':
         # Series S skaliert selbst: "quality" laesst die Groesse des Spiels (zwei Drittel), "balanced" waere kleiner als 1280x720
         e.update(WINMAC_SERIES_X_TEMPORAL='0', WINMAC_TEST_SERIES_X_1440='0', WINMAC_UPSCALER_MODE='quality',
@@ -88,7 +90,7 @@ def bild(wahl):
         e.update(WINMAC_SERIES_X_TEMPORAL='1', WINMAC_TEST_SERIES_X_1440=str(int(wahl['inner'] == '1472x828' and not neu)),
                  WINMAC_UPSCALER_MODE='quality' if wahl['inner'] == 'game' or neu else 'balanced', WINMAC_HUD_1080P='1')
     if neu:
-        e['WINMAC_RENDER_AT'] = wahl['inner']
+        e['WINMAC_RENDER_AT'] = '%dx%d' % o.groesse(wahl)[1]
     return e
 
 
@@ -99,7 +101,7 @@ def zwischenbilder(wahl, lage):
     art = wahl['frame_generation']
     e = dict(WINMAC_METALFX_FG=str(int(art == 'on')), WINMAC_METALFX_FG_CLEAN='1')
     e.update({k+'_EXPLICIT': '1' for k in e})
-    if lage.redstone:
+    if lage.redstone and o.redstone_format(wahl):       # in einem anderen Format soll es auch F10 nicht einschalten
         e.update(WINMAC_REDSTONE_FG=str(int(art == 'redstone')), WINMAC_REDSTONE_ROOT=str(lage.redstone))
     return e
 
@@ -107,12 +109,13 @@ def zwischenbilder(wahl, lage):
 def gerechnet(e, konsole):
     """Innere Groesse, nachgerechnet wie render_mode() in apps/winmac/src/hooks.rs, aus der fertigen Umgebung."""
     b, h = map(int, e['WINMAC_OUTPUT'].split('x'))
+    f = o.format_von(dict(aspect=e.get('WINMAC_PICTURE_ASPECT')))
     art = e.get('WINMAC_UPSCALER_MODE', '').strip()
     unser = e.get('WINMAC_FIDELITYFX_METALFX') == 'temporal'
     x = unser and konsole == 'series-x' and e.get('WINMAC_SERIES_X_TEMPORAL') == '1'
     if x or unser and konsole == 'series-s':
-        innen = o.INNEN.get(e.get('WINMAC_RENDER_AT'))
-        if innen and (b, h) in o.AUSGABE.values() and o.paar((b, h), innen):
+        innen = next((p for p in f.innen.values() if '%dx%d' % p == e.get('WINMAC_RENDER_AT')), None)
+        if innen and (b, h) in [p for _, p in f.ausgabe.values()] and o.paar((b, h), innen):
             return innen
     if x:
         if (b, h) == (1920, 1080):
@@ -216,7 +219,7 @@ def orte_eintragen(e, wahl, lage, lauf, bruecke):
         e['WINMAC_MSC_LIB'] = str(orte.msc)
     if orte.fsr4 and wahl['fsr4'] == 'on':
         e['WINMAC_FSR4_ROOT'] = str(orte.fsr4)
-        wege = messlauf.namen(lage.fsr4_gemessen(), wahl['output'] != '1080p')
+        wege = messlauf.namen(lage.fsr4_gemessen(), o.ueber_1080p(wahl))
         if wege:
             e['WINMAC_FSR4_WAYS'] = wege
     gepackt = orte.gepackt()
@@ -758,7 +761,7 @@ def bauen(wahl, lage, lauf=None):
     e.update(hanglog(lage, lauf))
     e.update(speedlog(lage))
     pruefen(e, konsole, wahl['frame_generation'])
-    return e, dict(konsole=konsole, fassung=wahl['version'], innen=gerechnet(e, konsole), ausgabe=o.AUSGABE[wahl['output']], skaliert=o.AUSGABE[o.skaliert_auf(wahl)], ersatz=len(ersatz),
+    return e, dict(konsole=konsole, fassung=wahl['version'], innen=gerechnet(e, konsole), ausgabe=o.ausgabe(wahl), skaliert=o.ausgabe(wahl, o.skaliert_auf(wahl)), ersatz=len(ersatz),
                    eigene_shader='WINMAC_NATIVE_MSL' in bruecke, paket='WINMAC_DXIL_PACK' in e, titel='WINMAC_TITLE_PROFILE' in e,
                    korrekturen='WINMAC_CODE_FIXES' in e, jeder_controller='WINMAC_NATIVE_PADS' in e, versuch=versuch+('' if versuch_shader(versuch, lage.orte) else NOCH_NICHT) if anders else '', hanglog=mit_hanglog(e), speedlog=mit_speedlog(e),
                    fsr4_gemessen=messlauf.satz(lage.fsr4_gemessen()) if wahl['fsr4'] == 'on' else '')
@@ -774,14 +777,15 @@ def pruefen(e, konsole, gewollt='off'):
     muss(e.get('WINMAC_METALFX_FG') == str(int(gewollt == 'on')) and e.get('WINMAC_METALFX_FG_EXPLICIT') == '1' and
          e.get('WINMAC_REDSTONE_FG', '0') == str(int(gewollt == 'redstone')), 'Generated frames are not switched the way you chose.')
     b, h = gerechnet(e, konsole)
-    innen, takt = e.get('WINMAC_RENDER_AT'), e.get('WINMAC_FRAME_HZ')
-    muss(innen is not None or b >= o.KLEINSTES_BILD[0] and h >= o.KLEINSTES_BILD[1], 'The game would render below 1280 × 720 (%d × %d).' % (b, h))
-    muss(innen is None or o.INNEN.get(innen) == (b, h), 'The game cannot render at %s for this output.' % innen)
+    innen, takt, form = e.get('WINMAC_RENDER_AT'), e.get('WINMAC_FRAME_HZ'), dict(aspect=e.get('WINMAC_PICTURE_ASPECT', o.NORMAL))
+    muss(form['aspect'] in o.FORMATE, 'There is no such picture format: %s.' % form['aspect'])
+    muss(innen is not None or b >= o.kleinstes(form)[0] and h >= o.kleinstes(form)[1], o.im_format('The game would render below 1280 × 720', form)+' (%d × %d).' % (b, h))
+    muss(innen is None or innen == '%dx%d' % (b, h) and (b, h) in o.format_von(form).innen.values(), 'The game cannot render at %s for this output.' % innen)
     muss(takt in (None, '40', '60', 'max'), 'There is no such frame rate: %s.' % takt)
     muss(e.get('WINMAC_FRAME_HZ_SHOWN', 'max') in [w.id for w in o.NACH_ID['frame_rate_shown'].werte], 'There is no such limit with frame generation.')
     muss('WINMAC_HDR' not in e or gewollt == 'off' or e.get('WINMAC_HDR_FG') == '1', 'Generated frames do not go with HDR.')
     aus = tuple(map(int, e['WINMAC_OUTPUT'].split('x')))
-    muss(gewollt != 'redstone' or e.get('WINMAC_FSR4') == '412' and aus in o.AUSGABE.values() and o.paar(aus, (b, h)) and
+    muss(gewollt != 'redstone' or e.get('WINMAC_FSR4') == '412' and o.redstone_format(form) and aus in [p for _, p in o.format_von(form).ausgabe.values()] and o.paar(aus, (b, h)) and
          e.get('WINMAC_REDSTONE_ROOT', '').startswith('/'), 'AMD Redstone only goes with FSR 4, and at 1080p, 1440p or 4K.')
     fremd = sorted(k for k in e if k.startswith(('WINMAC_OFFSCREEN', 'WINMAC_CODEX_', 'WINMAC_LOCAL_REPLAY', 'DYLD_', 'MTL_CAPTURE',
                                                  'METAL_CAPTURE')) or k in ('WINMAC_KEYS', 'WINMAC_PAD_SCRIPT', 'WINMAC_M4_PROF_TARGETS'))

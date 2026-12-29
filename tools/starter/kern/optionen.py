@@ -6,15 +6,37 @@ davon wirklich schon gefahren wurde und was sich ausschliesst. Die Profile stehe
 Ein Schalter steht hier nur, wenn unser Programm oder die Bruecke ihn liest (pruefen/test_belege.py sucht jede Stelle).
 "tested" heisst: so lief das Spiel am 24.12.2026 auf einem M5 Pro mit genau diesem Stand. Rechnen und Lesen zaehlt nicht.
 Alles, was ein Mensch zu sehen bekommt, ist Englisch."""
+import re
 from typing import NamedTuple, Optional, Tuple
 
 TESTED, OLDER, UNTESTED = 'tested', 'older', 'untested'
 KLEINSTES_BILD = (1280, 720)     # innen nie kleiner, ausser jemand waehlt selbst eine der drei kleineren Groessen aus INNEN, oder ein Profil fuer kleine Grafikkarten
 GEHOLTE_NOTIZEN_GEFAHREN = True       # lief FSR 4 bei Series X schon mit den Angaben zum Spiel, die Setup holt? Ja, am 25.12.2026 auf einem M5 Pro
 EIGENES_WINE_GEFAHREN = False    # ist das ARM64-Wine, das Setup selbst baut, im Spiel so gut geprueft wie das aus CrossOver? Bis dahin sagt es der Starter dazu
-AUSGABE = {'1080p': (1920, 1080), '1440p': (2560, 1440), '4k': (3840, 2160)}
+
+
+class Format(NamedTuple):
+    """Ein Bildformat mit allen seinen Groessen. Die Stufen heissen ueberall wie bei 16:9 ('1080p', '1280x720'), so stehen sie auch in auswahl.json und in den Profilen: Wer das
+    Format wechselt, behaelt seine Wahl, und eine Fassung von frueher kann sie noch lesen."""
+    name: str           # so heisst es im Fenster
+    ausgabe: dict       # Stufe -> (Name, Pixel)
+    innen: dict         # Stufe -> Pixel, vom kleinsten Bild zum groessten
+    vorgabe: dict       # Stufe der Ausgabe -> Stufe der inneren Groesse, solange niemand eine andere waehlt. Bei 4K die billigste, die in einem Schritt geht
+
+
 INNEN = {'%dx%d' % p: p for p in ((960, 544), (992, 560), (1120, 624), (1280, 720), (1472, 828), (1664, 936), (1920, 1080), (2560, 1440))}      # dieselbe Liste wie in hooks.rs, render_at
-VORGABE_INNEN = {'1080p': '1280x720', '1440p': '1472x828', '4k': '1472x828'}      # solange niemand eine andere waehlt. Bei 4K die billigste, die in einem Schritt geht
+VORGABE_INNEN = {'1080p': '1280x720', '1440p': '1472x828', '4k': '1472x828'}
+# Hier steht jede Groesse, und nur hier. Was ein Mensch liest und was das Programm bekommt, kommt alles daraus. Die von 16:10 und 21:9 sind vorlaeufig: Noch kein Programm nimmt sie
+# (orte.py, ohne_bildformat). Aendern darf man sie frei, solange aus jeder Stufe dieselben Ausgaben gehen wie bei 16:9 (paar)
+FORMATE = {
+    '16x9': Format('16:9', {'1080p': ('1080p', (1920, 1080)), '1440p': ('1440p', (2560, 1440)), '4k': ('4K', (3840, 2160))}, INNEN, VORGABE_INNEN),
+    '16x10': Format('16:10', {'1080p': ('1200p', (1920, 1200)), '1440p': ('1600p', (2560, 1600)), '4k': ('4K', (3840, 2400))},
+                    dict(zip(INNEN, ((960, 600), (992, 620), (1120, 700), (1280, 800), (1472, 920), (1664, 1040), (1920, 1200), (2560, 1600)))), VORGABE_INNEN),
+    '21x9': Format('21:9', {'1080p': ('1080p', (2560, 1080)), '1440p': ('1440p', (3440, 1440)), '4k': ('5K', (5120, 2160))},
+                   dict(zip(INNEN, ((1288, 544), (1328, 560), (1480, 624), (1712, 720), (1960, 828), (2216, 936), (2560, 1080), (3440, 1440)))), VORGABE_INNEN)}
+NORMAL = '16x9'                  # so zeigt das Spiel sein Bild von sich aus, und ohne eine andere Wahl bekommt es keinen Schalter dafuer
+AUSGABE = {stufe: pixel for stufe, (_, pixel) in FORMATE[NORMAL].ausgabe.items()}
+REDSTONE_FORMATE = (NORMAL,)     # AMD Redstone kennt nur diese drei Ausgaben (tools/macos/redstone/layout.py, DISPLAYS). Lernt es andere, genuegt es, ihr Format hier dazuzuschreiben
 ZWISCHEN = {'4k': '1440p'}       # ueber diese Ausgabe geht, was fuer 4K zu klein ist (skaliert_auf)
 REDSTONE_GEFAHREN = {('1080p', '1280x720')}     # nur so lief AMD Redstone im Spiel, darum empfehlen wir es nur dort. Rechnen kann es jede Ausgabe aus jeder Groesse, die hier steht
 REDSTONE_ZEIT = {'1080p': '2.0', '1440p': '3.2', '4k': '6.5'}      # ms je gemachtem Bild, gemessen am 28.12.2026 auf einem M5 Pro mit gemalten Bildern, ohne Spiel
@@ -48,6 +70,22 @@ class Option(NamedTuple):
     text: str
     belege: Tuple[Beleg, ...]
     regler: Optional[Regler] = None
+
+
+def innen_text(f):
+    """Der Text zur inneren Groesse fuer ein Format. Was darin nur bei 16:9 jemand gesehen hat, steht auch nur dort."""
+    klein, normal, hd, wqhd = (f.innen[k] for k in ('960x544', '1280x720', '1920x1080', '2560x1440'))
+    name, mal = lambda p: '%d × %d' % p, lambda p: '%.3g' % (p[0]*p[1]/(normal[0]*normal[1]))
+    voll = f.ausgabe['4k'][0]
+    return ('The size the game renders at before upscaling, never above the output. The size of the output itself is native: nothing is '
+            'scaled up, and FSR 4 or MetalFX only smooths the edges. More pixels show more and cost time: %s has %s times as many as %s, and '
+            "%s has %s times as many. %sIts own choice is two thirds of the output. "
+            'The three sizes below %s are for a Mac whose graphics chip cannot keep up: the picture gets softer, and %s has %d %% '
+            'fewer pixels to work on. Where the processor holds the game back they bring nothing. The session log counts the slow frames of both, behind "Stutters". '
+            'Every size goes with every output that is not smaller, with FSR 4, with MetalFX and with frame generation. One exception: at %s, frame generation by Apple '
+            'MetalFX needs %s or less. What is rendered at %s or less for %s is made %s first, and scaled to the screen from there.' % (
+                name(hd), mal(hd), name(normal), name(wqhd), mal(wqhd), "That is the game's own largest size, native 4K makes it quit while it loads. "*(f is FORMATE[NORMAL]),
+                name(normal), name(klein), round(100-100*klein[0]*klein[1]/(normal[0]*normal[1])), voll, name(normal), name(normal), voll, name(f.ausgabe[ZWISCHEN['4k']][1])))
 
 
 AN_AUS = (Wert('on', 'On'), Wert('off', 'Off'))
@@ -103,6 +141,10 @@ OPTIONEN = (
            'There is no switch for it in the program.',
            (Beleg('WINMAC_FULLSCREEN', 'crates/winmac-hle/src/modules/lifecycle.rs', 'WINMAC_FULLSCREEN'),
             Beleg('', 'tools/starter/kern/orte.py', 'def programm'))),
+    # Zu sehen erst, wenn winmac.exe und die Bruecke den Schalter kennen (lage.py, bietet). Liest ihn das Programm, gehoert seine Stelle hierher
+    Option('aspect', 'Aspect ratio', 'picture', tuple(Wert(k, f.name) for k, f in FORMATE.items()),
+           "The shape of the picture. 16:9 is the game's own. 16:10 fills the screen of a MacBook, 21:9 a wide one. Black bars stay where the screen has another shape.",
+           (Beleg('', 'tools/starter/kern/umgebung.py', 'WINMAC_PICTURE_ASPECT'),)),
     Option('output', 'Output', 'picture',
            (Wert('1080p', '1080p'), Wert('1440p', '1440p'), Wert('4k', '4K', 'Only a 4K screen shows all of it. Every frame takes longer.')),
            'The size of the finished picture. A larger one costs time, and you never see more than your screen shows. MetalFX already stretches a 1080p or '
@@ -110,13 +152,7 @@ OPTIONEN = (
            (Beleg('WINMAC_OUTPUT', 'crates/winmac-loader/src/resolution.rs', 'pub const SWITCH: &str = "WINMAC_OUTPUT"'),)),
     Option('inner', 'Rendered at', 'picture',
            (*(Wert(n, '%d × %d' % p) for n, p in INNEN.items()), Wert('game', "The game's choice")),
-           'The size the game renders at before upscaling, never above the output. The size of the output itself is native: nothing is '
-           'scaled up, and FSR 4 or MetalFX only smooths the edges. More pixels show more and cost time: 1920 × 1080 has 2.25 times as many as 1280 × 720, and '
-           "2560 × 1440 has 4 times as many. That is the game's own largest size, native 4K makes it quit while it loads. Its own choice is two thirds of the output. "
-           'The three sizes below 1280 × 720 are for a Mac whose graphics chip cannot keep up: the picture gets softer, and 960 × 544 has 43 % '
-           'fewer pixels to work on. Where the processor holds the game back they bring nothing. The session log counts the slow frames of both, behind "Frames of 50 ms or more". '
-           'Every size goes with every output that is not smaller, with FSR 4, with MetalFX and with frame generation. One exception: at 4K, frame generation by Apple '
-           'MetalFX needs 1280 × 720 or less. What is rendered at 1280 × 720 or less for 4K is made 2560 × 1440 first, and scaled to the screen from there.',
+           innen_text(FORMATE[NORMAL]),
            (Beleg('WINMAC_RENDER_AT', HOOKS, 'fn render_at'),
             Beleg('WINMAC_UPSCALER_MODE', HOOKS, 'fn render_dimensions'),
             Beleg('WINMAC_SERIES_X_TEMPORAL', HOOKS, 'fn series_x_temporal_scale'),
@@ -226,15 +262,15 @@ NACH_ID = {o.id: o for o in OPTIONEN}
 # Nur das hier macht ein Profil aus. Fassung, Controller, Anzeige, Zwischenbilder und Aufzeichnung sind Sache des Menschen und des Macs:
 # Wer einen anderen Controller nimmt, faehrt immer noch "Standard".
 IM_PROFIL = ('console', 'output', 'inner', 'fsr4', 'sharpness', 'frame_rate', 'raytracing', 'draw_distance', 'pedestrians', 'traffic')
-STILLE_ZWEITNAMEN = {'an': 'on', 'aus': 'off', '4K': '4k'}      # so ruft die Shader-Werkstatt den Starter noch auf, und so schreibt man 4K
+STILLE_ZWEITNAMEN = {'an': 'on', 'aus': 'off', '4K': '4k', **{f.name: k for k, f in FORMATE.items()}}      # so ruft die Shader-Werkstatt den Starter noch auf, und so schreibt man 4K und 16:10
 # Was es nicht mehr gibt und alte Logs noch nennen: eine zweite Fassung, alles unter Rosetta (bis zum 25.12.2026), und einen Schalter der Zwischenbilder, der jetzt immer an ist
 FRUEHER = {('version', 'classic'): 'Classic'}
 FRUEHERE_OPTIONEN = {'frame_generation_cleanup': Option('frame_generation_cleanup', 'FG motion clean-up', 'picture', AN_AUS, '', ())}
 
 # So lief der Hybrid am 24.12.2026 ab 11:27, auch die Aufzeichnung lief dort mit. Bis zum 26.12.2026 war sie hier trotzdem aus. Jetzt ist sie an: Geht etwas
 # schief, gibt es das Log schon, und niemand muss den Fehler noch einmal herbeispielen. Wer eine Fassung von vorher hat, kommt einmal darauf (umstieg.py)
-STANDARD = dict(version='hybrid', console='x', controller='dualsense', mouse='on', input_guide='off', button_symbols='auto', first_person='off', display='gamemode', output='1080p', inner='1280x720',
-                fsr4='on', sharpness='game', texture_filter='auto', heat_haze='on', distance_blur='on', depth_of_field='on', frame_rate='30', frame_generation='off', frame_rate_shown='max', anti_lag='on', hdr='on', raytracing='on', draw_distance=0.7, pedestrians=0.5,
+STANDARD = dict(version='hybrid', console='x', controller='dualsense', mouse='on', input_guide='off', button_symbols='auto', first_person='off', display='gamemode', aspect=NORMAL, output='1080p', inner='1280x720',
+                fsr4='on', sharpness='game', texture_filter='auto', frame_rate='30', frame_generation='off', frame_rate_shown='max', anti_lag='on', hdr='on', raytracing='on', draw_distance=0.7, pedestrians=0.5,
                 traffic=0.5, prewarmed='on', m5_shaders='off', hud='apple', log='on', log_level='medium')
 
 
@@ -302,8 +338,60 @@ def gibt_es(id, familie):
     return id != 'm5_shaders' or familie == 1009
 
 
-def zeigen(name, wert):
-    """Wert so, wie ihn die Oberflaeche und das Terminal schreiben."""
+def format_von(wahl):
+    """Das Bildformat dieser Wahl mit allen seinen Groessen. Ein Log und eine Einstellung von frueher kennen es nicht: Dort war es 16:9."""
+    return FORMATE.get(wahl.get('aspect'), FORMATE[NORMAL])
+
+
+def normal(wahl):
+    """Zeigt das Spiel sein Bild in seinem eigenen Format? Alles, was wir gemessen und gespielt haben, war so."""
+    return format_von(wahl) is FORMATE[NORMAL]
+
+
+def ausgabe(wahl, stufe=None):
+    """Die Ausgabe in Pixeln"""
+    return format_von(wahl).ausgabe[stufe or wahl['output']][1]
+
+
+def ueber_1080p(wahl):
+    """Hat das fertige Bild mehr Pixel als 1920 x 1080? Das hat es auch bei der kleinsten Ausgabe von 16:10 und 21:9."""
+    return ausgabe(wahl) != AUSGABE['1080p']
+
+
+def kleinstes(wahl):
+    """KLEINSTES_BILD in diesem Format"""
+    return format_von(wahl).innen['%dx%d' % KLEINSTES_BILD]
+
+
+def im_format(satz, wahl):
+    """Ein Satz, der fuer 16:9 geschrieben ist, mit den Groessen und Namen des gewaehlten Formats. Bei 16:9 bleibt er, wie er ist."""
+    f = format_von(wahl)
+    if normal(wahl):
+        return satz
+    neu = {'%d × %d' % INNEN[k]: '%d × %d' % p for k, p in f.innen.items()}
+    for (alt, a), (name, b) in zip(FORMATE[NORMAL].ausgabe.values(), f.ausgabe.values()):
+        neu.update({alt: name, '%d × %d' % a: '%d × %d' % b})
+    return re.sub(r'\d+ × \d+|\b\d+[pK]\b', lambda m: neu.get(m[0], m[0]), satz)
+
+
+def text(x, wahl):
+    """Was diese Option tut, mit den Groessen des gewaehlten Formats"""
+    return innen_text(format_von(wahl)) if x.id == 'inner' else im_format(x.text, wahl)
+
+
+def mehr_pixel(kennung):
+    """Um so viel Prozent mehr Pixel als 16:9 hat dieses Format, bei der Ausgabe, wo es am meisten sind (gerechnet aus FORMATE)"""
+    flaeche = lambda k, stufe: FORMATE[k].ausgabe[stufe][1][0]*FORMATE[k].ausgabe[stufe][1][1]
+    return round(max(100*flaeche(kennung, s)/flaeche(NORMAL, s) for s in AUSGABE)-100)
+
+
+def zeigen(name, wert, wahl=None):
+    """Wert so, wie ihn die Oberflaeche und das Terminal schreiben. Bei einer Groesse gehoert `wahl` dazu: Sie heisst in jedem Format anders."""
+    if wahl and not normal(wahl) and wert != 'game':
+        if name == 'output':
+            return format_von(wahl).ausgabe[wert][0]
+        if name == 'inner':
+            return '%d × %d' % format_von(wahl).innen[wert]
     o = NACH_ID.get(name) or FRUEHERE_OPTIONEN[name]
     for w in o.werte:
         if w.id == wert:
@@ -314,23 +402,23 @@ def zeigen(name, wert):
 
 
 def zeilen(wahl):
-    """[(Titel, Wert)] fuer das Protokoll. Eines von frueher nennt auch, was es nicht mehr gibt."""
-    return [(x.titel, zeigen(n, w)) for n, w in wahl.items() for x in [NACH_ID.get(n) or FRUEHERE_OPTIONEN.get(n)] if x]
+    """[(Titel, Wert)] fuer das Protokoll. Eines von frueher nennt auch, was es nicht mehr gibt. Das Format steht nur da, wenn es ein anderes ist als sonst."""
+    return [(x.titel, zeigen(n, w, wahl)) for n, w in wahl.items() for x in [NACH_ID.get(n) or FRUEHERE_OPTIONEN.get(n)] if x and (n, w) != ('aspect', NORMAL)]
 
 
 def wertname(name, w, wahl):
     """So heisst ein Wert in der Auswahl. Dort steht auch, welche innere Groesse genau die der Ausgabe ist."""
-    return w.name+(', native' if name == 'inner' and INNEN.get(w.id) == AUSGABE[wahl['output']] else '')
+    return zeigen(name, w.id, wahl)+(', native' if name == 'inner' and format_von(wahl).innen.get(w.id) == ausgabe(wahl) else '')
 
 
 def groesse(wahl):
     """(Ausgabe, innen) in Pixeln, so wie hooks.rs sie rechnet. Ueberlaesst man es dem Spiel, sind es zwei Drittel."""
-    aus = AUSGABE[wahl['output']]
-    return aus, (round(aus[0] * 2 / 3), round(aus[1] * 2 / 3)) if wahl['inner'] == 'game' else INNEN[wahl['inner']]
+    aus = ausgabe(wahl)
+    return aus, (round(aus[0] * 2 / 3), round(aus[1] * 2 / 3)) if wahl['inner'] == 'game' else format_von(wahl).innen[wahl['inner']]
 
 
 def kleiner(innen):
-    """Ist das weniger, als das Spiel bei 1080p selbst nimmt?"""
+    """Ist diese Stufe weniger, als das Spiel bei 1080p selbst nimmt?"""
     return innen < KLEINSTES_BILD
 
 
@@ -344,12 +432,12 @@ def skaliert_auf(wahl):
     """Auf welche Ausgabe FSR 4 oder MetalFX rechnet, und damit auch die Zwischenbilder: fast immer auf die gewaehlte. Was fuer 4K zu klein ist, geht ueber 1440p. Von dort
     kommt es auf die Groesse des Fensters wie jedes Bild, das kleiner ist als das Fenster (present in metal-bridge.sh). So geht jede innere Groesse mit jeder Ausgabe."""
     aus = wahl['output']
-    return ZWISCHEN.get(aus, aus) if wahl['inner'] != 'game' and not paar(AUSGABE[aus], INNEN[wahl['inner']]) else aus
+    return ZWISCHEN.get(aus, aus) if wahl['inner'] != 'game' and not paar(ausgabe(wahl), format_von(wahl).innen[wahl['inner']]) else aus
 
 
 def neue_groesse(wahl):
-    """Braucht dieses Paar aus Ausgabe und innerer Groesse den Schalter WINMAC_RENDER_AT?"""
-    return wahl['inner'] != 'game' and (wahl['output'], wahl['inner']) not in (ALTES_PAAR_S if wahl['console'] == 's' else ALTE_PAARE)
+    """Braucht dieses Paar aus Ausgabe und innerer Groesse den Schalter WINMAC_RENDER_AT? In einem anderen Format als 16:9 immer."""
+    return wahl['inner'] != 'game' and (not normal(wahl) or (wahl['output'], wahl['inner']) not in (ALTES_PAAR_S if wahl['console'] == 's' else ALTE_PAARE))
 
 
 def echte_bilder(wahl):
@@ -362,6 +450,11 @@ def echte_bilder(wahl):
     return min(grenzen, default=None)
 
 
+def redstone_format(wahl):
+    """Kann AMD Redstone Zwischenbilder in diesem Format machen? Die eine Stelle, an der das steht (REDSTONE_FORMATE)."""
+    return wahl.get('aspect', NORMAL) in REDSTONE_FORMATE
+
+
 # Zwischenbilder entstehen aus Tiefe und Bewegung. Die gibt das Spiel nur einem Skalierer von uns (fidelityfx/spatial.rs)
 EIGENER_SKALIERER = 'Otherwise the game uses its own upscaler, and frame generation gets no motion to work with.'
 
@@ -371,15 +464,17 @@ def sperre(name, wert, wahl, lage=None):
     s = wahl['console'] == 's'
     if name == 'inner':
         if wert == 'game' and wahl['output'] == '1080p':
-            return 'At 1080p the game chooses 1280 × 720 anyway.'
-        if wert != 'game' and not paar(AUSGABE[skaliert_auf(dict(wahl, inner=wert))], INNEN[wert]):
+            return im_format('At 1080p the game chooses 1280 × 720 anyway.', wahl)
+        if wert != 'game' and not paar(ausgabe(wahl, skaliert_auf(dict(wahl, inner=wert))), format_von(wahl).innen[wert]):
             return 'Larger than the output.'
+    if (name, wert) == ('frame_generation', 'redstone') and not redstone_format(wahl):      # vor allem anderen: Wer die Dateien dafuer erst holte, haette nichts davon
+        return 'Only with %s.' % ' or '.join(FORMATE[k].name for k in REDSTONE_FORMATE)
     hier = lage.sperre(name, wert, wahl) if lage else ''
     if name == 'frame_generation' and wert != 'off' and not hier:
         if wert == 'redstone' and wahl['fsr4'] != 'on':
             return 'Only with FSR 4.'
         if wert == 'on' and skaliert_auf(wahl) == '4k':
-            return 'Not at 4K with more than 1280 × 720: it works on the finished picture, and that would take too long there.'
+            return im_format('Not at 4K with more than 1280 × 720: it works on the finished picture, and that would take too long there.', wahl)
         if not s and wahl['output'] != '1080p' and wahl['inner'] == 'game':
             return 'Not with the size the game chooses. ' + EIGENER_SKALIERER
     if name == 'frame_rate_shown' and wert != 'max' and wahl['frame_generation'] != 'off' and wahl['frame_rate'] != 'max' and not hier:
@@ -409,15 +504,16 @@ def ersatz(name, frei, wahl):
     """Welcher der freien Werte statt eines gesperrten gilt: der erste, bei der inneren Groesse die Vorgabe zur Ausgabe, statt AMDs Zwischenbildern die von MetalFX"""
     if name == 'frame_generation' and 'on' in frei:
         return 'on'
-    return VORGABE_INNEN[wahl['output']] if name == 'inner' and VORGABE_INNEN[wahl['output']] in frei else frei[0]
+    vorgabe = format_von(wahl).vorgabe[wahl['output']]
+    return vorgabe if name == 'inner' and vorgabe in frei else frei[0]
 
 
 def moeglich(name, wahl, lage=None):
     return [w.id for w in NACH_ID[name].werte if not sperre(name, w.id, wahl, lage)]
 
 
-# Was von was abhaengt: zuerst die Fassung und die Konsole, dann die Ausgabe, dann die innere Groesse
-REIHE = ('version', 'console', 'output', 'inner', 'fsr4', 'frame_rate', 'frame_generation', 'frame_rate_shown', 'anti_lag', 'hdr', 'raytracing', 'sharpness', 'texture_filter', *WEICH, 'controller', 'mouse', 'input_guide', 'button_symbols',
+# Was von was abhaengt: zuerst die Fassung und die Konsole, dann das Bildformat, die Ausgabe und die innere Groesse
+REIHE = ('version', 'console', 'aspect', 'output', 'inner', 'fsr4', 'frame_rate', 'frame_generation', 'frame_rate_shown', 'anti_lag', 'hdr', 'raytracing', 'sharpness', 'texture_filter', 'controller', 'mouse', 'input_guide', 'button_symbols',
          'first_person', 'display', 'prewarmed', 'm5_shaders', 'draw_distance', 'pedestrians', 'traffic', 'hud', 'log', 'log_level')
 
 
@@ -432,16 +528,16 @@ def angepasst(wahl, lage=None):
         if frei:
             alt, wahl[name] = wahl[name], ersatz(name, frei, wahl)
             if (name, wahl[name]) == ('console', 's'):      # die Groessen waren fuer die andere gemeint und kosten auch hier Zeit
-                wahl.update(output='1080p', inner=VORGABE_INNEN['1080p'])
+                wahl.update(output='1080p', inner=format_von(wahl).vorgabe['1080p'])
             if name != 'inner':      # ergibt sich aus der Ausgabe, das muss niemand gesagt bekommen
-                titel, neu = NACH_ID[name].titel, zeigen(name, wahl[name])      # beim Controller heissen beide gleich, dann sagt der Satz, was nicht geht
-                saetze.append('%s: %s. %s%s' % (titel, neu if neu != titel else 'not "%s"' % zeigen(name, alt), zeigen(name, alt)+': ' if name == 'version' else '', grund))
+                titel, neu = NACH_ID[name].titel, zeigen(name, wahl[name], wahl)      # beim Controller heissen beide gleich, dann sagt der Satz, was nicht geht
+                saetze.append('%s: %s. %s%s' % (titel, neu if neu != titel else 'not "%s"' % zeigen(name, alt, wahl), zeigen(name, alt, wahl)+': ' if name == 'version' else '', grund))
     return wahl, saetze
 
 
 def fehler(wahl, lage=None):
     """Alle gesperrten Werte der Wahl mit Grund."""
-    return [('HybridMac cannot start here. ' if n == 'version' else '%s "%s" does not work here. ' % (NACH_ID[n].titel, zeigen(n, wahl[n])))+g for n in REIHE
+    return [('HybridMac cannot start here. ' if n == 'version' else '%s "%s" does not work here. ' % (NACH_ID[n].titel, zeigen(n, wahl[n], wahl)))+g for n in REIHE
             for g in [sperre(n, wahl[n], wahl, lage)] if g]
 
 
@@ -456,12 +552,12 @@ FRUEHER_GEFAHREN = ('s', '1080p', '1120x624')       # von den kleinen Groessen n
 
 def probe(wahl):
     """Wie viele Bilder je Sekunde es mit diesen Groessen waren, oder None, wo es keine solche Fahrt gab."""
-    return PROBEN[wahl['console']].get((wahl['output'], wahl['inner'])) if (wahl['fsr4'], wahl['raytracing']) == ('on', 'on') else None
+    return PROBEN[wahl['console']].get((wahl['output'], wahl['inner'])) if (wahl['fsr4'], wahl['raytracing']) == ('on', 'on') and normal(wahl) else None
 
 
 def probiert(wahl):
-    bilder, zwei = probe(wahl), '%s rendered at %s' % (zeigen('output', wahl['output']), 'the size the game picks' if wahl['inner'] == 'game' else zeigen('inner', wahl['inner']))
-    if not bilder and (wahl['output'], wahl['inner']) in PROBEN[wahl['console']]:
+    bilder, zwei = probe(wahl), '%s rendered at %s' % (zeigen('output', wahl['output'], wahl), 'the size the game picks' if wahl['inner'] == 'game' else zeigen('inner', wahl['inner'], wahl))
+    if not bilder and normal(wahl) and (wahl['output'], wahl['inner']) in PROBEN[wahl['console']]:
         return '%s ran only with FSR 4 and ray tracing so far.' % zwei
     return ('%s ran for about a minute only, standing still, with about %d frames per second on an M5 Pro.' % (zwei, bilder) if bilder else 'Nobody has run %s yet.' % zwei)
 
@@ -488,6 +584,10 @@ def stand(name, wert, wahl, lage=None):
         return UNTESTED, ('With the Wine that Setup builds the game ran in more than 40 test drives on 25 Dec 2026, up to five minutes each, but full screen '
                           'with Game Mode, sound and a real controller for only a few minutes.')
     s = wahl['console'] == 's'
+    if name == 'aspect' and wert != NORMAL:
+        return UNTESTED, 'Nobody has played with it yet.'
+    if name in ('output', 'inner') and not normal(wahl):        # was unten steht, haben wir nur bei 16:9 gesehen
+        return UNTESTED, probiert(mitziehen(dict(wahl, **{name: wert}), {name: wert}, lage, wahl))
     if name == 'version' and wert == 'original':
         return UNTESTED, 'Runs as its author published it, only without generated frames. I have not tested it from this starter.'
     if name == 'console' and wert == 's' or name == 'inner' and s and (wahl['output'], wert) in ALTES_PAAR_S:
@@ -534,7 +634,7 @@ def stand(name, wert, wahl, lage=None):
         if laenger or neu:
             return UNTESTED, ' '.join(x for x in (laenger, neu) if x)
     if name == 'frame_generation' and wert != 'off':
-        rat = lage.metalfx_kostet(wahl['output']) if lage is not None else ''
+        rat = lage.metalfx_kostet(wahl['output'] if normal(wahl) else wahl['aspect']) if lage is not None else ''      # gemessen ist es bei 1080p
         neu = NIE_SO_GESPIELT if neue_groesse(wahl) else 'It was only driven with a frame rate of 30.' if wahl['frame_rate'] != '30' else ''
         return UNTESTED if neu else TESTED, ' '.join(x for x in (rat, neu) if x)
     if name == 'frame_rate_shown' and wert != 'max':

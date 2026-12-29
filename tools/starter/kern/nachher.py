@@ -140,7 +140,7 @@ def belege(protokoll, wahl):
             if konsole:
                 ja['console'] = konsole[1].strip().endswith(b'Series S' if wahl['console'] == 's' else b'Series X')
             aus = re.search(rb"(?m)^resolution     on: the title's output is (\d+)x(\d+)", m)
-            ja['output'] = bool(aus) and tuple(map(int, aus.groups())) == o.AUSGABE[o.skaliert_auf(wahl)]
+            ja['output'] = bool(aus) and tuple(map(int, aus.groups())) == o.ausgabe(wahl, o.skaliert_auf(wahl))
             fsr = re.search(rb'first FSR 4 frame encoded[^\n]*? (\d+)x(\d+) -> (\d+)x(\d+)', m)
             mfx = re.search(rb'MetalFX temporal scaler created (\d+)x(\d+) -> (\d+)x(\d+)', m)
             mehr['skalierer'] = 'FSR 4' if fsr else 'MetalFX' if mfx else 'game'
@@ -151,9 +151,9 @@ def belege(protokoll, wahl):
             if bild:
                 b, h_ = int(bild[1]), int(bild[2])
                 mehr['innen'] = [b, h_]
-                gewollt = min(o.KLEINSTES_BILD, o.INNEN.get(wahl['inner'], o.KLEINSTES_BILD))      # darunter nur, wenn jemand es so gewaehlt hat
+                gewollt = min(o.kleinstes(wahl), o.format_von(wahl).innen.get(wahl['inner'], o.kleinstes(wahl)))      # darunter nur, wenn jemand es so gewaehlt hat
                 mehr['zu_klein'] = b < gewollt[0] or h_ < gewollt[1]
-                ja['inner'] = not mehr['zu_klein'] if wahl['inner'] == 'game' else wahl['inner'] == '%dx%d' % (b, h_)
+                ja['inner'] = not mehr['zu_klein'] if wahl['inner'] == 'game' else o.groesse(wahl)[1] == (b, h_)
             if wahl['frame_rate'] != '30' and (o.echte_bilder(wahl) or 99) > 30:        # die Grenze steigt erst, wenn die Welt da ist (frame.rs)
                 ja['frame_rate'] = da(b'frame interval raised')
             if wahl['frame_generation'] != 'off':       # aus gewaehlt und mit F10 angeschaltet ist kein Fehler

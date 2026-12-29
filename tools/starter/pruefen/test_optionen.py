@@ -411,7 +411,7 @@ class Alle(unittest.TestCase):
         self.assertEqual((o.STANDARD['button_symbols'], [k for k, p in profile.PROFILE.items() if 'button_symbols' in p['settings']]), ('auto', []))
         for lage, grund in ((mac(), 'Your own title notes do not say where the game chooses its camera and finds its button symbols.'), (mac(privat=False), 'Needs the title notes. Run Setup'),
                             (mac(ordner=GEHOLT.name), 'Needs the title notes of this version. Run Setup')):
-            for wert in ('playstation', 'keyboard'):
+            for wert in o.GEZEICHNET:
                 self.assertTrue(o.sperre('button_symbols', wert, o.STANDARD, lage).startswith(grund), o.sperre('button_symbols', wert, o.STANDARD, lage))
             self.assertEqual([o.sperre('button_symbols', w, o.STANDARD, lage) for w in ('auto', 'xbox')], ['', ''])
             self.assertEqual(o.stand('button_symbols', 'auto', o.STANDARD, lage)[0], o.TESTED)
@@ -421,7 +421,8 @@ class Alle(unittest.TestCase):
             p.parent.mkdir(parents=True)
             p.write_text(GEHOLTE+'\n[prompts]\naddress = "x"\n')
             for wert, controller, sony, soll in (('auto', 'keyboard', True, 'keyboard'), ('auto', 'dualsense', True, 'playstation'), ('auto', 'dualsense', False, None), ('auto', 'xbox', True, 'playstation'),
-                                                 ('playstation', 'keyboard', False, 'playstation'), ('keyboard', 'dualsense', True, 'keyboard'), ('xbox', 'dualsense', True, None)):
+                                                 ('playstation', 'keyboard', False, 'playstation'), ('nintendo', 'dualsense', True, 'nintendo'),
+                                                 ('keyboard', 'dualsense', True, 'keyboard'), ('xbox', 'dualsense', True, None)):
                 with self.subTest(wert=wert, controller=controller, sony=sony), mock.patch.object(kern_lage, 'playstation_pad', lambda: sony):
                     lage, s = mac(ordner=d), dict(o.STANDARD, console='s', fsr4='off', controller=controller, button_symbols=wert)
                     self.assertEqual((o.sperre('button_symbols', wert, s, lage), u.bauen(s, lage)[0].get('WINMAC_PROMPTS')), ('', soll))
@@ -431,9 +432,14 @@ class Alle(unittest.TestCase):
             self.assertEqual(kern_lage.playstation_darin(liste), soll)
         with tempfile.TemporaryDirectory() as d:
             exe = Path(d)/'winmac.exe'
-            for inhalt, soll in ((b'..', AELTER), (b'WINMAC_PROMPTS', '')):
+            for inhalt, soll in ((b'..', (AELTER, AELTER, AELTER, '', '')), (b'WINMAC_PROMPTS', ('', AELTER, '', '', '')), (b'WINMAC_PROMPTS_FOLLOW', ('', '', '', '', ''))):
                 exe.write_bytes(inhalt)
-                self.assertEqual(Fassung(dict(exe=str(exe))).ohne_knopfsymbole(), soll)
+                lage = mac()
+                lage.orte.hybrid = Fassung(dict(exe=str(exe)))
+                self.assertEqual(tuple(lage._von_den_teilen('button_symbols', w, o.STANDARD) for w in (*o.GEZEICHNET, 'auto', 'xbox')), soll)
+        self.assertEqual({w.id for w in o.NACH_ID['button_symbols'].werte}, {*o.GEZEICHNET, 'auto', 'xbox'})
+        self.assertEqual(o.gemerkt(dict(button_symbols='nintendo', hud='off')), dict(button_symbols='nintendo', hud='off'))
+        self.assertEqual(o.gemerkt(dict(button_symbols='steam', hud='off')), dict(hud='off'))       # eine Wahl, die es hier nicht gibt, kostet nur sich selbst
 
     def test_tastatur_und_maus(self):
         """Beide gehen in jeder Wahl, auch neben einem Controller: Das Spiel sieht immer nur ein Pad. So ist ein Controller, der sich in der
@@ -1579,7 +1585,7 @@ class Regeln(unittest.TestCase):
         for x in o.OPTIONEN:
             for w in werte(x):
                 wahl = o.angepasst(dict(o.STANDARD, **{x.id: w}))[0]
-                if wahl[x.id] == w and w != o.STANDARD[x.id] and (x.id, w) not in (('console', 's'), ('anti_lag', 'off'), ('texture_filter', 'game'), ('frame_generation', 'on'), ('frame_generation', 'redstone'), ('hud', 'off'), ('hdr', 'off'), ('log_level', 'high'), ('button_symbols', 'xbox'), ('button_symbols', 'playstation'), ('button_symbols', 'keyboard')):
+                if wahl[x.id] == w and w != o.STANDARD[x.id] and (x.id, w) not in (('console', 's'), ('anti_lag', 'off'), ('texture_filter', 'game'), ('frame_generation', 'on'), ('frame_generation', 'redstone'), ('hud', 'off'), ('hdr', 'off'), ('log_level', 'high'), ('button_symbols', 'xbox'), *(('button_symbols', w) for w in o.GEZEICHNET)):
                     stand, satz = o.stand(x.id, w, wahl)
                     self.assertNotEqual(stand, o.TESTED, (x.id, w))
                     self.assertTrue(satz.endswith('.'), (x.id, w))

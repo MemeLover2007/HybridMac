@@ -288,7 +288,7 @@ class Lage:
         """Angaben zum Spiel, die Laufzeit fuer FSR 4 und die Dateien fuer Redstone. Ob es sie hier geben wird, weiss erst das Einrichten, darum gilt es auch schon vorher."""
         if (name, wert) == ('frame_generation', 'redstone') and (self._ohne_redstone() or self.ohne_redstone_groesse(o.ausgabe(wahl, o.skaliert_auf(wahl)))):
             return self._ohne_redstone() or self.ohne_redstone_groesse(o.ausgabe(wahl, o.skaliert_auf(wahl)))
-        bilder = name == 'button_symbols' and wert in ('playstation', 'keyboard')
+        bilder = name == 'button_symbols' and wert in o.GEZEICHNET
         if (name, wert) == ('first_person', 'on') and not self.ichperspektive or bilder and not self.knopfsymbole:
             fehlt = ['chooses its camera']*(not self.ichperspektive)+['finds its button symbols']*(not self.knopfsymbole)      # fehlt beides, ist es ein Satz fuer beide
             return ('Your own title notes do not say where the game %s.' % ' and '.join(fehlt) if self.notizen and not self.orte.geholte_notizen else
@@ -323,8 +323,9 @@ class Lage:
             return self.einmal('ohne_anti_lag', teile.hybrid.ohne_anti_lag)
         if (name, wert) == ('first_person', 'on'):
             return self.einmal('ohne_ichperspektive', teile.hybrid.ohne_ichperspektive)
-        if name == 'button_symbols' and wert in ('playstation', 'keyboard'):
-            return self.einmal('ohne_knopfsymbole', teile.hybrid.ohne_knopfsymbole)
+        if name == 'button_symbols' and wert in o.GEZEICHNET:
+            nintendo = wert == 'nintendo'
+            return self.einmal('ohne_nintendo' if nintendo else 'ohne_knopfsymbole', lambda: teile.hybrid.ohne_knopfsymbole(nintendo))
         if (name, wert) == ('raytracing', 'on'):
             return self.einmal('ersatz', teile.ersatz_fehlt)
         if (name, wert) == ('controller', 'xbox'):

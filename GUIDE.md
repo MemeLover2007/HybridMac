@@ -308,12 +308,13 @@ View and Menu pressed together open and close the menu (on a DualSense the two s
 
 **Button symbols** under **Game** in HybridMac's window says what the game's own hints show, in its menus and while you play. **Automatic** goes by what you
 play with when the game starts: the keys for keyboard and mouse, PlayStation's symbols for a DualSense or DualShock 4, otherwise the Xbox buttons the game
-has itself. The symbols then stay until you end the game, also when you change between a controller and the keyboard. With keys, the hints show one key for
-each button, with the letter that your own keyboard has on it, and only a key that does the same on foot and with the driving keys. For the triggers that is
+has itself. **Nintendo** shows the buttons of a Switch controller, where they are on it: B is below and A on the right. The symbols then stay until you end the
+game, also when you change between a controller and the keyboard. With keys, the hints show one key for each button, with the letter that your own keyboard
+has on it, and only a key that does the same on foot and with the driving keys. For the triggers that is
 **U** and **O**, because the mouse buttons change in a car. The D-pad and the sticks stay as they are. With `classic` so do X and the left stick pressed,
 because their keys change places in a car. If you change **Control scheme in the game**, the hints follow at the next start. All of this needs the title notes
-that Setup can get. Without them the game keeps its Xbox buttons. Both kinds of symbols were in the game in short test drives on 27 Dec 2026. Nobody has
-played longer with them yet.
+that Setup can get. Without them the game keeps its Xbox buttons. PlayStation's symbols and the keys were in the game in short test drives on 27 Dec 2026, and
+nobody has played longer with them yet. Nintendo's have not been in the game yet.
 
 **First person** is the game's own view for it. Turn it on in HybridMac's window, under **Play with** beside the eye, and in the game press **F7** (fn+F7 on a MacBook) to switch
 it, or both shoulder buttons with the D-pad down (L1, R1 and down on a DualSense). It is on the page **Game** of the menu too. Off again, you get the view back

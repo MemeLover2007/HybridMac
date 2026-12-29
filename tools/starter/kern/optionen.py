@@ -95,6 +95,7 @@ HOOKS, POP = 'apps/winmac/src/hooks.rs', 'crates/winmac-hle/src/population.rs'
 BRUECKE = 'tools/macos/metal-bridge.sh'
 EFFEKTE = 'crates/winmac-gpu/src/screen_effects.rs'
 WEICH = ('heat_haze', 'distance_blur', 'depth_of_field')        # was das Spiel in der Ferne weich zeichnet. "On" heisst: wie das Spiel
+GEZEICHNET = ('playstation', 'nintendo', 'keyboard')        # die Knopfsymbole, die HybridMac zeichnet (WINMAC_PROMPTS). Die von Xbox hat das Spiel selbst
 PAD, PADWAHL = 'crates/winmac-hle/src/modules/gameinput.rs', 'crates/winmac-hle/src/modules/gameinput_controller.rs'
 
 OPTIONEN = (
@@ -129,7 +130,7 @@ OPTIONEN = (
            "A small strip in the game: which of your keys, or which sign on a DualSense, is which of the game's eight buttons. F9 hides or shows it.",
            (Beleg('WINMAC_INPUT_GUIDE', 'crates/winmac-hle/src/modules/gameinput_guide.rs', 'fn from_env'),)),
     Option('button_symbols', 'Button symbols', 'game',
-           (Wert('auto', 'Automatic'), Wert('playstation', 'PlayStation'), Wert('keyboard', 'Keyboard'), Wert('xbox', 'Xbox')),
+           (Wert('auto', 'Automatic'), Wert('playstation', 'PlayStation'), Wert('nintendo', 'Nintendo'), Wert('keyboard', 'Keyboard'), Wert('xbox', 'Xbox')),
            "What the game's own hints show. Automatic goes by what you play with when the game starts: keys for keyboard and mouse, PlayStation for a DualSense "
            'or DualShock 4, otherwise Xbox.',
            (Beleg('WINMAC_PROMPTS', 'apps/winmac/src/prompts.rs', 'fn style_from'),)),

@@ -266,8 +266,9 @@ class Fassung:
     def ohne_ichperspektive(self):
         return '' if self.exe is None or kennt(self.exe, 'WINMAC_FIRST_PERSON') else AELTER
 
-    def ohne_knopfsymbole(self):
-        return '' if self.exe is None or kennt(self.exe, 'WINMAC_PROMPTS') else AELTER
+    def ohne_knopfsymbole(self, nintendo=False):
+        """Die von Nintendo kennt das Programm erst mit diesem Schalter. Ein aelteres liesse die Zeichen dann alle weg."""
+        return '' if self.exe is None or kennt(self.exe, 'WINMAC_PROMPTS_FOLLOW' if nintendo else 'WINMAC_PROMPTS') else AELTER
 
     def ohne_groessen(self, series_s=False, klein=False):
         """Ein aelteres Programm uebergeht einen Schalter, den es nicht kennt, ohne ein Wort. Dann stuende im Fenster eine Groesse, die es nicht gibt.

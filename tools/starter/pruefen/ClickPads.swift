@@ -67,9 +67,23 @@ extension Click {
             let still = Drawn(PadSketch(kind: kind), size), held = Drawn(PadSketch(kind: kind, reading: PadReading(pressed: [.south], r2: 0.5), chosen: .north), size)
             let beside = (south.midX + south.width * 0.37, south.midY)
             check("\(kind.name): a button that is held lights up", !near(still.at(beside.0, beside.1), .padLit) && near(held.at(beside.0, beside.1), .padLit))
-            check("\(kind.name): a trigger is as full as it is pulled", near(held.at(trigger.midX + trigger.width * 0.15, trigger.maxY - trigger.height * 0.2), .padLit) && !near(held.at(trigger.midX, trigger.minY + trigger.height * 0.2), .padLit))
+            /// How much of the trigger is lit between two heights, 0 at its upper edge and 1 where the bumper begins. There are lines and letters on it as well
+            func lit(_ from: CGFloat, _ to: CGFloat) -> Double {
+                let open = PadArt[kind].face(.r2)!.open!
+                let points = stride(from: trigger.minX, to: trigger.maxX, by: 2).flatMap { x in stride(from: trigger.minY + trigger.height * from, to: trigger.minY + trigger.height * to, by: 2).map { CGPoint(x: x, y: $0) } }
+                    .filter { open.contains($0) }
+                return Double(points.count { near(held.at($0.x, $0.y), .padLit) }) / Double(max(1, points.count))
+            }
+            check("\(kind.name): a trigger is as full as it is pulled", lit(0.55, 0.95) > 0.5 && lit(0, 0.45) == 0)
             let north = PadArt[kind].face(.north)!.seen
             check("\(kind.name): the one that is being changed has a pink ring", near(held.at(north.minX, north.midY), .dot) && !near(still.at(north.minX, north.midY), .dot))
+            // The ring goes around what can be seen of a trigger or a bumper, never across the case in front of it
+            for button in [PadButton.l1, .r1, .l2, .r2] {
+                let i = PadArt[kind].parts.firstIndex { $0.button == button && $0.isFace }!, open = PadArt[kind].parts[i].open!, box = open.boundingRect
+                let points = stride(from: box.minX, to: box.maxX, by: 3).flatMap { x in stride(from: box.minY, to: box.maxY, by: 3).map { CGPoint(x: x, y: $0) } }.filter { open.contains($0) }
+                let covered = points.filter { point in PadArt[kind].parts[(i + 1)...].contains { $0.fill != nil && $0.button != button && $0.path.contains(point) } }
+                check("\(kind.name): the ring around \(kind.label(button)) stays on it", points.count > 60 && covered.count * 50 < points.count && open.contains(at[button]!))
+            }
         }
         for kind in [PadKind.dualsense, .dualshock4] {
             let light = PadArt[kind].parts.first(where: \.isLight)!.path.boundingRect, size = PadArt.size

@@ -37,7 +37,7 @@ struct PadSketch: View {
             }
             for part in art.parts { draw(part, in: context) }
             if let chosen, let face = art.face(chosen) {                                        // last, so that nothing lies on it
-                let outline = face.path.offsetBy(dx: lean(face).width, dy: lean(face).height)
+                let outline = (face.open ?? face.path).offsetBy(dx: lean(face).width, dy: lean(face).height)
                 for (paint, width) in [(Paint.padLine, CGFloat(10)), (.dot, 6)] { context.stroke(outline, with: .style(paint), style: Self.line(width)) }
             }
         }
@@ -130,6 +130,7 @@ struct PadPart: Sendable {
     var isFace = false                      // the first shape of a button is what lights up
     var isOnFace = false                    // and this is a sign on it. Some have theirs beside them
     var seen = CGRect.zero                  // where it is. Of a trigger only what sticks out above the bumper
+    var open: Path?                         // of a trigger or a bumper: the part of it that nothing in front covers
     var button: PadButton? { PadButton(rawValue: id) }
     var isLight: Bool { id == "light" }
 
@@ -171,13 +172,21 @@ struct PadArt: Sendable {
             guard let i = faces[trigger], let j = faces[bumper] else { continue }
             parts[i].seen.size.height = max(8, min(parts[i].seen.height, parts[j].seen.minY + 6 - parts[i].seen.minY))
         }
+        for button in [PadButton.l1, .r1, .l2, .r2] {
+            guard let i = faces[button] else { continue }
+            parts[i].open = parts[(i + 1)...].reduce(parts[i].path) { left, part in part.fill == nil || part.button == button || !part.path.boundingRect.intersects(parts[i].seen) ? left : left.subtracting(part.path) }
+        }
         (self.parts, self.faces) = (parts, faces)
     }
 
     func face(_ button: PadButton) -> PadPart? { faces[button].map { parts[$0] } }
 
-    /// The middle of a button. Of a trigger only what can be seen of it counts.
-    func place(_ button: PadButton) -> CGPoint? { face(button).map { CGPoint(x: $0.seen.midX, y: $0.seen.midY) } }
+    /// The middle of a button. Of a trigger or a bumper it is where its letters stand: the middle of the shape can lie behind the case.
+    func place(_ button: PadButton) -> CGPoint? {
+        guard let face = face(button) else { return nil }
+        let letters = face.open == nil ? nil : parts.first { $0.button == button && $0.isOnFace && $0.word != nil }?.word?.at
+        return letters ?? CGPoint(x: face.seen.midX, y: face.seen.midY)
+    }
 
     private static let all: [PadKind: PadArt] = [.dualsense: PadArt(dualsense), .dualshock4: PadArt(dualshock4), .xbox: PadArt(xbox), .nintendo: PadArt(nintendo), .other: PadArt(other)]
     static subscript(kind: PadKind) -> PadArt { all[kind]! }

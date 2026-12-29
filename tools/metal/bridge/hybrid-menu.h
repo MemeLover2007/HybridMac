@@ -8,7 +8,7 @@
 
 enum { HM_WIDTH = 790, HM_HEADER = 112, HM_ROW = 48, HM_ROWS = 14, HM_KEYS = 20, HM_TABS = 4, HM_ANSWERS = 3, HM_HANDS = 5 };
 // The rows of the longest page. Every page leaves room for as many: the menu, and its letters, keep their size from page to page.
-enum { HM_LONGEST = 9 };
+enum { HM_LONGEST = 10 };
 // What the menu does: it shows a page, a value is being chosen, it asks something, or the game is closing.
 enum { HM_LOOK, HM_CHOOSE, HM_ASK, HM_END };
 

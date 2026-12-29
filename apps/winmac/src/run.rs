@@ -447,9 +447,11 @@ pub fn run(
         }
     }
     // The title's output size, one of its display modes, and the interface on a plane of its own over one below 3840x2160
-    // (winmac_loader::resolution); off unless asked for.
-    if let Ok(asked) = std::env::var(winmac_loader::resolution::SWITCH) {
-        let series_s = matches!(console, Console::SeriesS);
+    // (winmac_loader::resolution); off unless asked for. Or both in another shape than 16:9, a trial.
+    let series_s = matches!(console, Console::SeriesS);
+    if !trial_shape(image.base() as u64, image.info(), !series_s)
+        && let Ok(asked) = std::env::var(winmac_loader::resolution::SWITCH)
+    {
         match crate::tables::resolution(None) {
             Ok((table, origin)) => match winmac_loader::resolution::wanted(&asked, &table) {
                 Ok((w, h)) => {
@@ -638,6 +640,36 @@ pub fn run(
         .map_err(|_| anyhow::anyhow!("title main thread panicked"))??;
     println!("title exited with {code}");
     Ok(code)
+}
+
+/// `WINMAC_TRIAL_SHAPE` (`winmac_loader::resolution::SHAPE_SWITCH`): gives the title in the image mapped at `base` an output
+/// in another shape. `false`: it has none, for want of the switch, or for the reason a line gives, and nothing was changed.
+#[cfg(windows)]
+fn trial_shape(base: u64, info: &winmac_pe::ImageInfo, series_x: bool) -> bool {
+    use winmac_loader::resolution::{SHAPE_SWITCH, SWITCH, hud_1080p_wanted, patch_shape, shape_wanted};
+    let set = |name: &str| std::env::var(name).ok();
+    let placed = shape_wanted(set(SHAPE_SWITCH).as_deref(), set(SWITCH).as_deref(), series_x, hud_1080p_wanted()).and_then(|shape| {
+        let Some(shape) = shape else { return Ok(None) };
+        let (table, origin) = crate::tables::resolution(None)?;
+        let (rows, mib) = patch_shape(base, info, shape, &table)?;
+        Ok(Some((shape, rows, table.modes.len(), mib, origin)))
+    });
+    match placed {
+        Ok(None) => false,
+        Ok(Some((shape, rows, modes, mib, origin))) => {
+            let ((w, h), [plane_w, plane_h]) = (shape.output, shape.plane);
+            println!("resolution     on: the title's output is {w}x{h} ({SWITCH}, {origin})");
+            println!(
+                "trial shape    on: {rows} of the title's {modes} display modes are {w}x{h} now, and its interface gets a plane of \
+                 {plane_w}x{plane_h} (both {mib} MiB) ({SHAPE_SWITCH})"
+            );
+            true
+        }
+        Err(why) => {
+            println!("trial shape    left out, the title keeps its own: {why} ({SHAPE_SWITCH})");
+            false
+        }
+    }
 }
 
 /// Sets the title's output size in the image mapped at `base` and, where asked for and useful, has the title show its

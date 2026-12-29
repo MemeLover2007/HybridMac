@@ -11,6 +11,7 @@
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use winmac_loader::resolution::{Shape, shape_placed};
 
 /// `xmem_alloc_wc_256_or_break` and `xmem_free_bvh` as they were.
 static BVH_ALLOC: AtomicUsize = AtomicUsize::new(0);
@@ -380,6 +381,14 @@ fn render_at(output: &str, asked: &str) -> Option<RenderScale> {
     (render.0 <= output.0 && fits).then_some(RenderScale::At { output, render })
 }
 
+/// [`render_at`]. With a `shape` that is not the title's own (`WINMAC_TRIAL_SHAPE`), which the loader has placed before this,
+/// there is one output and one size behind it.
+fn render_in(shape: Option<Shape>, output: &str, asked: &str) -> Option<RenderScale> {
+    let Some(shape) = shape else { return render_at(output, asked) };
+    let named = |(w, h): (u32, u32), text: &str| (text.trim() == format!("{w}x{h}")).then_some((w as i32, h as i32));
+    Some(RenderScale::At { output: named(shape.output, output)?, render: named(shape.render, asked)? })
+}
+
 /// For the log. HybridMac's window looks for these words in the program: one without them takes no size below the title's own.
 fn tell_smaller(scale: RenderScale) {
     if matches!(scale, RenderScale::At { render, .. } if render < OWN_SIZE) {
@@ -400,7 +409,7 @@ fn larger(scale: Option<RenderScale>) -> bool {
 pub fn render_mode(base: usize, hash: &str) {
     let switch = |name: &str| std::env::var(name).unwrap_or_default();
     let (output, asked) = (switch("WINMAC_OUTPUT"), switch("WINMAC_RENDER_AT"));
-    let picked = render_at(&output, &asked);
+    let picked = render_in(shape_placed(), &output, &asked);
     if picked.is_none() && !asked.trim().is_empty() {
         tracing::warn!("WINMAC_RENDER_AT={asked}: not a size for an output of {output}, left out");
     }
@@ -738,6 +747,33 @@ fn a_render_size_by_hand_is_one_of_a_fixed_list() {
     assert_eq!(behind(2160), [828, 936, 1080, 1440]);
     for (output, asked) in [("1920x1080", ""), ("1920x1080", "1024x576"), ("1920x1080", "1280X720"), ("1280x720", "1280x720"), ("", "1280x720"), ("3840x2160", "3840x2160")] {
         assert!(render_at(output, asked).is_none(), "{asked} behind {output}");
+    }
+}
+
+#[test]
+fn the_trial_shape_has_one_render_size_and_changes_no_other() {
+    use winmac_loader::resolution::shape_wanted;
+    let shape = shape_wanted(Some("16x10"), Some("1920x1200"), true, true).unwrap();
+    assert!(shape.is_some() && shape_placed().is_none());
+    let text = |(w, h): (i32, i32)| format!("{w}x{h}");
+    let sizes = |scale: Option<RenderScale>| match scale {
+        Some(RenderScale::At { output, render }) => Some((output, render)),
+        _ => None,
+    };
+    // Without it, what goes is what went, and nothing goes behind its output.
+    for render in RENDER_SIZES.map(text).iter().map(String::as_str).chain(["", "1280x800", "960x600"]) {
+        for output in RENDER_OUTPUTS.map(text) {
+            assert_eq!(sizes(render_in(None, &output, render)), sizes(render_at(&output, render)), "{render} behind {output}");
+            assert!(render_in(shape, &output, render).is_none(), "{render} behind {output}");
+        }
+        assert!(render_in(None, "1920x1200", render).is_none(), "{render}");
+        assert_eq!(render_in(shape, "1920x1200", render).is_some(), render == "1280x800", "{render}");
+    }
+    let scale = render_in(shape, " 1920x1200 ", " 1280x800 ").unwrap();
+    assert_eq!(render_dimensions(scale, 1920, 1200), (1280, 800));
+    assert!(takes(scale, (1920, 1200), (1280, 800), (1280, 800)));
+    for (x, y) in RENDER_OUTPUTS.into_iter().chain([(1280, 720), (3840, 2400)]) {
+        assert_eq!(render_dimensions(scale, x, y), (x, y));
     }
 }
 

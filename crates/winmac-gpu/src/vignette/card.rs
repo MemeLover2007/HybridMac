@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 
 use super::chip::{ENTRY_BYTES, Entry, Handle, Held, Ours, Stream, Use, make_again, pin, read_into};
 use super::{
-    ADDRESS, ADDRESS_AT, COLOUR, COLOUR_BYTES, ENDED, LOOKED, MEMORY, OWN_AT, PLACE, PLACES, Place, Step, WATCHED, ahead, behind, copied, made, places, said,
-    share, tell,
+    ADDRESS, ADDRESS_AT, COLOUR, COLOUR_BYTES, ENDED, LOOKED, MEMORY, OWN_AT, PLACE, PLACES, Place, READ_AT, SEEN_AT, Step, WATCHED, ahead, behind, compare,
+    copied, made, places, said, share, tell,
 };
 use crate::lent::{Lent, REMEMBERED};
 
@@ -28,6 +28,19 @@ impl Copies {
             unsafe { memory.at.add((place * PLACE + OWN_AT) as usize).cast::<u64>().write(memory.gpu + place * PLACE) };
         }
         Some(Copies { memory, turn: AtomicUsize::new(0) })
+    }
+
+    /// The next draw's turn. Half the places before it a draw is long done: was the title's block then what it was when its list was handed
+    /// over? (One whose list never was has both from before.)
+    fn next(&self) -> usize {
+        let turn = self.turn.fetch_add(1, Ordering::Relaxed);
+        if let Some(done) = turn.checked_sub(PLACES / 2) {
+            let place = (done % PLACES) as u64 * PLACE;
+            // SAFETY: inside our memory, which the processor and the graphics chip write and nobody frees.
+            let at = |byte: u64| unsafe { self.memory.at.add((place + byte) as usize).cast::<[u8; LOOKED]>().read_volatile() };
+            compare(at(READ_AT), at(SEEN_AT));
+        }
+        turn
     }
 }
 
@@ -127,8 +140,8 @@ fn steps(s: &mut Stream, copies: &Copies, heap: Handle, block: Option<(u64, Held
 #[must_use]
 pub(crate) struct Colour {
     copies: Arc<Copies>,
-    /// Where it goes in our memory.
-    at: usize,
+    /// Where the copy is in our memory.
+    place: u64,
     /// The title's address of the block, and what it had for the colour when the draw was recorded.
     block: u64,
     there: [u8; LOOKED],
@@ -142,8 +155,12 @@ impl Colour {
             there = self.there;
         }
         tell(there, there != self.there);
+        let at = |byte: u64| self.copies.memory.at.wrapping_add((self.place + byte) as usize);
         // SAFETY: inside our memory, in a place no submission that is still running has: as many draws as there are places came since its last.
-        unsafe { self.copies.memory.at.add(self.at).cast::<[u8; COLOUR_BYTES as usize]>().write(made(there, share())) };
+        unsafe {
+            at(COLOUR).cast::<[u8; COLOUR_BYTES as usize]>().write(made(there, share()));
+            at(READ_AT).cast::<[u8; LOOKED]>().write(there);
+        }
     }
 }
 
@@ -179,9 +196,9 @@ impl Less {
         for handle in [copies.memory.handle(), heap] {
             pin(handle);
         }
-        let places = places(slot, ENTRY_BYTES, copies.turn.fetch_add(1, Ordering::Relaxed));
+        let places = places(slot, ENTRY_BYTES, copies.next());
         steps(s, &copies, heap, Some((block, place)), &ahead(places, bytes));
-        let colour = Colour { copies: copies.clone(), at: (places.1 + COLOUR) as usize, block, there };
+        let colour = Colour { copies: copies.clone(), place: places.1, block, there };
         (Back { copies, heap, slot, block, places }, colour)
     }
 }
@@ -190,6 +207,9 @@ impl Less {
 #[cfg(all(test, not(windows)))]
 pub(super) fn begin_again() {
     *STATE.lock().unwrap_or_else(|e| e.into_inner()) = State::new();
-    ENDED.store(false, Ordering::Relaxed);
+    for flag in [&ENDED, &super::LATER] {
+        flag.store(false, Ordering::Relaxed);
+    }
+    super::ASKS.store(super::NOBODY_LOOKED, Ordering::Relaxed);
     WATCHED.store(0, Ordering::Relaxed);
 }

@@ -200,7 +200,7 @@ mod tests {
         let table = title.table.clone();
         let (s, back, colour) = title.draws();
         assert_eq!(PINNED.with_borrow_mut(std::mem::take).len(), 2, "our memory and the title's table stay as long as the list");
-        assert_eq!(s.commands.iter().filter(|c| matches!(c, Command::Copy(.., Some(_)))).count(), 2, "both parts of the title's block are named");
+        assert_eq!(s.commands.iter().filter(|c| matches!(c, Command::Copy(.., Some(_)))).count(), 3, "each part of the title's block is named");
         title.write(9, [0.2; 3], 0.6);
         colour.fill();
         runs(&s);
@@ -261,6 +261,71 @@ mod tests {
                 assert_eq!(title.table[SLOT as usize].gpu, title.block());
             }
         }
+        ask(None);
+    }
+
+    /// What was read ahead of the list is only right if the title does not write any more. Whether it does shows once the draw is done.
+    #[test]
+    fn what_the_title_writes_after_its_list_was_handed_over_is_noticed() {
+        let _alone = alone();
+        for writes_later in [false, true] {
+            begin_again();
+            ask(Some(0.5));
+            let mut title = Title::new();
+            for turn in 0..PLACES + 5 {
+                let now = turn as f32 / 1000.0;
+                title.write(1, [now; 3], 1.0);
+                let (s, back, colour) = title.draws();
+                assert!(!LATER.load(Ordering::Relaxed) || writes_later && turn >= PLACES / 2, "{turn}: at the earliest when the first is long done");
+                colour.fill();
+                if writes_later {
+                    title.write(1, [now; 3], 0.5);
+                }
+                runs(&s);
+                runs(&back_again(back));
+            }
+            assert_eq!(LATER.load(Ordering::Relaxed), writes_later);
+        }
+        begin_again();
+        ask(None);
+    }
+
+    /// A list may be recorded and never handed over. The draw of its place before that one says nothing about it.
+    #[test]
+    fn a_list_that_is_never_handed_over_is_no_later_write() {
+        let _alone = alone();
+        begin_again();
+        ask(Some(0.5));
+        let mut title = Title::new();
+        for turn in 0..4 * PLACES {
+            title.write(1, [turn as f32 / 1000.0; 3], 1.0);
+            let (s, back, colour) = title.draws();
+            if turn % 3 != 0 {
+                colour.fill();
+                runs(&s);
+                runs(&back_again(back));
+            }
+        }
+        assert!(!LATER.load(Ordering::Relaxed));
+        ask(None);
+    }
+
+    /// Else nobody could tell a slider that does nothing from a place where the title has no vignette.
+    #[test]
+    fn whether_the_title_has_one_here_is_known_from_what_was_handed_over() {
+        let _alone = alone();
+        begin_again();
+        ask(Some(0.0));
+        let mut title = Title::new();
+        assert!(!none_here(), "nobody has looked yet");
+        for (amount, none) in [(0.0, true), (0.4, false), (-0.0, true), (f32::NAN, false)] {
+            title.write(1, [0.0; 3], 1.0 - amount);
+            let (_, _, colour) = title.draws();
+            title.write(1, [0.0; 3], amount);
+            colour.fill();
+            assert_eq!(none_here(), none, "{amount}");
+        }
+        begin_again();
         ask(None);
     }
 

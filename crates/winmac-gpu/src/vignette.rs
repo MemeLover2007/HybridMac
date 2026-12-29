@@ -22,7 +22,8 @@
 //! 4. the entry is what it was, before anything but the draws of the same pass can look.
 //!
 //! The processor reads the title's colour right before the list goes to the graphics chip, and not when the draw is recorded: until then the
-//! title may still write its constants, as it may on the console.
+//! title may still write its constants, as it may on the console. Whether it writes them even later shows in what the graphics chip found
+//! there, which is looked at when the draw is long done, and the log says so once.
 //!
 //! What stays: a vignette with a colour of its own, as a red edge would be ([`tint`]). That is no darkening of the lens but something the
 //! title wants to say. The bars and fades of a cutscene and the ring of a scope are drawn by others.
@@ -31,7 +32,7 @@
 //! After an error of the graphics chip it stays off ([`crate::lent`]). For that it is looked at some more draws after the last one that had
 //! a copy ([`wanted`]): one of the lists on their way may still have the error.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 /// What `card` has of the layer. On a Mac its tests have a graphics chip of their own there.
@@ -83,6 +84,13 @@ const NOT_ASKED: u32 = u32::MAX;
 static FOUND: AtomicBool = AtomicBool::new(false);
 /// Whether an error of the graphics chip ended it.
 static ENDED: AtomicBool = AtomicBool::new(false);
+/// Whether the title asks for any where it draws: as one of its draws was last handed over with less than all of it.
+static ASKS: AtomicU8 = AtomicU8::new(NOBODY_LOOKED);
+const NOBODY_LOOKED: u8 = 0;
+const NONE: u8 = 1;
+const SOME: u8 = 2;
+/// Whether the title wrote its vignette after a list with it was handed over.
+static LATER: AtomicBool = AtomicBool::new(false);
 /// At how many more draws it is looked whether the graphics chip had an error, once none gets a copy any more.
 static WATCHED: AtomicU32 = AtomicU32::new(0);
 
@@ -147,6 +155,11 @@ pub fn ended() -> bool {
     ENDED.load(Ordering::Relaxed)
 }
 
+/// Whether the title itself has none where it draws at the moment, so that less of it changes nothing.
+pub fn none_here() -> bool {
+    ASKS.load(Ordering::Relaxed) == NONE
+}
+
 /// Whether it is as the title does it: then nothing is recorded for it.
 #[inline]
 pub(crate) fn whole() -> bool {
@@ -209,11 +222,14 @@ fn copied(len: u64) -> Option<u64> {
 /// Bytes of an entry of the title's tables that say where a block is, and where they are in it.
 const ADDRESS: u64 = 8;
 const ADDRESS_AT: u64 = 0;
-/// Our memory: so many places for a copy of the block, each this long. Behind the copy: its own address, and the one that is kept.
+/// Our memory: so many places for a copy of the block, each this long. Behind the copy: its own address, the one that is kept, and what the
+/// graphics chip and the processor found at [`COLOUR`] in the title's block.
 const PLACES: usize = 128;
 const PLACE: u64 = 2048;
 const OWN_AT: u64 = COPIED;
 const KEPT_AT: u64 = COPIED + ADDRESS;
+const SEEN_AT: u64 = KEPT_AT + ADDRESS;
+const READ_AT: u64 = SEEN_AT + LOOKED as u64;
 const MEMORY: usize = PLACES * PLACE as usize;
 
 /// Where bytes are.
@@ -243,13 +259,14 @@ fn places(slot: u32, entry: u64, turn: usize) -> (Place, u64) {
 }
 
 /// Steps 1 and 2 for a block of which `bytes` are copied. (The colour in our place is there already.)
-fn ahead((there, ours): (Place, u64), bytes: u64) -> [Step; 7] {
+fn ahead((there, ours): (Place, u64), bytes: u64) -> [Step; 8] {
     use Step::{Barrier, Copy};
     let behind = COLOUR + COLOUR_BYTES;
     [
         Barrier,
         Copy(Place::Block(0), Place::Ours(ours), COLOUR),
         Copy(Place::Block(behind), Place::Ours(ours + behind), bytes - behind),
+        Copy(Place::Block(COLOUR), Place::Ours(ours + SEEN_AT), LOOKED as u64),
         Copy(there, Place::Ours(ours + KEPT_AT), ADDRESS),
         Barrier,
         Copy(Place::Ours(ours + OWN_AT), there, ADDRESS),
@@ -290,13 +307,27 @@ fn new_to(told: &mut Vec<[i32; 4]>, colour: [f32; 3], amount: f32) -> bool {
 fn tell(there: [u8; LOOKED], late: bool) {
     static NAMED: Mutex<Vec<[i32; 4]>> = Mutex::new(Vec::new());
     static LATE: AtomicBool = AtomicBool::new(false);
+    static WITHOUT: AtomicBool = AtomicBool::new(false);
     let (title, amount) = read(there);
-    if amount != 0.0 && new_to(&mut NAMED.lock().unwrap_or_else(|e| e.into_inner()), title, amount) {
+    let none = amount == 0.0;
+    ASKS.store(if none { NONE } else { SOME }, Ordering::Relaxed);
+    if none && !WITHOUT.swap(true, Ordering::Relaxed) {
+        tracing::info!(target: LOG, "the game asks for no vignette here, so there is nothing to change (said once; a line with its colour comes where it does)");
+    }
+    if !none && new_to(&mut NAMED.lock().unwrap_or_else(|e| e.into_inner()), title, amount) {
         let less = colour(title, amount, share()).unwrap_or(title);
         tracing::info!(target: LOG, "the game's vignette: colour {title:.2?}, amount {amount:.2}; at {} % the colour is {less:.2?}", percent());
     }
     if late && !LATE.swap(true, Ordering::Relaxed) {
         tracing::info!(target: LOG, "the game writes its vignette after the draw is recorded; what counts is what it is when the list is handed over");
+    }
+}
+
+/// Of a draw that is long done: what the processor had found at [`COLOUR`] when its list was handed over, and what the graphics chip found.
+fn compare(had: [u8; LOOKED], seen: [u8; LOOKED]) {
+    if had != seen && !LATER.swap(true, Ordering::Relaxed) {
+        let ((colour, amount), (other, much)) = (read(had), read(seen));
+        tracing::warn!(target: LOG, "the game wrote its vignette after its list was handed over: colour {other:.2?}, amount {much:.2}, and not colour {colour:.2?}, amount {amount:.2}, by which less of it was made");
     }
 }
 
@@ -568,7 +599,7 @@ mod tests {
 
     #[test]
     fn each_place_is_its_own_and_starts_where_a_block_may() {
-        const { assert!(KEPT_AT + ADDRESS <= PLACE && COLOUR + LOOKED as u64 <= NEEDED && PLACE % 256 == 0) };
+        const { assert!(READ_AT + LOOKED as u64 <= PLACE && KEPT_AT + ADDRESS <= SEEN_AT && COLOUR + LOOKED as u64 <= NEEDED && PLACE % 256 == 0) };
         assert_eq!([0, NEEDED - 1, NEEDED, 1355, COPIED, 1 << 16].map(copied), [None, None, Some(NEEDED), Some(NEEDED), Some(COPIED), Some(COPIED)]);
         let starts: BTreeSet<u64> = (0..PLACES).map(|turn| places(SLOT, ENTRY, turn).1).collect();
         assert_eq!(starts.len(), PLACES);

@@ -157,12 +157,14 @@ fn ours(target: Target, value: Option<f64>) {
     }
 }
 
-/// `known`: this version of the title has a program that is known. `ended`: an error of the graphics chip ended it.
-fn vignette_status(known: bool, ended: bool, percent: u32) -> String {
+/// `known`: this version of the title has a program that is known. `ended`: an error of the graphics chip ended it. `none_here`: the title
+/// itself has none at the moment.
+fn vignette_status(known: bool, ended: bool, none_here: bool, percent: u32) -> String {
     match percent {
         _ if !known => "Not here: this version of the game has other programs for it.".to_owned(),
         100 => "As the game does it.".to_owned(),
         _ if ended => "As the game does it until the next start: the graphics chip had an error.".to_owned(),
+        _ if none_here => "The game has none here at the moment, so nothing changes.".to_owned(),
         0 => "None.".to_owned(),
         percent => format!("{percent}% of what the game does."),
     }
@@ -180,7 +182,9 @@ fn the_vignette_is_what_the_menu_picks() {
     assert_eq!(s.choices.iter().map(|c| pick(Some(c.value))).collect::<Vec<_>>(), (0..=10).map(|n| n * 10).collect::<Vec<_>>());
     assert_eq!((pick(Some(0.3)), pick(None)), (30, launchers));
 
-    let status = [(true, false, 0), (true, false, 40), (true, false, 100), (true, true, 40), (true, true, 100), (false, false, 40)].map(|(k, e, p)| vignette_status(k, e, p));
+    let status = [(true, false, 0), (true, false, 40), (true, false, 100), (true, true, 40), (true, true, 100), (false, false, 40)].map(|(k, e, p)| vignette_status(k, e, false, p));
+    assert!([0, 40].iter().all(|&p| vignette_status(true, false, true, p).starts_with("The game has none here")));
+    assert_eq!([vignette_status(true, false, true, 100), vignette_status(true, true, true, 40)], [status[2].clone(), status[3].clone()]);
     assert_eq!((&status[0][..], &status[1][..], &status[2][..]), ("None.", "40% of what the game does.", "As the game does it."));
     assert!(status[3].starts_with("As the game does it until the next start") && status[4] == status[2] && status[5].starts_with("Not here"));
 }
@@ -221,7 +225,10 @@ fn ours_status(target: Target) -> String {
             (true, false) => "Off.",
         }
         .to_owned(),
-        Target::Vignette => vignette_status(winmac_gpu::vignette::known(), winmac_gpu::vignette::ended(), winmac_gpu::vignette::percent()),
+        Target::Vignette => {
+            use winmac_gpu::vignette::{ended, known, none_here, percent};
+            vignette_status(known(), ended(), none_here(), percent())
+        }
         Target::AntiLag => match live::state(Live::AntiLag) {
             Some((0, _)) => "Off.".to_owned(),
             Some((_, _)) => "On, while the world is drawn.".to_owned(),

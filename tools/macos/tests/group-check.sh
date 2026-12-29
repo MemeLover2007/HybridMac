@@ -330,6 +330,11 @@ int main(void)
         anew(); number(7, G); writer(1, 7, 12, 3, 2); waits(1); told(2, 7); submit(1); number(7, G); gpu_runs();
         IS(endless, on ? 0 : 1);
         if (on) { IS(ran[2], 72); IS(given_n, 1); IS(told_n + looked, 0); IS(said[0], 0); if (!older) { IS(noted, 1); IS(hd_n, 1); } }
+        // How many numbers behind a wait are still the ones from before is in the line a minute: this one is new, the next one is not, and what the processor cannot see is neither.
+        gk.same = 0;
+        anew(); number(7, 5, 1, 1); writer(1, 7, 6, 1, 1); waits(1); told(2, 7); go(); IS(gk.same, 0);
+        anew(); number(7, 5, 1, 1); told(3, 7); writer(1, 8, 6, 1, 1); waits(1); told(2, 7); go(); IS(gk.same, on ? 1 : 0);
+        anew(); told_in(3, 2, 0); waits(1); told_in(2, 2, 0); go(); IS(gk.same, on ? 1 : 0);
         anew(); writer(1, 7, 0, 1, 1); waits(1); told(2, 7); go();
         IS(ran[2], 0); IS(given_n, 0); IS(said[0], 0);
         anew(); writer(1, 7, 65535, 16, 1); waits(1); told(2, 7); go();
@@ -400,6 +405,11 @@ int main(void)
         IS(endless, on == 2 ? 0 : 2); if (on == 2) { IS(looked, 2); IS(ran[2] + ran[3], 0); }
         anew(); number(7, 5, 1, 1); gone_is[0] = 8; gone_is[1] = gone_is[2] = 1; told_in(2, 2, 24); told(3, 7); go();
         IS(ran[2], 8); IS(ran[3], 5); IS(looked, on == 2);
+        // The same behind a wait: nobody on the processor knows the number, so the GPU looks at it there, too.
+        anew(); gone_is[0] = gone_is[1] = gone_is[2] = 0xffffffff; waits(1); told_in(2, 2, 24); go();
+        IS(endless, on ? 0 : 1); if (on) { IS(ran[2], 0); IS(looked, 1); IS(parted, 1); IS(given_n, 0); SAYS_NOT("[winmac-garbage]"); }
+        anew(); gone_is[0] = 8; gone_is[1] = gone_is[2] = 1; waits(1); told_in(2, 2, 24); go();
+        IS(ran[2], 8); IS(looked, on ? 1 : 0); IS(given_n, 0);
         // A pipe that takes only a part: the numbers are read one by one, and the part is not taken for those of the next submission.
         anew(); number(7, 5, 1, 1); number(8, G); told(2, 7); told(3, 8); pipe_full = 1; go(); pipe_full = 0;
         IS(ran[2], 5); IS(endless, on == 2 ? 0 : 1); IS(looked, on == 2);
@@ -415,8 +425,8 @@ int main(void)
         // More calls than are read at once. Also with a place that is gone in each of the three heaps of them.
         for (int gone = 0; gone < 2; gone++) {
             anew(); for (int i = 0; i < 2500; i++) { number(i, 1, 1, 1); told(5, i); if (gone && i % 1000 == 900) told_in(6, 2, 0); }
-            number(3, G); number(1500, G); number(2499, G); gone_is[0] = 1; go();
-            IS(endless, on == 2 ? 0 : 3); if (on == 2) { IS(ran[5], 2497); IS(looked, 3 + (gone ? 2 : 0)); }
+            number(3, G); number(1500, G); number(2499, G); gone_is[0] = 1; gk.n_ahead = 0; go();
+            IS(endless, on == 2 ? 0 : 3); if (on == 2) { IS(ran[5], 2497); IS(looked, 3 + (gone ? 2 : 0)); IS(gk.n_ahead, 2500 + 2 * gone); }       // the line a minute counts them all
         }
         // A place that is gone, or a pipe that holds little, does not make the processor read all the others one by one.
         for (int little = 0; little < 2; little++) {

@@ -431,7 +431,12 @@ class Paket(MitLauf):
             a = protokoll.packen(run, self.orte)
             s = protokoll.lesen(Path(a['path']))[0]
             self.assertEqual(([z for z in a['summary'].split('\n') if z.startswith('Audio')], s['audio']),
-                             (['Audio: '+soll]*bool(soll), dict(gaps=gemerkt[0], gaps_over_ms=16, longest_gap_ms=gemerkt[1], missing_ms=gemerkt[2])))
+                             (['Audio: '+soll]*bool(soll), dict(gaps=gemerkt[0], gaps_over_ms=16, longest_gap_ms=gemerkt[1], missing_ms=gemerkt[2], missing=round(gemerkt[2]/tonausgabe.BLOCK_MS))))
+            # Wer nach dem Update zurueckgeht, will vielleicht gerade dieses Log melden. Dabei schreibt der Starter die Zusammenfassung neu, und so las sie jede Fassung bis 2026-12-28-6
+            x, st = s['audio'], s['stutters']
+            self.assertEqual(('Audio: %d missing blocks, longest gap %.1f ms' % (x['missing'], x['longest_gap_ms']), 'Stutters over %d ms: %d%s' % (
+                st['over_ms'], st['count'], ' ('+', '.join('%s %d' % y for y in st['by_cause'].items())+')' if st['count'] else '')),
+                             ('Audio: %d missing blocks, longest gap %.1f ms' % (54*(n == 2), gemerkt[1]), 'Stutters over 100 ms: 0'))
         self.auswerten(a['path'])
         x = json.loads(self.auswerten('--json', a['path']))[0]
         self.assertEqual((x['sound_gaps_per_minute'], x['longest_sound_gap_ms'], x['missing_sound_s']), (0, None, 0))

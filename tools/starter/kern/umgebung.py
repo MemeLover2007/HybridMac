@@ -212,8 +212,11 @@ def orte_eintragen(e, wahl, lage, lauf, bruecke):
         e['WINE'] = str(f.lader)
     if f.bruecke:
         e.update(WINEDLLPATH=str(f.bruecke), WINMAC_METAL_DLL=win(f.dll))
-    if exe := f.engine_exe(wahl.get('engine', 'hybrid')):
+    engine = wahl.get('engine', 'hybrid')
+    if exe := f.engine_exe(engine):
         e['WINMAC_BIN'] = str(exe)
+        if engine == 'arm64ec' and os.environ.get('WINMAC_TRACK_X64_CACHE') == '1':
+            e['WINMAC_TRACK_X64_CACHE'] = '1'
     if not lage.einmal('tabellen', lambda: tabellen_am_stueck(f.exe)):
         for n in TABELLEN:
             e.pop(n, None)

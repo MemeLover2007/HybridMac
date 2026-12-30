@@ -3355,6 +3355,19 @@ class RedstoneGehtAn(MitAuswahl):
 
 
 class Engines(unittest.TestCase):
+    def test_direct64_nur_auf_arm64ec_und_auf_wunsch(self):
+        with tempfile.TemporaryDirectory() as d:
+            exe = Path(d)/'winmac.exe'
+            exe.touch()
+            exe.with_name('winmac-arm64ec.exe').touch()
+            lage = Lage(Orte({'hybrid': {'exe': str(exe)}}, Path(d)), dict(geraet=geraet('M5 Pro 24'), optionen={}))
+            for engine, switch, active in (('hybrid', '1', False), ('arm64ec', '', False), ('arm64ec', '1', True)):
+                with self.subTest(engine=engine, switch=switch), mock.patch.dict(os.environ, WINMAC_TRACK_X64_CACHE=switch):
+                    wahl = dict(o.STANDARD, engine=engine, fsr4='off')
+                    env, _ = u.bauen(wahl, lage)
+                    self.assertEqual(env.get('WINMAC_TRACK_X64_CACHE'), '1' if active else None)
+                    self.assertNotIn('WINMAC_TRACK_CACHE', env)
+
     def test_hybrid_ist_standard_motor(self):
         """Ohne Angabe des Motors ist Hybrid die Vorgabe."""
         self.assertEqual(o.fertig({})['engine'], 'hybrid')

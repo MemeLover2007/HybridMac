@@ -32,7 +32,7 @@ LOG = ('warn,winmac::hooks=info,winmac_gpu::pipeline=info,winmac_gpu::metal=info
        'winmac_gpu::shader_replace=info,winmac_gpu::corrections=info,winmac_gpu::metal::rt=info,winmac_hle::modules::dstorage=info,'
        'winmac_gpu::descriptor::metal=info,winmac_gpu::pipeline::dxil_pack=info,winmac_gpu::mips=info,winmac_gpu::texback=info')
 LOG_DAZU = (',winmac_gpu::thread_class=info,winmac_gpu::helpers=info,winmac_hle::modules=info,winmac_loader=info,'
-            'winmac::run=info,winmac_gpu::descriptor=info,winmac::subrender=info')
+            'winmac::run=info,winmac_gpu::descriptor=info')
 LOG_TAKT = ',winmac_gpu::frame=info'       # nur mit einer anderen Bildrate als 30: Die Umgebung der Vorgabe bleibt, wie sie war
 STILL = {'WINMAC_METAL_HITCH_MS': '500', 'WINMAC_M4_SLOW_CB_MS': '500', 'WINMAC_METAL_MEMLOG': '0', 'WINMAC_AUDIO_DIAG': '0'}
 MITTEL = {'WINMAC_METAL_HITCH_MS': '50', 'WINMAC_M4_SLOW_CB_MS': '100', 'WINMAC_METAL_MEMLOG': '1', 'WINMAC_AUDIO_DIAG': '1',
@@ -747,6 +747,8 @@ def bauen(wahl, lage, lauf=None):
     stufe = wahl['log_level'] if wahl['log'] == 'on' else 'off'
     e.update(STUFEN[stufe])
     e['WINMAC_LOG'] = LOG+(LOG_DAZU if stufe in ('medium', 'high') else '')
+    if wahl.get('engine') == 'arm64ec' and stufe in ('medium', 'high'):
+        e['WINMAC_LOG'] += ',winmac::subrender=info'
     if wahl['frame_rate'] != '30':          # 30 verlangt das Spiel selbst, dafuer gibt es keinen Schalter
         e['WINMAC_FRAME_HZ'] = wahl['frame_rate']
         e['WINMAC_LOG'] += LOG_TAKT
@@ -785,8 +787,6 @@ def bauen(wahl, lage, lauf=None):
     versuch = versuch_gewaehlt(lage.orte)       # nach allem, was ein Schalter sonst noch bekommt. Ohne Raytracing gibt es die zweite Schlange und seine Ecken nicht, und manches hat ein Mac ohnehin
     ist = {**VON_SELBST, **(NUR_MIT_STRAHLEN if 'WINMAC_METAL_RT' in e else NUR_OHNE_STRAHLEN), **(NUR_MIT_REDSTONE if e.get('WINMAC_REDSTONE_FG') == '1' else {}), **e}
     anders = {n: w for n, w in versuch_schalter(versuch, lage).items() if ist.get(n, w) != w}
-    if wahl.get('engine') == 'arm64ec':
-        e['WINMAC_TRACK_X64_CACHE'] = '1'
     e.update(anders)
     e.update(SCHUTZ)
     e.update(lage.einmal('weiter', lambda: weiter(lage.orte.hybrid)))

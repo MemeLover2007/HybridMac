@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 @MainActor @Observable
 final class Starter {
     enum Work: Equatable { case none, starting, playing(since: Date), shaders, updating, setup }
-    struct Notice: Identifiable { let id = UUID(); let title, text: String; var unsaved: String?; var setup = false }
+    struct Notice: Identifiable { let id = UUID(); let title, text: String; var unsaved: String?; var setup = false; var photo: URL? }
 
     private(set) var core: Core?
     let installer: Installer
@@ -22,36 +22,54 @@ final class Starter {
     private(set) var checking = false               // the core looks for updates, or for versions to go back to
     private(set) var uploads = false                // may logs go to the own private repo?
     var page = PageName.game { didSet { showingKeys = false } }     // the open tab. It is not kept: the window opens with the game
-    var openLog: SessionLog? { didSet { if openLog == nil { trouble = nil } } }
+    var openLog: SessionLog? {
+        didSet {
+            if openLog == nil { (trouble, photos) = (nil, nil) }
+            shut(oldValue, openLog)
+        }
+    }
+    private(set) var photos: Notice?                // the photos of this session, until somebody has read of them: with its log, or by themselves
     private(set) var trouble: Notice?               // what went wrong in the session whose log is open. It stands on top of that log
-    var notice: Notice?
-    var importing: SaveImport?                      // the sheet "Import a save" is open
-    var goingBack: Versions?                        // the sheet "Go back to previous version" is open
-    var switchTo: Message?                          // a built version that waits for a yes
-    var question: Message?                          // waits for a yes, mostly about a download
+    var notice: Notice? { didSet { shut(oldValue, notice) } }
+    var importing: SaveImport? { didSet { shut(oldValue, importing) } }     // the sheet "Import a save" is open
+    var goingBack: Versions? { didSet { shut(oldValue, goingBack) } }       // the sheet "Go back to previous version" is open
+    var switchTo: Message? { didSet { shut(oldValue, switchTo) } }          // a built version that waits for a yes
+    var question: Message? { didSet { shut(oldValue, question) } }          // waits for a yes, mostly about a download
     var showingKeys = false                         // the popover beside the controller is open
-    var popup: Status.Popup?                        // the one that is open. Everything about them is in Popups.swift
+    let hub: PadHub                                 // the controllers that are connected
+    @ObservationIgnored private(set) lazy var controls = Controls(self)     // what the page Controls shows
+    var changingKeys: KeyEditor? { didSet { shut(oldValue, changingKeys) } }        // the sheet "Change keys" is open (KeyBindings.swift)
+    var popup: Status.Popup? { didSet { shut(oldValue, popup) } }           // the one that is open. Everything about them is in Popups.swift
     var replying = false                            // the core has not taken in the answer to one yet
     private(set) var reading = 0                    // so many answers of the core are on their way: whether the game runs is not known until then
+    private(set) var newer: NewWindow?              // lies where this app was started. This one makes room for it (Renewal.swift)
+    var renewed = false                             // tried once, whatever came of it
+    var leaving = false                             // the other one is just opening, and this one quits: nobody starts anything here now
+    @ObservationIgnored var own = NewWindow.Own()
     @ObservationIgnored var answered: [String: Date] = [:]
+    @ObservationIgnored var closed = Date.distantPast                       // when the last sheet or message over this window was closed
+    @ObservationIgnored var back = Date.now                                 // when somebody opened this window or came back to it
+    @ObservationIgnored private var screens = ""            // those the core heard of last
     @ObservationIgnored private var waiting: Notice?        // what went wrong just now, as long as nobody knows whether there is a log
     @ObservationIgnored private var said: Notice.ID?
 
     private var pending: [String: Setting] = [:]    // changed here, not yet confirmed by the core
     private var saving: Task<Void, Never>?
     private var job: Running?
-    @ObservationIgnored private var quiet: (job: Running, end: Task<Void, Never>)?      // looks for updates by itself
+    private(set) var quiet: (job: Running, end: Task<Void, Never>)?         // looks for updates by itself
     private let drawn: Bool                         // a picture: nothing is asked and nothing is started
 
-    init(core: Core?, installer: Installer = Installer()) { (self.core, self.installer, drawn) = (core, installer, false) }
+    init(core: Core?, installer: Installer = Installer(), hub: PadHub = PadHub()) { (self.core, self.installer, drawn, self.hub) = (core, installer, false, hub) }
 
     /// For pictures of the window in every state (pruefen/Picture.swift).
-    init(status: Status?, shaders: Shaders?, work: Work = .none, messages: [Message] = [], progress: Message? = nil, update: Message? = nil, trouble: Notice? = nil, installer: Installer = Installer()) {
-        (core, self.installer, self.trouble, drawn) = (nil, installer, trouble, true)
+    init(status: Status?, shaders: Shaders?, work: Work = .none, messages: [Message] = [], progress: Message? = nil, update: Message? = nil, trouble: Notice? = nil, photos: Notice? = nil, installer: Installer = Installer(), hub: PadHub = PadHub()) {
+        (core, self.installer, self.trouble, self.photos, drawn, self.hub) = (nil, installer, trouble, photos, true, hub)
         (self.status, self.shaders, self.work, self.messages, self.progress, self.update) = (status, shaders, work, messages, progress, update)
     }
 
-    var busy: Bool { work != .none }
+    var busy: Bool { work != .none || leaving }
+
+    private func shut<T>(_ before: T?, _ now: T?) { if before != nil, now == nil { closed = .now } }
 
     /// How much of the running work is done, nil as long as it does not say so
     var share: Double? {
@@ -152,13 +170,24 @@ final class Starter {
     /// The app is in front again. Meanwhile somebody may have started something in Terminal, made the shaders there, or made room for them on the disk.
     func comeBack() async {
         guard status != nil, !busy else { return }
+        back = .now
         await load()
         if shaders?.must == true { await loadShaders() }        // also beside the original WinMac: there the button on the tab Shaders waits for room, too
         lookForUpdates()
     }
 
+    /// A screen was plugged in or pulled out. Which shapes of the picture there are to choose from goes by them.
+    func screensChanged() async {
+        guard let core, status?.option("aspect") != nil, !busy, core.screens() != screens else { return }
+        await load()
+        // Is the question about them open right now, it draws the ones that are there
+        if let open = popup, open.shapes != nil, let fresh = status?.popups?.list.first(where: { $0.id == open.id }) { popup = fresh }
+    }
+
     func load(_ more: [String] = []) async {
         guard let core else { return }
+        Letters.look()
+        screens = core.screens()
         reading += 1
         defer { reading -= 1 }
         let before = status?.option("m5_shaders")?.value
@@ -169,6 +198,7 @@ final class Starter {
         } catch {
             show("HybridMac cannot read its settings", error)
         }
+        newer = NewWindow.find(instead: own, of: core, installer.outside)
     }
 
     func loadShaders() async {
@@ -205,6 +235,7 @@ final class Starter {
         guard popup == nil, !mustPrepare else { return }        // nothing starts under a popup or before "Make native", whatever key got here
         Task {
             saving?.cancel()
+            photos = nil
             await save()
             await perform(.starting, .starter, ["start"] + more + ["--for-app"]) { [self] message in
                 switch message.art {
@@ -212,12 +243,14 @@ final class Starter {
                 case "hang": wait(with: Notice(title: "Please restart your Mac", text: message.text ?? ""), now: message.now == true)
                 case "end" where message.code != 0: wait(with: Notice(title: "The game did not end normally", text: message.text ?? ""))
                 case "dropout": wait(with: Notice(title: "The graphics chip dropped out", text: message.text ?? ""))
+                case "photos": photos = message.photo.map { Notice(title: message.title ?? "", text: message.text ?? "", photo: URL(filePath: $0)) }
                 case "log": finish(message)
                 default: break
                 }
             }
             sayWhatWaits()
             waiting = nil
+            if notice == nil, openLog == nil { (notice, photos) = (photos, nil) }
         }
     }
 
@@ -307,7 +340,11 @@ final class Starter {
     /// The speed of a session in a few lines that others can compare. `issue` is a message to HybridMac and `link` MetalWatch's form, both
     /// filled in with them. Nothing is sent.
     func report(_ scene: String, _ what: String, on log: SessionLog) async -> Report? {
-        do { return try await core?.ask(["logs", "report", log.path, "--scene", scene, "--text=" + what, "--json"], as: Report.self) } catch {
+        do {
+            let report = try await core?.ask(["logs", "report", log.path, "--scene", scene, "--text=" + what, "--json"], as: Report.self)
+            for popup in status?.popups?.list ?? [] where popup.log == log.name { answered[popup.id] = .now }       // nobody has to ask about this session any more
+            return report
+        } catch {
             show("The benchmark was not made", error)
             return nil
         }
@@ -393,12 +430,15 @@ final class Starter {
         }
     }
 
+    /// The window of that time says nothing about it, so this one does, before it makes room.
     func goBack(to version: String) {
         goingBack = nil
-        change(["--json", "back", version])
+        change(["--json", "back", version]) { [self] in
+            if newer != nil, justUpdated, let text = update?.text { notice = Notice(title: "You are back", text: text) }
+        }
     }
 
-    private func change(_ words: [String]) {
+    private func change(_ words: [String], then: @escaping () -> Void = {}) {
         Task {
             await perform(.updating, .update, words) { [self] message in
                 switch message.art {
@@ -408,6 +448,7 @@ final class Starter {
                 default: break
                 }
             }
+            then()
         }
     }
 

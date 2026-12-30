@@ -7,6 +7,7 @@
 //! changes them between two presents and on the thread that presents.
 
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// One of the bridge's options, by its number there.
@@ -42,6 +43,14 @@ static ANSWERED: [AtomicU32; OPTIONS] = [const { AtomicU32::new(NONE) }; OPTIONS
 /// The value given is not the one asked for.
 const REFUSED: u32 = 1 << 16;
 
+/// AMD's Redstone is chosen and cannot make the title's picture, as the last present said
+/// (tools/metal/bridge/fg-instead.h): 0 it can or is not chosen, [`NOBODY`] or [`METALFX`].
+static INSTEAD: AtomicU32 = AtomicU32::new(0);
+/// No pictures are made then: this Mac has no other way.
+const NOBODY: u32 = 1;
+/// MetalFX makes them in its place.
+const METALFX: u32 = 2;
+
 /// One more at every answer of the bridge: an open menu sees a new one without a look at every option.
 static ANSWERS: AtomicU32 = AtomicU32::new(0);
 
@@ -68,6 +77,21 @@ pub fn ask(option: Live, value: Option<u32>) {
     PENDING.store(true, Ordering::Release);
 }
 
+/// What the button guide's keys are to say, not yet given to the bridge.
+static GUIDE_KEYS: Mutex<Option<String>> = Mutex::new(None);
+
+/// The button guide ([`Live::InputGuide`]) with a player's own keys: eight words with a tab between them. `None`: the
+/// keys that it has itself.
+pub fn guide_keys(words: Option<String>) {
+    *GUIDE_KEYS.lock().unwrap_or_else(|e| e.into_inner()) = Some(words.unwrap_or_default());
+    PENDING.store(true, Ordering::Release);
+}
+
+/// What waits of it, after [`take`].
+pub(crate) fn take_guide_keys() -> Option<String> {
+    GUIDE_KEYS.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
 /// Asks for what the environment says, unless something else is asked already.
 #[cfg(any(windows, test))]
 pub(crate) fn ask_environment(option: Live) {
@@ -78,11 +102,34 @@ pub(crate) fn ask_environment(option: Live) {
 }
 
 /// What the bridge last said `option` is, and whether this Mac has it;
-/// `None` before the first present after something was asked of it.
+/// `None` before the first present after something was asked of it. For
+/// frame generation it is who really makes the pictures
+/// ([`redstone_cannot`]).
 pub fn state(option: Live) -> Option<(u32, bool)> {
     match ANSWERED[option as usize].load(Ordering::Acquire) {
         NONE => None,
-        v => Some((v & 0xFF, v & 0xFF00 != 0)),
+        v => {
+            let value = match (option, v & 0xFF, INSTEAD.load(Ordering::Relaxed)) {
+                (Live::FrameGeneration, 2, METALFX) => 1,
+                (Live::FrameGeneration, 2, NOBODY) => 0,
+                (_, value, _) => value,
+            };
+            Some((value, v & 0xFF00 != 0))
+        }
+    }
+}
+
+/// Whether frame generation is on with AMD's Redstone chosen, and Redstone
+/// cannot make this picture: [`state`] says who does.
+pub fn redstone_cannot() -> bool {
+    INSTEAD.load(Ordering::Relaxed) != 0
+}
+
+/// What a present said of it.
+pub(crate) fn presented(instead: u32) {
+    if INSTEAD.load(Ordering::Relaxed) != instead {
+        INSTEAD.store(instead, Ordering::Relaxed);
+        ANSWERS.fetch_add(1, Ordering::Release);
     }
 }
 
@@ -175,8 +222,28 @@ mod tests {
         answered(0, 2, 2, 3);
         assert_eq!(state(Live::FrameGeneration), Some((2, true)));
         assert!(!refused(Live::FrameGeneration));
+        // It has no plan for the title's size: the bridge says so with a present, and an open menu shows it.
+        let before = answers();
+        presented(2);
+        assert_eq!((state(Live::FrameGeneration), redstone_cannot(), answers()), (Some((1, true)), true, before + 1));
+        presented(2);
+        assert_eq!(answers(), before + 1, "the same again is no news");
+        answered(0, 2, 1, 3);
+        assert_eq!((state(Live::FrameGeneration), redstone_cannot()), (Some((1, true)), true), "chosen once more, it is still MetalFX");
+        answered(0, 3, 2, 2);
+        presented(1);
+        assert_eq!((state(Live::FrameGeneration), redstone_cannot()), (Some((0, true)), true), "and without MetalFX nobody");
+        presented(0);
+        assert_eq!((state(Live::FrameGeneration), redstone_cannot()), (Some((2, true)), false));
         assert_eq!(state(Live::PresentFilter), Some((1, false)));
         assert_eq!(state(Live::FrameCounter), None);
+        // The guide's words wait for the bridge once, and nothing else is asked for with them.
+        assert_eq!(take_guide_keys(), None);
+        guide_keys(Some("X".to_owned()));
+        assert!(pending() && take().is_empty() && !pending());
+        assert_eq!([take_guide_keys(), take_guide_keys()], [Some("X".to_owned()), None]);
+        guide_keys(None);
+        assert_eq!((take().len(), take_guide_keys()), (0, Some(String::new())));
         // The question at the start gives way to what the settings asked for.
         ask(Live::FrameGeneration, Some(2));
         ask_environment(Live::FrameGeneration);

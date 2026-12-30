@@ -945,6 +945,7 @@ pub(crate) fn present(
     // mac: the auto-exposure's step (`WINMAC_EXPOSURE_REALTIME`), which
     // `queue::present`, that calls this, has taken already.
     crate::exposure_rate::presented_on_metal();
+    crate::screen_effects::presented();
     // `WINMAC_WIRE_OVERLAY`: wires no upscale drew this frame go, unless work held behind a wait may still
     // bring its upscale.
     if super::wire_overlay::on()

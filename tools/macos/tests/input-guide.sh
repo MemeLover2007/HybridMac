@@ -16,7 +16,7 @@ static void preview(NSString *file, NSData *bytes)
 {
     CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     CGDataProviderRef data = CGDataProviderCreateWithCFData((__bridge CFDataRef)bytes);
-    CGImageRef image = CGImageCreate(IG_COLS, IG_ROWS * 5, 8, 32, IG_COLS * 4, space,
+    CGImageRef image = CGImageCreate(IG_COLS, bytes.length / (IG_COLS * 4), 8, 32, IG_COLS * 4, space,
         (CGBitmapInfo)kCGImageAlphaLast | (CGBitmapInfo)kCGBitmapByteOrder32Big, data, NULL, false,
         kCGRenderingIntentDefault);
     CGImageDestinationRef out = CGImageDestinationCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:file],
@@ -60,8 +60,37 @@ int main(int argc, const char *argv[]) {
             assert([pixels isEqual:read]);
         }
         assert(images.count == 5);
+
+        // A player's own keys: the words that come with a layout draw the very same picture, others another one. Too few or
+        // too long ones are none, and an empty name leaves its key empty.
+        const char *const same = "Space\tC\tR\tF\tTab\tQ\tU\tO", *const own = "Mouse 4\tCtrl\tPgDn\t\u2013\tWhl\u2193\tRMB\t\u00d6\t\u2191";
+        assert([ig_pixels_named(IG_KEYS, same) isEqual:ig_pixels(IG_KEYS)]);
+        [images addObject:ig_pixels_named(IG_KEYS, own)];
+        [images addObject:ig_pixels_named(IG_DRIVE, own)];
+        [images addObject:ig_pixels_named(IG_KEYS, "\t\t\t\t\t\t\t")];
+        assert(images.count == 8);
+        char longest[IG_NAMES_MAX + 1];
+        memset(longest, '\t', sizeof longest);
+        assert(!ig_name("A\tB", 3) && !ig_name(longest, IG_NAMES_MAX) && !ig_name("A\0\t\t\t\t\t\t\t", 9) && !ig_names[0]);
+        assert(ig_name(own, strlen(own)) && !strcmp(ig_names, own) && ig_name(NULL, 0) && !ig_names[0]);
+        [strip appendData:ig_pixels_named(IG_KEYS, own)];
+        [strip appendData:ig_pixels_named(IG_DRIVE, own)];
+        if (gpu) {
+            // Each has a texture of its own, which stays while eight or fewer are in turn.
+            id<MTLTexture> plain = ig_texture(gpu, IG_KEYS), seen[IG_OWN];
+            for (int turn = 0; turn < 2; turn++) for (int i = 0; i < IG_OWN; i++) {
+                char names[32];
+                snprintf(names, sizeof names, "%d\tC\tR\tF\tTab\tQ\tU\tO", i);
+                assert(ig_name(names, strlen(names)));
+                id<MTLTexture> t = nil;
+                for (int retry = 0; retry < 500 && !(t = ig_texture(gpu, IG_KEYS)); retry++) usleep(10000);
+                assert(t && t != plain && (!turn || t == seen[i]));
+                seen[i] = t;
+            }
+            assert(ig_name(NULL, 0) && ig_texture(gpu, IG_KEYS) == plain);
+        }
         if (argc == 2) preview([NSString stringWithUTF8String:argv[1]], strip);
-        printf("Five layouts, device selection and 886 viewports passed. %s\n",
+        printf("Five layouts, a player's own keys, device selection and 886 viewports passed. %s\n",
                gpu ? "Metal cache, 5000 reuses and texture readback passed." : "No Metal device, skipped GPU tests.");
     }
     return 0;

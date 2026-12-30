@@ -35,7 +35,10 @@ struct Status: Decodable, Sendable {
     struct Profile: Decodable, Sendable, Identifiable { let id, name, note, label: String; let tested: Bool }
     struct Game: Decodable, Sendable { let ok: Bool; let reason, folder, file: String }
     struct Value: Decodable, Sendable, Identifiable, Hashable { let id, name, text, blocked: String; let rule: Bool }
-    struct Span: Decodable, Sendable { let low, high, step: Double }
+    struct Span: Decodable, Sendable {
+        let low, high, step: Double
+        var times: Bool?        // 1.5× and not percent
+    }
     /// A button that gets what an option needs (addFSR4 in Starter.swift). With `folder` it asks for a folder first.
     struct Remedy: Decodable, Sendable, Identifiable { let title: String; let folder: Bool; var id: String { title } }
     /// A button that changes another option, because this one has nothing to choose
@@ -70,6 +73,19 @@ struct Status: Decodable, Sendable {
         let hints: [String]
         let groups: [Group]
         let note: String
+        /// The sheet "Change keys" (KeyBindings.swift). A core of an earlier version does not have it.
+        struct Change: Decodable, Sendable {
+            /// `stays`: this one never leaves its action.
+            struct Key: Decodable, Sendable, Hashable { let id, name, spoken: String; let stays: Bool }
+            /// `button`: the button of the game it presses, or "LeftStick"
+            struct Row: Decodable, Sendable, Identifiable { let id, text, short: String; let hold: Bool; let keys: [Key]; let changed: Bool; var button: String? }
+            struct Group: Decodable, Sendable, Identifiable { let id, title: String; let rows: [Row] }
+            let blocked, note, told: String         // why it is not possible here, when a change counts, and which other action has just lost a key
+            let own, most: Int
+            let refused: [String: String]           // keys that cannot do anything else, and why
+            let groups: [Group]
+        }
+        var change: Change?
     }
     struct Updates: Decodable, Sendable {
         let commit, date, base, version, previous: String
@@ -102,6 +118,7 @@ struct Status: Decodable, Sendable {
     let keys: Keys?
     let updates: Updates?
     var popups: Popups?         // see Popups.swift
+    var controller: Controller?         // see Controller.swift
 
     /// What this Mac can do, in a few words
     var able: String {

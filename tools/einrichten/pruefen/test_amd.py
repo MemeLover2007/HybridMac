@@ -24,6 +24,7 @@ sys.path[:0] = [str(HIER.parent), str(HIER)]
 import eigenes                                                       # noqa: E402
 import einrichten as e                                               # noqa: E402
 import fsr4_netz                                                     # noqa: E402
+import geraet                                                        # noqa: E402
 import laufzeit                                                      # noqa: E402
 import redstone                                                      # noqa: E402
 import stuecke                                                       # noqa: E402
@@ -104,6 +105,23 @@ alt = Path(wort('--from') or 'nichts')/'amd/LICENSE.txt'
 (o/'redstone.json').write_text(json.dumps(dict(v=1, made_by=stand, files={n: s(o/n) for n in ('amd/model.bin', 'net.metal', 'plan.json')}, tested={})))
 ende(0)
 '''
+# Steht fuer neural.py und fuer das, was neural.sh damit tut: Ein Ordner je Ausgabe, der zu einer Fassung und zu einer plan.json gehoert
+NEURAL = '''import hashlib, json, sys
+from pathlib import Path
+hier = Path(__file__).resolve().parent
+tun, o, groesse = sys.argv[1:4]
+n = Path(o)/'neural'/groesse
+of = json.loads((Path(o)/'redstone.json').read_text())['files']['plan.json']+(hier/'stand').read_text()
+if tun == '--check':
+    try:
+        sys.exit(0 if json.loads((n/'redstone.json').read_text())['of'] == of else 3)
+    except (OSError, ValueError, KeyError):
+        sys.exit(4)
+if groesse == '1111x1111':
+    sys.exit(1)
+n.mkdir(parents=True, exist_ok=True)
+(n/'redstone.json').write_text(json.dumps(dict(v=1, of=of, tested={})))
+'''
 QUELLE = '#include <cstdio>\n#include "wort.hpp"\nint main() { puts(wort()); }\n'
 
 
@@ -117,9 +135,9 @@ class VonAmd(Ausgedacht):
         t = tempfile.TemporaryDirectory()
         self.addCleanup(t.cleanup)
         self.w = Path(t.name).resolve()
-        for n, x in (('convert.py', UMWANDLER), ('stand', 'fassung 1'), ('smoke.sh', '')):
+        for n, x in (('convert.py', UMWANDLER), ('stand', 'fassung 1'), ('smoke.sh', ''), ('neural.py', NEURAL), ('neural.sh', '')):
             (self.w/n).write_text(x)
-        self.probe = dict(ok=True, way='m5', ms=2.1, build_s=3.4, why='')
+        self.probe, self.neural = dict(ok=True, way='m5', ms=2.1, build_s=3.4, why=''), dict(ok=True, ms=8.5, paced=9.0, off=3.3, mb=73, why='')
         self.proben, self.fsr4, self.redstone, self.fsr4_nein = [], self.heim/'nur-lokal/fsr4', self.heim/'nur-lokal/redstone', ''
         st = lambda name, d: Stueck(name, summe(d), len(d), self.netz.leg('/'+name, d))
         plan = json.dumps(dict(initializer='initializer.bin', kernels=dict(pre=dict(library='pre.metal')))).encode()
@@ -135,7 +153,7 @@ class VonAmd(Ausgedacht):
             self.netz.leg('/khronos/'+n, d)
         self.ohne = self.w/'leer'                                     # ein PATH ohne spirv-cross
         self.ohne.mkdir()
-        for m in (mock.patch.multiple(redstone, UMWANDELN=self.w/'convert.py', PROBE=self.w/'smoke.sh', DLL=st('fg.dll', self.DLL), LIZENZ=st('license.md', b'MIT von AMD'), KHRONOS=self.netz.ort+'/khronos/',
+        for m in (mock.patch.multiple(redstone, UMWANDELN=self.w/'convert.py', PROBE=self.w/'smoke.sh', NEURAL=self.w/'neural.py', NEURAL_PROBE=self.w/'neural.sh', DLL=st('fg.dll', self.DLL), LIZENZ=st('license.md', b'MIT von AMD'), KHRONOS=self.netz.ort+'/khronos/',
                                       KHRONOS_DATEIEN={n: (len(d), summe(d)) for n, d in cpp.items()}, uebersetzer=lambda eigener, echt=redstone.uebersetzer: [p for p in echt(eigener) if p.is_relative_to(self.heim) or p.is_relative_to(self.w)]),
                   mock.patch.multiple(fsr4_netz, QUELLE=self.netz.ort+'/port/', ZIP=ort, DLL=self.netz.leg('/up.dll', b'x'*777+self.MODELL), DLL_ORT=777, GEWICHTE=('initializers-lite.bin', len(self.MODELL), summe(self.MODELL)),
                                       DATEIEN={n: (len(d), summe(d)) for n, d in dateien.items()}, LIZENZEN={'LICENSE': (3, summe(b'MIT'))}, SCHRITTE=schritte,
@@ -146,8 +164,20 @@ class VonAmd(Ausgedacht):
             self.addCleanup(m.stop)
 
     def rufe(setup, cmd, env, was, grenze=None):
-        """Steht fuer beide Proben auf der Grafikkarte"""
+        """Steht fuer beide Proben auf der Grafikkarte und die auf der Neural Engine"""
         t = VonAmd.jetzt
+        if was == 'neural-test':
+            t.assertEqual((cmd[1], cmd[3], cmd[5:], grenze), (redstone.NEURAL_PROBE, '--size', ['--seconds', 5, '--again', '--json'], e.NEURAL_PROBE_S))
+            t.proben.append('neural '+cmd[4])
+            n = [sys.executable, '-B', redstone.NEURAL]
+            da = not e.sp.run([*n, '--check', cmd[2], cmd[4]]).returncode or not e.sp.run([*n, '--make', cmd[2], cmd[4]]).returncode
+            d = t.neural if da else dict(ok=False, why='no pictures of %s are made' % cmd[4])
+            log = setup.heim/'protokolle/neural-test.log'
+            log.parent.mkdir(parents=True, exist_ok=True)
+            log.write_text(json.dumps(d)+'\n' if d else 'clang++: error\n')
+            if not d.get('ok'):
+                raise e.Abbruch('Step "neural-test" failed (code 1)', log)
+            return
         if was == 'fsr4-test':
             o = Path(env['WINMAC_FSR4_ROOT'])
             t.assertEqual((o.name, laufzeit.ganz(o)), ('fsr4.wird', True))
@@ -433,6 +463,79 @@ class VonAmd(Ausgedacht):
         code, z, _ = self.lauf('run')
         self.assertEqual((code, self.proben, redstone.bereit(self.redstone)), (0, ['redstone'], False), z)
         self.assertEqual(self.lauf('run')[0:1]+(self.proben,), (0, []))
+
+    def mit_macos(self, build, chip='Apple M5 Pro'):
+        g = dict(geraet.angenommen(chip+',24,27.2.1'), build=build)
+        return dict(geraet=lambda s: dict(geraet=g, optionen=geraet.optionen(g)))
+
+    def test_neural_engine(self):
+        """Nur, wer sie will. Einmal geprobt gilt fuer diesen Chip, dieses macOS, diese Fassung und diesen Plan; aendert sich eines davon, wird neu geprobt"""
+        a, b, marke = self.mit_macos('26B131'), self.mit_macos('26C1'), self.redstone/'neural/2560x1440/redstone.json'
+        lesen = lambda: json.loads(marke.read_text())['tested']
+        code, z, _ = self.lauf('neural', worte=['2560x1440'], **a)
+        self.assertEqual((code, self.proben), (1, []), z)
+        self.assertIn('AMD Redstone has to be ready first', z[-1]['text'])
+        self.lauf(**a)
+        self.eingerichtet()
+        self.lauf('run', **a)
+        self.assertEqual((self.proben, (self.redstone/'neural').exists()), ([], False))
+        code, z, fragen = self.lauf('neural', worte=['2560x1440'], **a)
+        self.assertEqual((code, fragen, self.proben, self.netz.gefragt), (0, [], ['neural 2560x1440'], []), z)
+        self.assertIn('run on the Neural Engine of this Mac, 9.0 ms for a picture of 2560 × 1440, in time for up to 30 real frames a second.', z[-1]['text'])
+        self.assertEqual(lesen(), dict(ok=True, chip='Apple M5 Pro', macos='27.2.1', build='26B131', ms=8.5, paced=9.0, off=3.3, mb=73))
+        self.assertTrue(redstone.bereit(self.redstone))
+        for tun, worte in (('neural', ['2560x1440']), ('run', ())):
+            self.assertEqual(self.lauf(tun, worte=worte, **a)[0:1]+(self.proben,), (0, []))
+        self.assertEqual(self.lauf('run', **b)[0:1]+(self.proben, lesen()['build']), (0, ['neural 2560x1440'], '26C1'))      # macOS ist neu
+        self.assertEqual(self.lauf('run', **self.mit_macos('26C1', 'Apple M4'))[0:1]+(self.proben, lesen()['chip']), (0, ['redstone', 'neural 2560x1440'], 'Apple M4'))
+        gewaehlt = marke.parents[4]/'auswahl.json'
+        for steht, geprobt in ('{"redstone_neural": "off"}', []), ('[]', ['neural 2560x1440']), ('{"redstone_neural": "on"}', []):        # aus: Setup probt nicht, das tut der Starter, wenn es wieder an ist
+            gewaehlt.write_text(steht)
+            self.assertEqual(self.lauf('run', **self.mit_macos('26C2', 'Apple M4'))[0:1]+(self.proben, lesen()['build']), (0, geprobt, '26C2' if steht != '{"redstone_neural": "off"}' else '26C1'))
+        gewaehlt.unlink()
+        self.lauf('run', **b)
+        (self.w/'stand').write_text('fassung 2')                      # HybridMac ist neu: Redstone wird neu gemacht, und der Wunsch zieht mit um
+        self.assertEqual(self.lauf('run', **b)[0:1]+(self.proben, lesen()['ok']), (0, ['redstone', 'neural 2560x1440'], True))
+        code, z, _ = self.lauf(worte=['--again'], **b)                # "Reinstall"
+        self.assertEqual((code, self.proben, redstone.neural_groessen(self.redstone)), (0, ['fsr4', 'redstone'], ['2560x1440']), z)
+        code, z, _ = self.lauf('neural', worte=['off'], **b)
+        self.assertEqual((code, (self.redstone/'neural').exists(), redstone.bereit(self.redstone)), (0, False, True), z)
+
+    def test_neural_engine_sagt_nein(self):
+        """Dann rechnet die Karte weiter, es steht da, warum, und von selbst versucht es niemand noch einmal, bis sich etwas aendert"""
+        a, b = self.mit_macos('26B131'), self.mit_macos('26C1')
+        self.lauf(**a)
+        self.eingerichtet()
+        self.neural = dict(ok=False, ms=8.0, off=24.1, why='the numbers are too far off')
+        code, z, _ = self.lauf('neural', worte=['2560x1440'], **a)
+        self.assertEqual((code, self.proben), (1, ['neural 2560x1440']), z)
+        self.assertIn('do not run on the Neural Engine of this Mac: the numbers are too far off', z[-1]['text'])
+        d = redstone.lesen(redstone.neural_ort(self.redstone, '2560x1440'))['tested']
+        self.assertEqual((d['ok'], d['why'], d['build']), (False, 'the numbers are too far off', '26B131'))
+        self.assertEqual(self.lauf('run', **a)[0:1]+(self.proben,), (0, []))
+        self.assertEqual(self.lauf('neural', worte=['2560x1440'], **a)[0:1]+(self.proben,), (1, ['neural 2560x1440']))      # wer fragt, bekommt eine neue Probe
+        code, z, _ = self.lauf('run', **b)
+        self.assertEqual((code, self.proben), (0, ['neural 2560x1440']), z)
+        self.assertTrue(any('too far off. The graphics chip goes on computing them.' in x.get('text', '') for x in z), z)
+        self.neural = {}                                              # es kam gar nicht bis zu einer Antwort
+        code, z, _ = self.lauf('neural', worte=['2560x1440'], **b)
+        self.assertEqual((code, redstone.lesen(redstone.neural_ort(self.redstone, '2560x1440'))['tested']['ok']), (1, False), z)
+        self.neural = dict(ok=True, ms=8.5, paced=9.0)
+        self.assertEqual(self.lauf('neural', worte=['2560x1440'], **b)[0], 0)
+        for falsch in ('1111x1111', 'x', '../../x', '2560x1440/..', None):
+            code, z, _ = self.lauf('neural', worte=[falsch] if falsch else [], **b)
+            self.assertEqual((code, redstone.neural_groessen(self.redstone), redstone.bereit(self.redstone)), (1, ['2560x1440'], True), z)
+
+    def test_der_strom_faellt_beim_umzug_aus(self):
+        """Der neue Ordner hat schon seinen Namen, neural/ liegt noch im alten"""
+        a = self.mit_macos('26B131')
+        self.lauf(**a)
+        self.eingerichtet()
+        self.lauf('neural', worte=['2560x1440'], **a)
+        alt = self.redstone.with_name('redstone.alt')
+        alt.mkdir()
+        os.rename(self.redstone/'neural', alt/'neural')
+        self.assertEqual(self.lauf('run', **a)[0:1]+(self.proben, redstone.neural_groessen(self.redstone)), (0, [], ['2560x1440']))
 
     def test_der_strom_faellt_zwischendurch_aus(self):
         """Zwischen den beiden Umbenennungen: Der Ordner von vorher kommt zurueck, und halb Fertiges ist weg"""

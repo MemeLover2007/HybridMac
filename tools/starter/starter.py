@@ -9,6 +9,12 @@ Runs with Apple's own Python (/usr/bin/python3, 3.9 or newer), without extra pac
   starter.py start   [options]         start the game. After an update that needs new shaders it says so and ends with code 79, until "shaders all" has made them.
                                        --skip-native starts it all the same, to look for an error or for a test. The game then makes them while you play, and that can stutter
   starter.py game    [PATH TO .exe]    show or choose your copy of the game
+  starter.py keys    [names]           which key does what, and what the keys are called here
+  starter.py keys    set ACTION [KEY ...]|reset [ACTION]       put an action on other keys (no KEY: on none), or take that back
+  starter.py controller [show KIND]    what each button of your controller does, for dualsense, dualshock4, xbox, nintendo or other
+  starter.py controller set KIND.BUTTON NAME|reset [KIND]      let a button do something else (dualsense.R1 RT, with foot. or car. before the button only there), or take that
+                                       back. Also rumble and trigger (on, off), vibration, buzz, resist.left, resist.right (0 to 100), light (auto, off, #0040FF), dead.left,
+                                       dead.right, swap, invert
   starter.py shaders status|all|warm   shaders for exactly this graphics chip: progress, prepare all, only prewarm
   starter.py saves   list|original|restore ID|take      which save the next start uses, and which ones other ports on this Mac have
   starter.py saves   take [FILE OR FOLDER] [--play|--add]      copy a save from somewhere else; --play starts from it at once, --add only adds its slots
@@ -36,7 +42,7 @@ from pathlib import Path
 
 HIER = Path(__file__).resolve().parent
 sys.path.insert(0, str(HIER))
-from kern import f10, optionen as o, popups, profile, spiel, umgebung, umstieg     # noqa: E402
+from kern import f10, karte_voll, optionen as o, popups, profile, spiel, umgebung, umstieg     # noqa: E402
 from kern.lage import Lage                                    # noqa: E402
 from kern.orte import Orte                                    # noqa: E402
 
@@ -53,16 +59,17 @@ def json_zeile(wert):
 
 def erste_wahl(lage):
     """Solange nichts gespeichert ist: das Profil, das zu diesem Mac passt, und AMD Redstone, wo wir es empfehlen und es damit geht."""
-    wunsch = profile.anwenden(profile.empfehlung(lage.geraet)[0], o.STANDARD)
+    wunsch = profile.anwenden(profile.fuer(lage)[0], dict(o.STANDARD, aspect=popups.gewaehltes_format(lage.orte)))
+    wunsch.update(f10.tempo(lage.orte))
     return dict(wunsch, frame_generation='redstone') if lage.redstone_empfohlen(o.angepasst(wunsch, lage)[0]) else wunsch
 
 
 def auswahl_lesen(lage, klar=()):
     """Die zuletzt gewünschte Einstellung, beim ersten Mal die erste Wahl. `klar`: was jemand gerade selbst verlangt. Was dieser Mac gar nicht zeigt, zählt
     nicht: Die Datei kann von einem anderen kommen."""
-    lage.log_gewaehlt, lage.bilder_gewaehlt, lage.hdr_gewaehlt = 'log' in klar, 'frame_generation' in klar, 'hdr' in klar
+    lage.log_gewaehlt, lage.bilder_gewaehlt, lage.hdr_gewaehlt, lage.format_gewaehlt = (n in klar for n in ('log', 'frame_generation', 'hdr', 'aspect'))
     try:
-        gemerkt = o.gemerkt(json.loads((lage.orte.ordner/'auswahl.json').read_text(encoding='utf-8')))
+        gemerkt = dict(dict(f10.tempo(lage.orte), aspect=popups.gewaehltes_format(lage.orte)), **o.gemerkt(json.loads((lage.orte.ordner/'auswahl.json').read_text(encoding='utf-8'))))
         wunsch = o.fertig({n: w for n, w in gemerkt.items() if o.gibt_es(n, lage.familie)})
     except (OSError, ValueError, TypeError, AttributeError):
         return erste_wahl(lage)
@@ -85,6 +92,8 @@ def auswahl_merken(lage, wunsch):
         popups.gefragt(lage.orte).touch()
     if wunsch['frame_generation'] == 'redstone':
         popups.redstone_gezeigt(lage.orte).touch()
+    if lage.format_gewaehlt or popups.gewaehltes_format(lage.orte) != wunsch['aspect']:         # auch wenn ein anderes Fenster es umstellt (karte_voll.leichter)
+        umstieg.steht(popups.format_gefragt(lage.orte), wunsch['aspect'])
     return wunsch
 
 
@@ -118,14 +127,16 @@ def kopf(lage, wunsch, wahl):
 
 
 def tabelle(wahl, lage):
-    for x in (x for x in o.OPTIONEN if o.gilt(x.id, wahl) and o.gibt_es(x.id, lage.familie)):
+    for x in (x for x in o.OPTIONEN if o.gilt(x.id, wahl) and lage.bietet(x.id, wahl)):
         wort = o.marke(x.id, wahl[x.id], wahl, lage)
         grau = {}
         for w in x.werte:
+            if x.id == 'aspect' and w.id not in (o.NORMAL, *lage.bildformate()):         # kann das Programm nur eines davon, gibt es das andere hier nicht
+                continue
             grund = o.sperre(x.id, w.id, wahl, lage)
             if grund and w.id != wahl[x.id]:
-                grau.setdefault(grund, []).append(w.name)
-        sagen('  %-20s %-24s %s' % (x.titel, o.zeigen(x.id, wahl[x.id]), wort))
+                grau.setdefault(grund, []).append(o.zeigen(x.id, w.id, wahl))
+        sagen('  %-20s %-24s %s' % (x.titel, o.zeigen(x.id, wahl[x.id], wahl), wort))
         for grund, namen in grau.items():
             sagen('  %-20s   not here · %s: %s' % ('', ', '.join(namen), grund))
     sagen('  %-20s %-24s' % ('Hang protection', 'not in Original' if wahl['version'] == 'original' else 'always on'))
@@ -135,7 +146,7 @@ def zeigen(args):
     lage = Lage.lesen(args.pfade, frisch=True)
     wunsch, wahl, saetze = wuenschen(args, lage)
     kopf(lage, wunsch, wahl)
-    sagen(profile.empfehlung(lage.geraet, lage.notizen)[1]+'\n')
+    sagen(profile.fuer(lage, wahl)[1]+'\n')
     tabelle(wahl, lage)
     for satz in saetze+[x for x in [wahl['version'] != 'original' and f10.satz(lage.orte), lage.ungeprueft(), lage.start_fehlt(wahl)] if x]:
         sagen('\n'+satz)
@@ -223,30 +234,159 @@ def umgebung_zeigen(args):
 
 def lage_zeigen(args):
     """Alles, was die App auf einen Blick braucht, als eine JSON-Zeile. Mit --popup hat jemand auf eines der Fenster aus kern/popups.py geantwortet."""
-    from kern import fenster, lauf, tasten
+    from kern import fenster, lauf, tasten, wechsel
     sys.path.insert(0, str(UPDATE.parent))
     import update
-    lage, knopf = Lage.lesen(args.pfade), popups.STELLT_EIN.get((args.popup, args.button), {})
+    lage, knopf = Lage.lesen(args.pfade), popups.stellt_ein(args.popup, args.button)
     klar = dict(json.loads(args.choice or '{}'), **knopf)
+    bisher = auswahl_lesen(lage) if knopf and args.popup.startswith(popups.BESSER) else None
     vorher = auswahl_lesen(lage, klar)
+    if (args.popup or '').startswith(karte_voll.VOLL):
+        karte_voll.merken(lage.orte, args.popup)
+        if args.button == 'use':
+            knopf = karte_voll.leichter(o.angepasst(vorher, lage)[0])
+            klar.update(knopf)
     wunsch = o.mitziehen(o.fertig(klar, vorher), klar, lage, vorher)
+    if bisher:
+        wunsch = popups.bilder_bleiben(lage, bisher, wunsch)
     if args.profile:
         wunsch = profile.anwenden(args.profile, wunsch)
-    if knopf or args.save and (args.choice or args.profile):
+    neu = args.popup == popups.BILDWAHL and not (lage.orte.ordner/'auswahl.json').exists()          # dann merkt sich nur das Fenster das Format (popups.gewaehltes_format)
+    if knopf and not neu or args.save and (args.choice or args.profile):
         wunsch = auswahl_merken(lage, wunsch)
+        popups.selbst_gewaehlt(lage, vorher, wunsch)
         if klar.get('controller') == 'keyboard':        # im Fenster ausgewaehlt: Es zeigt die Tasten in diesem Augenblick. Ein Profilwechsel zeigt nichts
             tasten.gezeigt(lage.orte).touch()
+    # Laesst sich eine Antwort nicht merken (Platte voll, Ordner nur lesbar), kommt das Fenster beim naechsten Oeffnen noch einmal, und mehr geschieht nicht
     if args.popup == 'm5_shaders':
-        popups.gefragt(lage.orte).touch()
+        umstieg.steht(popups.gefragt(lage.orte))
     if args.popup == 'redstone':        # bei beiden Knoepfen: Danach steht er noch unter der Option
-        popups.redstone_gezeigt(lage.orte).touch()
+        umstieg.steht(popups.redstone_gezeigt(lage.orte))
+        if profile.mit_fsr4(lage)[0]:
+            popups.bessere_merken(lage.orte, popups.BESSER_FSR4)        # auch dieses bot FSR 4 an
+    if (args.popup or '').startswith(popups.STATT):
+        popups.dazu_merken(popups.statt_gesagt(lage.orte), args.popup)
+        umstieg.steht(popups.redstone_gezeigt(lage.orte))          # wer es gewaehlt hat, kennt es
+    if args.popup:
+        popups.heute_merken(lage.orte, args.popup)
+    if neu and knopf:
+        popups.format_gefragt(lage.orte).write_text(knopf['aspect'], encoding='utf-8')          # eine Wahl, die sich nicht merken laesst, ist ein Fehler, genau wie in auswahl_merken
+    elif args.popup == popups.BILDWAHL and not knopf:       # auch wer es wegklickt: Dann bleibt 16:9, und niemand fragt noch einmal
+        umstieg.steht(popups.format_gefragt(lage.orte))
     if (args.popup or '').startswith(popups.NATIVE):        # auch hier: Solange es Pflicht ist, steht es danach beim grossen Knopf
         popups.native_merken(lage.orte, args.popup)
+    if (args.popup or '').startswith(popups.BESSER):
+        popups.bessere_merken(lage.orte, args.popup)
+    if (args.popup or '').startswith(popups.LANG):
+        popups.lang_merken(lage.orte, args.popup)
+    if args.popup == popups.AUSSETZER:
+        popups.ohne_strahlen_merken(lage.orte)
     lauf.aufraeumen(lage.orte)          # Logs, deren 72 Stunden um sind
     if args.popup == 'update':          # auch bei "Update now": Bricht es ab, soll das Fenster nicht gleich wieder dastehen
         update.spaeter(lage.orte)
-    json_zeile(fenster.aufbauen(lage, wunsch, update.stand(lage.orte), update.wartet(lage.orte)))
+    if args.popup in (popups.NEU, popups.ALT) or wechsel.erledigt(lage.orte) or wechsel.gewechselt(lage.orte) and update.verlassen(lage.orte):      # was "Go back" macht, sagte schon das Fenster davor
+        wechsel.gelesen(lage.orte)
+    verlor = tasten_stellen(lage, o.angepasst(wunsch, lage)[0], args.key, args.keys_reset)
+    for x in args.f10 or ():
+        f10.waehlen(lage.orte, *x.partition('=')[::2])
+    controller_stellen(lage, o.angepasst(wunsch, lage)[0], args.pad, args.pad_reset)
+    z, wer = fenster.aufbauen(lage, wunsch, update.stand(lage.orte), update.wartet(lage.orte)), wechsel.steht_an(lage.orte)
+    z['keys']['change']['told'] = verlor
+    gleich = bool(wer) and not wechsel.dauert(lage.orte)
+    if gleich:          # Ein altes Fenster fragt, und das neue liegt schon da. Der Tausch wartet, bis nichts offen ist, und was es zu sagen gibt, sagt dann das neue
+        z['popups'] = []
+    elif not z['running'] and not z['blocked']:
+        alt = wechsel.bleibt_alt(lage.orte, gleich)
+        if alt == 'disk' and z['updates']['unfinished']:        # jemand hat das Update angehalten, bevor es gebaut war. "Update" macht das noch
+            alt = ''
+        z['popups'] = [popups.altes_fenster(alt)]*bool(alt)+[popups.neu_da(lage, update.gebracht(lage.orte), z['updates']['unfinished']) for _ in range(wechsel.gewechselt(lage.orte))]+z['popups']
+    if args.popup:      # nicht gleich nach der Antwort auf ein anderes: Es kommt, wenn die App das naechste Mal fragt
+        z['popups'] = [f for f in z['popups'] if not f['id'].startswith(popups.NACH_DEN_ANDEREN)]
+    json_zeile(z)
+    if wer:
+        wechsel.anstossen(HIER/'starter.py', args.pfade, wer)
     return 0
+
+
+def tasten_stellen(lage, wahl, neu, zurueck):
+    """`neu`: ['HANDLUNG=TASTE,TASTE', ...], alles in einem Zug. `zurueck`: eine Handlung wie ab Werk, '' = alle, None = nichts davon. Zurück kommt der Satz, welche andere Handlung
+    dabei eine Taste verlor."""
+    from kern import tasten
+    if not neu and zurueck is None:
+        return ''
+    grund = tasten.gesperrt(lage, wahl)
+    if grund:
+        raise ValueError(grund)
+    if zurueck is not None:
+        return tasten.zuruecksetzen(lage.orte, zurueck)
+    return tasten.umstellen(lage.orte, {a: [t for t in w.split(',') if t] for a, _, w in (x.partition('=') for x in neu)})
+
+
+def tasten_zeigen(args):
+    from kern import tasten
+    if args.what == 'names':
+        sagen('Letters and signs are called after their place on an American keyboard, whatever yours says there.')
+        sagen(', '.join(n for n in tasten.NAMEN if n not in tasten.FEST))
+        return 0
+    lage = Lage.lesen(args.pfade)
+    wahl = o.angepasst(auswahl_lesen(lage), lage)[0]
+    satz = tasten_stellen(lage, wahl, ['%s=%s' % (args.action or '', ','.join(args.keys))], None) if args.what == 'set' else tasten_stellen(lage, wahl, None, args.action or '') if args.what == 'reset' else ''
+    blatt = tasten.anzeige(lage.orte, tasten.gesperrt(lage, wahl), tasten.einblendungen(lage))['change']
+    for zeile in tasten.tabelle(tasten.lesen(lage.orte)[0]):
+        sagen(zeile)
+    sagen('\n'+(blatt['blocked'] or blatt['note']))
+    if blatt['own']:
+        sagen('With * you have changed it. ./Start.command keys reset takes everything back.')
+    if satz:
+        sagen(satz)
+    return 0
+
+
+def controller_stellen(lage, wahl, neu, zurueck):
+    """`neu`: ['ART.SCHLUESSEL=WERT', ...], alles in einem Zug. `zurueck`: eine Art wie ab Werk, '' = alle, None = nichts davon."""
+    from kern import controller
+    if not neu and zurueck is None:
+        return
+    grund = controller.gesperrt(lage, wahl)
+    if grund:
+        raise ValueError(grund)
+    controller.umstellen(lage.orte, neu or (), zurueck)
+
+
+def controller_zeigen(args):
+    from kern import controller
+    lage = Lage.lesen(args.pfade)
+    wahl = o.angepasst(auswahl_lesen(lage), lage)[0]
+    art = (args.name or '').partition('.')[0]
+    if args.what == 'set':
+        if not args.name or args.value is None:
+            raise ValueError('Say what: ./Start.command controller set dualsense.R1 RT')
+        controller_stellen(lage, wahl, ['%s=%s' % (args.name, args.value)], None)
+    elif args.what == 'reset' and '.' in (args.name or ''):         # nur dieser eine Knopf
+        controller_stellen(lage, wahl, ['%s=%s' % (args.name, controller.ZURUECK)], None)
+    elif args.what == 'reset':
+        controller_stellen(lage, wahl, None, art)
+    elif art and art not in controller.ARTEN:
+        raise ValueError('There is no kind of controller "%s". It is %s.' % (art, ', '.join(controller.ARTEN)))
+    stand, blatt = controller.lesen(lage.orte)[0], controller.anzeige(lage, wahl)
+    for a in [art] if art else list(stand) or ['dualsense']:
+        for zeile in controller.tabelle(stand, a):
+            sagen(zeile)
+        for wo, text in (('foot', 'on foot'), ('car', 'in a car')):
+            weg = blatt['kinds'][a]['missing'][wo]
+            if weg:
+                sagen('  No button does this %s now: %s' % (text, ', '.join(blatt['actions'][w][wo] for w in weg)))
+        sagen()
+    sagen(blatt['blocked'] or blatt['note'])
+    if stand:
+        sagen('With * you have changed it. ./Start.command controller reset takes everything back.')
+    return 0
+
+
+def fenster_tauschen(args):
+    """Ruft nur lage_zeigen auf, siehe kern/wechsel.py"""
+    from kern import wechsel
+    return 0 if wechsel.tauschen(Orte.lesen(args.pfade), args.pid, args.since) else 1
 
 
 def eingerichtet(args):
@@ -321,11 +461,11 @@ def versuch_waehlen(args):
     if args.value:
         sagen('This counts from the next start of the game.')
         return 0
-    sagen('\nIf the graphics chip drops out now and then, you can try one of these until the next update. Nobody knows yet whether it helps.')
+    sagen('\nIf the graphics chip drops out now and then, or a dark room suddenly turns bright red on an M5, you can try one of these until the next update. Nobody knows yet whether it helps.')
     for name, (schalter, was, kosten) in umgebung.VERSUCHE.items():
-        nur = ' Only for %s.' % umgebung.NUR_FUER[name][1] if name in umgebung.NUR_FUER else ''
-        sagen('  ./Start.command trial %-11s %s.%s %s. (%s)' % (name, was[0].upper()+was[1:], nur, 'On an M5 Pro it costs '+kosten if kosten else 'Nobody has measured what it costs',
-                                                                umgebung.versuch_namen(schalter, ' ')))
+        wer = umgebung.NUR_FUER.get(name, ((), ''))[1]          # auch '': Dann ist er fuer jeden Chip, nur muss die Fassung es koennen
+        dafuer = 'Nobody has measured what it costs' if kosten is None else kosten if kosten.startswith('On ') else 'On an M5 Pro it costs '+kosten
+        sagen('  ./Start.command trial %-11s %s.%s %s. (%s)' % (name, was[0].upper()+was[1:], ' Only for %s.' % wer if wer else '', dafuer, umgebung.versuch_namen(schalter, ' ')))
     return 0
 
 
@@ -335,7 +475,8 @@ def shader(args):
     if args.what == 'status':
         z = werkstatt.stand(orte)
         if args.json:
-            json_zeile(dict(z, popups=popups.native(orte, z)))
+            from kern import wechsel
+            json_zeile(dict(z, popups=popups.native(orte, z) if z['must'] and not (wechsel.steht_an(orte) and not wechsel.dauert(orte, False)) else []))      # das alte Fenster ist gleich weg, das neue fragt
         else:
             sagen(z['text'] or '%d of %d ready for this graphics chip' % (z['ready'], z['total']))
             if z['why']:
@@ -421,7 +562,9 @@ def logs(args):
         if p is None:
             raise ValueError('There is no such session log.')
         if args.what == 'report':
-            z = bericht.machen(p, orte, args.scene or '', args.text or '')
+            z, frage = bericht.machen(p, orte, args.scene or '', args.text or ''), popups.lange_sitzung(orte)
+            if frage and frage['log'] == p.name:        # wer diese Sitzung schon von sich aus teilt, wird nicht mehr danach gefragt
+                popups.lang_merken(orte, frage['id'])
             json_zeile(z) if args.json else sagen('%s\nBoth links open a page in your browser, filled in with this text. Only you can send it there, and then everyone can read it.\n\n'
                                                   'To HybridMac%s:\n%s\n\nTo MetalWatch, which compares how fast such projects run (tick the two boxes at the end):\n%s' % (
                                                       z['text'], ' (please drag the log file into it: %s)' % p if z['attach'] else '', z['issue'], z['link']))
@@ -455,7 +598,16 @@ def einrichten(args):
               dict(os.environ, **({'WINMAC_HYBRID_PFADE': str(Path(args.pfade).absolute())} if args.pfade else {})))
 
 
-def parser():
+def in_hilfe(x):
+    """Das Bildformat nennt die Hilfe erst, wenn das Programm auf diesem Mac es kann. Ohne eines, oder wenn pfade.json nicht zu lesen ist, sagt sie davon nichts."""
+    try:
+        return x.id != 'aspect' or bool(Orte.lesen().hybrid.bildformate([w.id for w in x.werte if w.id != o.NORMAL]))
+    except (OSError, ValueError):
+        return False
+
+
+def parser(hilfe=False):
+    """`hilfe`: Jemand liest sie gleich. Nur dann lohnt der Blick in das Programm (in_hilfe)"""
     p = argparse.ArgumentParser(prog='starter.py', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--pfade', metavar='FILE', help='another pfade.json (otherwise ~/Library/Application Support/WinMac-Hybrid)')
     u = p.add_subparsers(dest='tun', metavar='COMMAND')
@@ -463,7 +615,7 @@ def parser():
     wahl.add_argument('--profile', type=profile.heutige, choices=list(profile.PROFILE), help='; '.join('%s = %s' % (k, v['name']) for k, v in profile.PROFILE.items()))
     for x in o.OPTIONEN:
         art = '|'.join([w.id for w in x.werte]+(['%g to %g' % (x.regler.von, x.regler.bis)] if x.regler else []))
-        wahl.add_argument('--'+x.id.replace('_', '-'), dest=x.id, metavar='VALUE', help='%s: %s' % (x.titel, art.replace('%', '%%')))
+        wahl.add_argument('--'+x.id.replace('_', '-'), dest=x.id, metavar='VALUE', help='%s: %s' % (x.titel, art.replace('%', '%%')) if not hilfe or in_hilfe(x) else argparse.SUPPRESS)
     for name, tun, hilfe, zweit in (('show', zeigen, 'this Mac and your settings', []), ('check', pruefen, 'check, start nothing', []),
                                     ('start', starten, 'start the game', []), ('env', umgebung_zeigen, 'only print the switches', ['umgebung'])):
         q = u.add_parser(name, parents=[wahl], help=hilfe, description=hilfe, aliases=zweit)
@@ -488,10 +640,29 @@ def parser():
     q.add_argument('--save', action='store_true')
     q.add_argument('--popup', metavar='ID')
     q.add_argument('--button', metavar='ID')
+    q.add_argument('--key', metavar='ACTION=KEY,KEY', action='append')
+    q.add_argument('--keys-reset', metavar='ACTION', nargs='?', const='')
+    q.add_argument('--f10', metavar='NAME=VALUE', action='append')
+    q.add_argument('--pad', metavar='KIND.KEY=VALUE', action='append')
+    q.add_argument('--pad-reset', metavar='KIND', nargs='?', const='')
     q.set_defaults(los=lage_zeigen)
+    q = u.add_parser('renew')
+    q.add_argument('pid', type=int)
+    q.add_argument('since')
+    q.set_defaults(los=fenster_tauschen)
     q = u.add_parser('game', help='show or choose your copy of the game')
     q.add_argument('path', nargs='?')
     q.set_defaults(los=spiel_waehlen)
+    q = u.add_parser('keys', help='which key does what, and put an action on other keys: set ACTION KEY ..., reset ACTION, reset, names')
+    q.add_argument('what', choices=('show', 'set', 'reset', 'names'), nargs='?', default='show')
+    q.add_argument('action', nargs='?', help='for example foot.jump')
+    q.add_argument('keys', nargs='*', metavar='KEY', help='for example Mouse4 Space')
+    q.set_defaults(los=tasten_zeigen)
+    q = u.add_parser('controller', help='what each button of your controller does, and let it do something else: set dualsense.R1 RT, reset, reset dualsense, show xbox')
+    q.add_argument('what', choices=('show', 'set', 'reset'), nargs='?', default='show')
+    q.add_argument('name', nargs='?', metavar='KIND.BUTTON', help='for example dualsense.R1, dualsense.car.South, xbox.vibration')
+    q.add_argument('value', nargs='?', help='for example RT, none, factory, 80')
+    q.set_defaults(los=controller_zeigen)
     q = u.add_parser('alias', help='no longer changes anything, and says why')
     q.add_argument('value', choices=(*umgebung.ALIAS, 'auto'), nargs='?')
     q.set_defaults(los=alias_sagen)
@@ -549,7 +720,7 @@ def main(argv):
         import update
         if update.weiter():
             os.execv(sys.executable, [sys.executable, '-I', '-B', '-S', '-u', str(HIER/'starter.py'), *argv])
-    p = parser()
+    p = parser(bool({'-h', '--help'} & set(argv)))
     args = p.parse_args(argv)
     if not args.tun:
         args = p.parse_args([*argv, 'show'])

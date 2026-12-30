@@ -41,6 +41,7 @@ pub mod masked;
 mod names;
 pub mod probe_guard;
 pub mod resolution;
+pub mod shape;
 pub mod stream_budget;
 pub mod time_step;
 pub mod wide;

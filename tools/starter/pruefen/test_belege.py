@@ -168,7 +168,7 @@ class Belege(unittest.TestCase):
         """Beide Wege der Bruecke sagen es, wenn sie den Hochrechner anlegen, und mit den Worten, die der Starter nach dem Spiel sucht."""
         text = (REPO/'tools/macos/metal-bridge.sh').read_text(encoding='utf-8')
         anlegen = len(re.findall(r'\[md newTemporalScalerWithDevice:device\]', text))
-        self.assertEqual([len(re.findall(x, text)) for x in (r'mfx_temporal = mfx_refused\(&want\) \? nil : \[md new', r'say_mfx_temporal\(auto_exp, dyn_res\);', r'else mfx_refuse\(&want\);')], [anlegen]*3)
+        self.assertEqual([len(re.findall(x, text)) for x in (r'mfx_temporal = mfx_refused\(&want\) \? nil : \[md new|if \(!mfx_refused\(&want\)\) \{\n', r'say_mfx_temporal\(auto_exp, dyn_res\);', r'else mfx_refuse\(&want\);')], [anlegen]*3)
         with tempfile.TemporaryDirectory() as d:
             p = Path(d)/'Spiel.log'
             p.write_text(re.search(r'"(winmac_metal: MetalFX temporal scaler created .*?) \(cfmt', text)[1].replace('%lu', '1280')+'\n')
@@ -283,11 +283,11 @@ class Belege(unittest.TestCase):
 
     def test_kleine_pruefungen_der_bruecke(self):
         """Mausrad, Fokus und Tasten nach dem Zurueckkommen, die Abstaende der Zwischenbilder und wann Anti-lag das Spiel weiterrechnen laesst, was nach einem Fehler der Karte gilt und im
-        Protokoll steht, die Rechnung fuer HDR, wohin unsere Kerne fuer das Netz von FSR 4 und seine schnelleren Schritte kommen, die Bewegung der Wolken, wann die Karte geweckt wird, wann ein
-        Auftrag zu ihr geht, was das Warten auf M3 und M4 kostet, was gilt, wenn der Chip eine Groesse nicht hochrechnet, und was nach einem verlorenen Auftrag, die Arten, Strahlen zu
-        verfolgen, der Zaehler der Bildrate, wie AMDs Zwischenbilder aus ihrem Ordner gelesen werden, dass fertige Shader in ihren Dateien bleiben und worauf die
-        eigenen Befehle der Bruecke warten, ohne Fenster, Zeiger und Karte"""
-        for name in ('mouse-events', 'fg-spacing', 'gpu-error', 'hang-log', 'hdr-math', 'net-ways', 'wide-post', 'wake', 'handoff-gate', 'drain-cost', 'scaler-refused', 'ray-start', 'lost-block', 'new-queue', 'old-queue', 'fps-counter', 'redstone-net', 'fg-pacing', 'anti-lag', 'cloud-motion', 'shader-file', 'old-gaps', 'build-order'):
+        Protokoll steht, die Rechnung fuer HDR, wohin unsere Kerne fuer das Netz von FSR 4 und seine schnelleren Schritte kommen, die Bewegung der Wolken, was MetalFX in Bewegung nachgeschaerft bekommt, welche Belichtung ihm gesagt wird, was es von Regentropfen erfaehrt und auf welcher Schlange es rechnet, wann die Karte geweckt wird, wann ein
+        Auftrag zu ihr geht, was das Warten auf M3 und M4 kostet, dass Unsinn als Gruppenzahl nicht zu ihr kommt und dafuer nichts kuerzer wartet, was gilt, wenn der Chip eine Groesse nicht hochrechnet, und was nach einem verlorenen Auftrag, die Arten, Strahlen zu
+        verfolgen, der Zaehler der Bildrate, wie AMDs Zwischenbilder aus ihrem Ordner gelesen werden, dass fertige Shader in ihren Dateien bleiben, worauf die
+        eigenen Befehle der Bruecke warten und wem der Speicher gehoert, ohne Fenster, Zeiger und Karte"""
+        for name in ('mouse-events', 'photo', 'fg-spacing', 'gpu-error', 'hang-log', 'hdr-math', 'net-ways', 'wide-post', 'wake', 'handoff-gate', 'drain-cost', 'group-check', 'group-check-order', 'scaler-refused', 'ray-start', 'lost-block', 'new-queue', 'old-queue', 'fps-counter', 'redstone-net', 'fg-pacing', 'anti-lag', 'cloud-motion', 'mfx-motion', 'mfx-exposure', 'mfx-drops', 'mfx-direct', 'shader-file', 'old-gaps', 'build-order', 'memory-posts'):
             r = sp.run(['/bin/sh', REPO/('tools/macos/tests/%s.sh' % name)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, name+': '+r.stdout+r.stderr)
 
@@ -319,7 +319,8 @@ class Texte(unittest.TestCase):
     def test_jeder_genannte_knopf_heisst_so(self):
         """Was jemand anklicken soll, steht genau so im Fenster oder gehoert zu macOS. Und Start.command fragt nicht, was es tun soll"""
         fenster = [z for z in lesen('tools/starter/app', endung='.swift').splitlines() if re.search(r'\b(?:Button|GuideButton|Menu|Link)\(', z)]
-        knoepfe = {n for z in fenster for n in re.findall(r'"([^"\\]+)"', z)} | set(re.findall(r"title='([^']+)'", lesen('tools/starter/kern', endung='lage.py')))
+        knoepfe = {n for z in fenster for n in re.findall(r'"([^"\\]+)"', z)} | set(re.findall(r"title='([^']+)'", lesen('tools/starter/kern', endung='lage.py'))) | \
+            set(re.findall(r"\bknopf\('\w+', '([^']+)'", lesen('tools/starter/kern', endung='popups.py')))           # auch die Knoepfe der kleinen Fenster davor
         self.assertLessEqual({'Run Setup', 'Make native', 'Start game', 'Choose game…', 'Private folder…', 'Choose FSR 4 folder…'}, knoepfe)
         macos = {'Done', 'Open Anyway', 'Install', 'Agree'}
         falsch, gut = [], 0

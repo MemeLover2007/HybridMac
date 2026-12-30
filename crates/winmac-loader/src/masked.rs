@@ -202,7 +202,7 @@ pub(crate) mod tests {
                 virtual_size: len,
                 file_offset: 0,
                 file_size: len,
-                characteristics: section_flags::MEM_EXECUTE,
+                characteristics: section_flags::MEM_EXECUTE | section_flags::MEM_READ,
             }],
             imports: Vec::new(),
             delay_imports: Vec::new(),

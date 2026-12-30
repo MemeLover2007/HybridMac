@@ -176,6 +176,8 @@ pub(crate) struct Segment {
     rect_expands: Vec<RectExpand>,
     /// Unwrapped buffer-to-texture staging uploads populated before submission.
     buffer_uploads: Vec<BufferUpload>,
+    /// mac (`crate::vignette`): the colours of its copies of constants, put in before submission.
+    vignettes: Vec<crate::vignette::Colour>,
     /// Unwrapped texture-to-buffer staging downloads copied back on completion.
     buffer_downloads: Vec<BufferDownload>,
     /// `WINMAC_TEXTURE_BACK` GPU->CPU texture copy-backs tiled into title memory on completion.
@@ -216,8 +218,8 @@ impl Segment {
     }
 
     /// Expands any recorded rectangle-list input-layout vertex buffers and fills
-    /// any unwrapped buffer-to-texture staging uploads from live title memory
-    /// before submission.
+    /// any unwrapped buffer-to-texture staging uploads (and the colours of
+    /// [`crate::vignette`]) from live title memory before submission.
     pub(crate) fn expand_rects(&self) {
         // `WINMAC_METAL_RT`: the segment's structure builds are on their way to the GPU from here.
         crate::metal::rt::handed_over(&self.structures);
@@ -241,6 +243,9 @@ impl Segment {
             // SAFETY: `dst_ptr` points to a shared Metal buffer of at least `u.len` bytes.
             let dst = unsafe { std::slice::from_raw_parts_mut(u.dst_ptr, u.len) };
             let _ = crate::host::read_into(u.src_va as *const u8, dst);
+        }
+        for v in &self.vignettes {
+            v.fill();
         }
     }
 
@@ -499,6 +504,8 @@ pub(crate) struct Recording {
     heaps: [usize; 2],
     /// Cached `(start, end, step, twin)` for bound `[view, sampler]` heaps.
     heap_spans: [Option<(u64, u64, u64, &'static crate::descriptor::metal::MetalHeap)>; 2],
+    /// mac (`crate::vignette`): what is put back into the title's table when the open pass ends. With no pass open there is none.
+    lent: Option<crate::vignette::Back>,
     /// Reusable scratch buffers for `arguments_into` (avoiding per-draw/dispatch Vec allocs).
     arg_buf: Vec<u8>,
     // Cleared for each user-data block. Retain only the allocation across recordings.
@@ -1268,6 +1275,15 @@ impl Recording {
             if std::mem::take(&mut self.locks_alone) {
                 self.current.stream.barrier();
             }
+            self.put_back();
+        }
+    }
+
+    /// mac (`crate::vignette`): what was lent for a draw of the pass that has just ended, or could not begin, is put back.
+    #[inline]
+    fn put_back(&mut self) {
+        if let Some(lent) = self.lent.take() {
+            lent.record(&mut self.current.stream);
         }
     }
 
@@ -3128,7 +3144,12 @@ impl Recording {
         if self.pass_mesh.is_some_and(|open| open != mesh) && mesh_passes() {
             self.part_pass();
         }
+        // (Right ahead of the pass: whatever ends one ahead of it would put back what this lends.)
+        if crate::vignette::wanted() && crate::pipeline::screen_part(self.pipeline as This) == crate::screen_effects::Part::Corners {
+            self.vignette();
+        }
         if !self.pass() {
+            self.put_back();
             self.stage_args = stages;
             return None;
         }
@@ -3807,6 +3828,9 @@ extern "system" fn draw(this: This, vertices: u32, instances: u32, first: u32, f
         if local {
             r.draws += 1;
         }
+        if r.effect_left_out() {
+            return;
+        }
         if r.topology == RECTANGLE_LIST
             && let Some(p) = crate::pipeline::metal_pipeline(r.pipeline as This)
         {
@@ -3852,6 +3876,9 @@ extern "system" fn draw_indexed(this: This, indices: u32, instances: u32, first:
     with(this, |r| {
         if local {
             r.draws += 1;
+        }
+        if r.effect_left_out() {
+            return;
         }
         if r.topology == RECTANGLE_LIST
             && crate::pipeline::metal_pipeline(r.pipeline as This).is_some_and(|p| p.rect_direct_vs)
@@ -3905,6 +3932,9 @@ extern "system" fn dispatch_mesh(this: This, x: u32, y: u32, z: u32) {
     with(this, |r| {
         if local {
             r.draws += 1;
+        }
+        if r.effect_left_out() {
+            return;
         }
         if let Some(p) = r.bind_draw().filter(|p| p.mesh) {
             let emit = |s: &mut crate::metal::Stream| s.draw_mesh([x, y, z], p.threads);
@@ -4169,7 +4199,7 @@ fn dispatch_with(this: This, asked: [u32; 3], flags: u32) {
         if local {
             r.dispatches += 1;
         }
-        if held_back(r.pipeline as This) {
+        if held_back(r.pipeline as This) || r.effect_not_run() {
             return;
         }
         let (mut form, mut groups, mut threads) = (None, asked, [0; 3]);
@@ -4255,6 +4285,7 @@ fn dispatch_with(this: This, asked: [u32; 3], flags: u32) {
         }
         r.last_compute = crate::pipeline::metal::called(r.last_compute, now, wait);
         let called = [p.threads[0], p.threads[1], p.threads[2] | any_memory(p)];
+        let whole = r.air_whole();
         if p.ordered_cs {
             // Ordered work must stay outside the optionally sorted early-compute epoch.
             r.current.stream.dispatch(p.handle, called, heaps, &args, groups);
@@ -4291,6 +4322,9 @@ fn dispatch_with(this: This, asked: [u32; 3], flags: u32) {
         r.current.stream.fix_bytes(&arg_fixes);
         if p.ordered_cs {
             r.current.stream.barrier();
+        }
+        if let Some(back) = whole {
+            back.record(&mut r.current.stream);
         }
         if crate::mac_switches::drain_scope_diag() {
             r.drain_scope_state = 3;
@@ -5642,9 +5676,15 @@ extern "system" fn clear_rtv(this: This, handle: u64, color: *const [f32; 4], co
     let colour = if color.is_null() { [0.0; 4] } else { unsafe { *color } };
     // SAFETY: `count` rects when non-null.
     let rects = if count > 0 && !rects.is_null() { unsafe { std::slice::from_raw_parts(rects, count as usize) } } else { &[] };
-    with_state(this, |r| {
+    with_state(this, |r| r.clear_target(&record, colour, rects));
+}
+
+impl Recording {
+    /// Clears what `record` shows: all of it, or only `rects`.
+    fn clear_target(&mut self, record: &RtvRecord, colour: [f32; 4], rects: &[super::Rect]) {
+        let r = self;
         r.end_pass();
-        if let Some((a, t, size, slice_count, view_format)) = attachment(&record, false) {
+        if let Some((a, t, size, slice_count, view_format)) = attachment(record, false) {
             let full_clear = rects.is_empty()
                 || (rects.len() == 1
                     && rects[0].left <= 0
@@ -5747,7 +5787,151 @@ extern "system" fn clear_rtv(this: This, handle: u64, color: *const [f32; 4], co
                 sval: 0,
             });
         }
-    });
+    }
+
+    /// Whether the draw about to be recorded is left out: it belongs to an effect the player does not want
+    /// ([`crate::screen_effects`]). What it draws into is empty then, or stays as it is.
+    #[inline]
+    fn effect_left_out(&mut self) -> bool {
+        use crate::screen_effects::{Instead, instead, off};
+        let off = off();
+        if off == 0 {
+            return false;
+        }
+        match instead(crate::pipeline::screen_part(self.pipeline as This), off) {
+            Instead::Draw => return false,
+            Instead::Nothing => {}
+            // (These programs write the first target only.)
+            Instead::Empty => {
+                if let Some(&Some(record)) = self.colors.first() {
+                    self.clear_target(&record, [0.0; 4], &[]);
+                }
+            }
+        }
+        true
+    }
+
+    /// [`Recording::effect_left_out`] for a dispatch: the picture it would write is empty then. A program that writes more than
+    /// one, or one that cannot be cleared, runs as always.
+    #[inline]
+    fn effect_not_run(&mut self) -> bool {
+        use crate::screen_effects::{Instead, instead, off};
+        use winmac_shader::native::ResourceType;
+        let off = off();
+        if off == 0 || instead(crate::pipeline::screen_part(self.pipeline as This), off) != Instead::Empty {
+            return false;
+        }
+        let Some(p) = crate::pipeline::metal_pipeline(self.pipeline as This).filter(|p| p.compute) else { return false };
+        let Some(translated) = p.stages.first().and_then(|(shader, _)| shader.translated()) else { return false };
+        let mut written = translated.used.iter().filter(|u| u.kind == ResourceType::Uav);
+        let (Some(u), None) = (written.next(), written.next()) else { return false };
+        let Some(&Root::Table(table)) = self.roots[1].get(usize::from(u.slot)).filter(|_| u.root == RootType::Table) else {
+            return false;
+        };
+        let Some(view) = crate::descriptor::view(table + u64::from(u.table_offset_dwords) * 4) else { return false };
+        self.clear_view(&view, [0; 4], true, &[])
+    }
+
+    /// Right before the pass of a draw is opened, or goes on, whose program makes the corners of the picture darker: it finds less of that in
+    /// its constants ([`crate::vignette`]), until that pass ends ([`Recording::put_back`]).
+    #[cold]
+    #[inline(never)]
+    fn vignette(&mut self) {
+        use crate::descriptor::View;
+        use crate::vignette::{BLOCK, TABLE, less, look_after, said, whole};
+        let Some(m) = crate::metal::metal() else { return };
+        if whole() {
+            return look_after(m.errors());
+        }
+        let found = || {
+            let (start, end, step, heap) = self.heap_spans[0]?;
+            let &Root::Table(table) = self.roots[0].get(TABLE)? else { return None };
+            let at = table + u64::from(BLOCK) * 4;
+            let slot = (start..end).contains(&at).then_some(((at - start) / step) as u32)?;
+            let view = crate::descriptor::view(at)?;
+            let (block, len) = match &*view {
+                &View::Constant(address, size) => (address, u64::from(size)),
+                view => crate::descriptor::host::buffer_range(view)?,
+            };
+            (block != 0).then_some((heap, slot, block, len))
+        };
+        let Some((heap, slot, block, len)) = found() else { return said("its block was not where it is looked for") };
+        // Lent already, and the open pass goes on with this draw.
+        if self.lent.as_ref().is_some_and(|lent| lent.serves(heap.handle(), slot, block)) && self.pass == Some(self.pass_key()) {
+            return;
+        }
+        let Some(less) = less(m.errors(), std::ptr::from_ref(heap) as usize, slot, block, len) else { return };
+        let Some(place) = self.translate_cached(block, less.bytes).filter(|p| p.left as u64 >= less.bytes) else {
+            return said("its block is in memory the graphics chip does not see");
+        };
+        self.end_pass();
+        let (back, colour) = less.record(&mut self.current.stream, heap.handle(), slot, block, place);
+        self.lent = Some(back);
+        self.current.vignettes.push(colour);
+    }
+
+    /// Right before a dispatch is recorded: if it lays the light of the air over the picture, it finds the whole picture in place of the
+    /// filtered one of half the size ([`crate::air_whole`]), until what this gives is recorded behind it.
+    #[inline]
+    fn air_whole(&mut self) -> Option<crate::air_whole::Back> {
+        if crate::pipeline::screen_part(self.pipeline as This) != crate::screen_effects::Part::Lays {
+            return None;
+        }
+        self.air_whole_shown()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn air_whole_shown(&mut self) -> Option<crate::air_whole::Back> {
+        use crate::air_whole::{HALVES, PICTURE, Shown, TABLE};
+        use crate::descriptor::View;
+        if !crate::air_whole::on() || !crate::air_whole::wanted(crate::screen_effects::off()) {
+            return None;
+        }
+        let m = crate::metal::metal()?;
+        let Some((start, end, step, heap)) = self.heap_spans[0] else {
+            crate::air_whole::unknown();
+            return None;
+        };
+        let slot = |dword: u32| {
+            let &Root::Table(table) = self.roots[1].get(TABLE)? else { return None };
+            let at = table + u64::from(dword) * 4;
+            (start..end).contains(&at).then_some((at, ((at - start) / step) as u32))
+        };
+        // The texture a slot names, and how it is seen: its first level is at word 4 of a shader's view, at word 2 of one that writes.
+        let look = |at: u64, writes: bool| -> Option<(This, Arc<MetalTexture>, Shown)> {
+            let pin = crate::descriptor::view(at)?;
+            let placed = crate::descriptor::host::placed_texture(&pin);
+            let (resource, desc) = match (placed.as_ref().unwrap_or(&pin), writes) {
+                (&View::Unordered(r, _, d), true) | (&View::Shader(r, d), false) if r != 0 => (r as This, d),
+                _ => return None,
+            };
+            let t = match desc.map(|d| d[0]).filter(|&f| f != 0) {
+                Some(dxgi) => crate::metal::texture::texture_as(resource, dxgi),
+                None => crate::metal::texture::texture(resource),
+            }?;
+            let level = desc.map_or(0, |d| d[if writes { 2 } else { 4 }]);
+            let plain = t.kind == crate::metal::texture::kind::TWO && t.samples <= 1 && t.mips <= 1 && t.depth_or_layers <= 1 && level == 0;
+            // (A copy is read as it is, so its format has to be one of colours.)
+            let colours = matches!(t.format, format::mtl::RGBA16_FLOAT | format::mtl::RG11B10_FLOAT);
+            let shown = Shown { format: t.format, size: [t.width, t.height], plain, colours };
+            Some((resource, t, shown))
+        };
+        let found = || {
+            let [(a, filtered), (b, _)] = [slot(HALVES[0])?, slot(HALVES[1])?];
+            Some((look(slot(PICTURE)?.0, true)?, [look(a, false)?.2, look(b, false)?.2], filtered))
+        };
+        let Some(((resource, t, picture), halves, filtered)) = found() else {
+            crate::air_whole::unknown();
+            return None;
+        };
+        let whole = crate::air_whole::whole(m.errors(), picture, halves, std::ptr::from_ref(heap) as usize, filtered)?;
+        self.flush_clears_for(resource);
+        self.end_pass();
+        let back = whole.record(&mut self.current.stream, t.handle, heap.handle(), filtered);
+        self.current.keep.push(t);
+        Some(back)
+    }
 }
 
 extern "system" fn clear_dsv(this: This, handle: u64, flags: u32, depth: f32, stencil: u8, count: u32, rects: *const super::Rect) {
@@ -5941,7 +6125,10 @@ impl Recording {
             }
         };
         let widest = crate::indirect::widest();
-        if kind == 2 && held_back(self.pipeline as This) {
+        if kind == 2 && (held_back(self.pipeline as This) || self.effect_not_run()) {
+            return true;
+        }
+        if kind != 2 && self.effect_left_out() {
             return true;
         }
         if kind == 2 {
@@ -6021,12 +6208,16 @@ impl Recording {
             }
             self.last_compute = crate::pipeline::metal::called(self.last_compute, (p.handle, threads[2] != p.threads[2]), false);
             threads[2] |= any_memory(p);
+            let whole = self.air_whole();
             let what = Indirect::Dispatch { pipeline: p.handle, threads, heaps, arguments: &arguments };
             self.current.stream.indirect(what, at, stride, max, counted, widest);
             fix_indirect(&mut self.current.stream);
             self.current.stream.fix_bytes(&arg_fixes);
             if p.ordered_cs {
                 self.current.stream.barrier();
+            }
+            if let Some(back) = whole {
+                back.record(&mut self.current.stream);
             }
             self.arg_buf = arguments;
             self.arg_fixes = arg_fixes;
@@ -6736,34 +6927,42 @@ fn clear_unordered(this: This, cpu: u64, values: *const [u32; 4], float: bool, c
     // SAFETY: `count` rects when non-null.
     let rects = if count > 0 && !rects.is_null() { unsafe { std::slice::from_raw_parts(rects, count as usize) } } else { &[] };
     let Some(view) = crate::descriptor::view(cpu) else { return };
-    let (buf_target, tex_target) = match &*view {
-        crate::descriptor::View::Unordered(res, _, desc) => match crate::resource::buffer_bytes(*res as This) {
-            Some((at, len)) => (Some((at as u64, len, *desc)), None),
-            None => (None, Some((*res as This, *desc))),
-        },
-        crate::descriptor::View::Placed(_, res, desc) if res[0] == 1 => {
-            let len = u64::from(res[4]) | (u64::from(res[5]) << 32);
-            let at = u64::from(desc[10]) | (u64::from(desc[11]) << 32);
-            let words: Option<[u32; 10]> = desc[..10].try_into().ok();
-            (Some((at, len, words)), None)
-        }
-        crate::descriptor::View::Placed(..) => match crate::descriptor::host::placed_texture(&view) {
-            Some(crate::descriptor::View::Unordered(res, _, desc)) => (None, Some((res as This, desc))),
-            _ => (None, None),
-        },
-        _ => (None, None),
-    };
     with_state(this, |r| {
+        r.clear_view(&view, vals, float, rects);
+    });
+}
+
+impl Recording {
+    /// Clears what the unordered `view` shows, all of it or only `rects`; false if it shows nothing that can be cleared.
+    fn clear_view(&mut self, view: &crate::descriptor::View, vals: [u32; 4], float: bool, rects: &[RECT]) -> bool {
+        let (buf_target, tex_target) = match view {
+            crate::descriptor::View::Unordered(res, _, desc) => match crate::resource::buffer_bytes(*res as This) {
+                Some((at, len)) => (Some((at as u64, len, *desc)), None),
+                None => (None, Some((*res as This, *desc))),
+            },
+            crate::descriptor::View::Placed(_, res, desc) if res[0] == 1 => {
+                let len = u64::from(res[4]) | (u64::from(res[5]) << 32);
+                let at = u64::from(desc[10]) | (u64::from(desc[11]) << 32);
+                let words: Option<[u32; 10]> = desc[..10].try_into().ok();
+                (Some((at, len, words)), None)
+            }
+            crate::descriptor::View::Placed(..) => match crate::descriptor::host::placed_texture(view) {
+                Some(crate::descriptor::View::Unordered(res, _, desc)) => (None, Some((res as This, desc))),
+                _ => (None, None),
+            },
+            _ => (None, None),
+        };
+        let r = self;
         if let Some((at, len, desc)) = buf_target {
             let (offset, size) = desc.as_ref().map_or((0, len), |d| crate::descriptor::metal::buffer_range(d, true, len));
             if size == 0 {
-                return;
+                return false;
             }
             let va = at.saturating_add(offset);
-            let Some(place) = r.translate_cached(va, size) else { return };
+            let Some(place) = r.translate_cached(va, size) else { return false };
             let avail = size.min(place.left as u64);
             if avail == 0 {
-                return;
+                return false;
             }
             r.end_pass();
             let channels: u32 = desc.as_ref().map_or(1, |d| {
@@ -6802,14 +7001,14 @@ fn clear_unordered(this: This, cpu: u64, values: *const [u32; 4], float: bool, c
             if crate::mac_switches::drain_scope_diag() {
                 r.drain_scope_state = 3;
             }
-            return;
+            return true;
         }
-        let Some((resource, desc)) = tex_target else { return };
+        let Some((resource, desc)) = tex_target else { return false };
         let t = match desc.map(|d| d[0]) {
             Some(dxgi) if dxgi != 0 => crate::metal::texture::texture_as(resource, dxgi),
             _ => crate::metal::texture::texture(resource),
         };
-        let Some(t) = t else { return };
+        let Some(t) = t else { return false };
         r.flush_clears_for(resource);
         r.end_pass();
         r.last_pass_stores.clear();
@@ -6836,10 +7035,10 @@ fn clear_unordered(this: This, cpu: u64, values: *const [u32; 4], float: bool, c
         let pc = if dxgi == 0 { 0 } else { crate::resource::pc_format(dxgi) };
         let (dst_tex, view_format, int_kind) = if format::has_depth(t.format) || format::has_stencil(t.format) {
             if rects.is_empty() && r.clear_without_twin(resource, &t, plane, (level, first_slice, slice_count), vals[0], float) {
-                return;
+                return true;
             }
-            let Some(twin) = t.depth_twin() else { return };
-            let Some(pt) = twin.planes.get(plane) else { return };
+            let Some(twin) = t.depth_twin() else { return false };
+            let Some(pt) = twin.planes.get(plane) else { return false };
             if crate::mac_switches::depth_twin_diag() {
                 crate::metal::texture::note_depth_twin_diag(&t, 1);
             }
@@ -6854,7 +7053,7 @@ fn clear_unordered(this: This, cpu: u64, values: *const [u32; 4], float: bool, c
             (pt.clone(), vf, Some(false))
         } else {
             if !format::shader_writable(t.format) {
-                return;
+                return false;
             }
             let req = if pc == 0 { format::mtl::INVALID } else { format::pixel(pc) };
             let vf = if req != format::mtl::INVALID && format::shader_writable(req) { req } else { t.format };
@@ -6887,7 +7086,7 @@ fn clear_unordered(this: This, cpu: u64, values: *const [u32; 4], float: bool, c
         };
         let view_slices = if view_kind == crate::metal::texture::kind::TWO { 1 } else { slice_count.min(avail_slices).max(1) };
         let (v_sl, v_cnt) = if is_3d { (0, 1) } else { (first_slice, view_slices) };
-        let Some(v) = dst_tex.view((view_format, view_kind, level, 1, v_sl, v_cnt, 0)) else { return };
+        let Some(v) = dst_tex.view((view_format, view_kind, level, 1, v_sl, v_cnt, 0)) else { return false };
         let mip_w = (dst_tex.width >> level).max(1);
         let mip_h = (dst_tex.height >> level).max(1);
         let base = match view_kind {
@@ -6953,7 +7152,8 @@ fn clear_unordered(this: This, cpu: u64, values: *const [u32; 4], float: bool, c
         if crate::mac_switches::drain_scope_diag() {
             r.drain_scope_state = 3;
         }
-    });
+        true
+    }
 }
 
 fn defer_write(this: This, address: u64, what: Written, bytes: usize) {

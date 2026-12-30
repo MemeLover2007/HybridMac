@@ -11,13 +11,16 @@ struct Script: Codable {
         struct Button: Codable { var id, title: String; var main = false, go = "" }
         var id = "m5_shaders", title = "HybridMac may run faster on your M3 Ultra", text = "", points: [String] = [], advice: Advice?, wait = 0
         var buttons = [Button(id: "on", title: "Turn it on", main: true, go: "shaders"), Button(id: "later", title: "Not now")]
+        var log: String?
     }
+    struct Report: Codable { var text = "t", name = "n.txt", line = "l", link = "https://example.org/form?metrics=1", issue = "https://example.org/issue" }
     var popups: [Popup]?, auto: Bool?, note: String?        // nil: an older core does not know these
     var answers: [[String]] = []
     var deaf = false                        // it cannot write an answer down
     var running = false                     // the game was started somewhere else
     var checks = 0, slow = false            // how often it has looked for updates, and whether that takes long
     var found: Popup?                       // what it finds then
+    var report: Report?                     // the text about a session, ready made
 }
 
 extension Click {
@@ -29,7 +32,7 @@ extension Click {
             await starter.load()
         }
         let setting = Script.Popup(
-            text: "M3/M4 Experimental Shader Speedup leaves out a safety check that costs your graphics chip time. We recommend it for M3 and M4. Players have run it for up to an hour at a time. Some of these sessions ended with a hang, as some do without it. So please watch the picture.",
+            text: "M3/M4 Experimental Shader Speedup leaves out a safety check that costs your graphics chip time. I recommend it for M3 and M4. Players have run it for up to an hour at a time. Some of these sessions ended with a hang, as some do without it. So please watch the picture.",
             points: ["Play with the session log on Medium while you try it. \"Turn it on\" sets that too.", "If the picture looks wrong, take a screenshot and share it together with the log.",
                      "If the graphics chip hangs so that you have to restart the Mac, the setting turns itself off.",
                      "It needs a second set of shaders: up to 6 GB, and about as long as the first time. The game waits for them unless you turn it off again."], advice: .init(text: "Recommended for your M3 Ultra."), wait: 3)
@@ -220,7 +223,7 @@ extension Click {
             points: ["FSR 4 is not on this Mac yet, and the same click gets it: it makes a sharp large picture out of a small one.",
                      "Setup says what it loads, from whom and how big it is, and asks first.", "When it is ready, choose it on the tab Picture under Frame generation.",
                      "The game itself gets no faster. Each made picture costs graphics time and a little input delay.",
-                     "It works at 1080p, 1440p and 4K. So far it was only played at 1080p, rendered at 1280 × 720. F10 switches it in the game."],
+                     "It works with every output size. So far it was only played at 1080p, rendered at 1280 × 720. F10 switches it in the game."],
             advice: .init(level: "no", text: "Made for the M5. Fastest here is frame generation off, then MetalFX. Per picture, AMD Redstone takes about 12 ms longer than MetalFX (estimated)."),
             buttons: [.init(id: "get", title: "Get FSR 4 and Redstone", main: true, go: "amd"), .init(id: "no", title: "Not now")])
         for yes in [true, false] {
@@ -235,6 +238,102 @@ extension Click {
             starter.notice = nil
         }
 
+        // After a long session: "Share…" opens the form in the browser. Only a click does, and then only the player can send it
+        let session = starter.status!.logs.list[0].name
+        let shared = Script.Popup(
+            id: "long-session-2026-12-30", title: "You played for 3 h 34 min",
+            text: "It ran without a crash, at 24.1 real frames per second on average. Would you like to share that with MetalWatch? It compares how fast and how long projects like HybridMac run on different Macs.",
+            points: ["\"Share…\" opens its form in your browser, filled in. You tick the two boxes at the end and send it yourself, with your GitHub account.",
+                     "Nothing is sent before you click. Nothing is public before you send it.",
+                     "In it are the numbers of this session, your chip, memory and macOS, and the settings. No names, no folders.",
+                     "The scene in it is the open world. You can change it in the form.", "I ask once a version. Later: tab Performance, card Session log."],
+            buttons: [.init(id: "share", title: "Share…", main: true, go: "share"), .init(id: "no", title: "Not now")], log: session)
+        func ask(_ script: Script) async {
+            (starter.page, starter.answered, starter.closed, opened) = (.game, [:], .distantPast, [])
+            await say(script)
+            starter.showPopup()
+        }
+        await ask(Script(popups: [shared], report: .init()))
+        window = sheet()
+        begin = .now
+        while Date.now.timeIntervalSince(begin) < 1 {
+            check("Return shares nothing", !enter(in: window) && starter.popup?.id == shared.id)
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        await wait("Esc means Not now") { esc(in: window) }
+        await wait("and nothing was made or opened") { now().answers == [[shared.id, "no"]] && !starter.replying && opened.isEmpty }
+        await ask(Script(popups: [shared, update], report: .init()))
+        starter.answer(starter.popup!, with: starter.popup!.buttons[0])
+        check("no other one comes while the text is made", starter.due == nil)
+        await wait("a click opens the form of MetalWatch, once, with this session in it") {
+            !starter.replying && opened == [URL(string: Script.Report().link)!] && now().answers == [[shared.id, "share"], ["report", session, "world"]]
+        }
+        check("and the window stays where it was", starter.page == .game && starter.notice == nil)
+        await ask(Script(popups: [shared]))
+        starter.answer(starter.popup!, with: starter.popup!.buttons[0])
+        await wait("if the text cannot be made, that is said, and nothing opens") { !starter.replying && starter.notice?.title == "The benchmark was not made" && opened.isEmpty }
+        starter.notice = nil
+        var gone = shared
+        gone.log = "gone.zip"
+        await ask(Script(popups: [gone], report: .init()))
+        starter.answer(starter.popup!, with: starter.popup!.buttons[0])
+        await wait("nor if the log is gone") { !starter.replying && opened.isEmpty && now().answers == [[shared.id, "share"]] }
+        // The log of a session opens by itself when the game ends. While it is open the core says that there is a question about that session, too
+        (starter.answered, starter.openLog) = ([:], starter.status!.logs.list[0])
+        await say(Script(popups: [shared], report: .init()))
+        check("nothing beside the log of the session", starter.due == nil)
+        starter.openLog = nil
+        check("nor right after it", starter.free && starter.due == nil)
+        await starter.comeBack()
+        check("nor if somebody was gone for a moment", starter.free && starter.due == nil)
+        (starter.back, starter.closed) = (.now - 3600, .now - 1800)
+        await starter.load()
+        check("nor half an hour later, while somebody changes something in the window", starter.free && starter.due == nil)
+        await starter.comeBack()
+        check("but when somebody comes back to the window later", starter.due?.id == shared.id)
+        let others: [(String, () -> Void, () -> Void)] = [
+            ("a message", { starter.notice = .init(title: "", text: "") }, { starter.notice = nil }), ("a question", { starter.question = Message() }, { starter.question = nil }),
+            ("a new version that waits for a yes", { starter.switchTo = Message() }, { starter.switchTo = nil }), ("the import of a save", { starter.importSave() }, { starter.importing = nil }),
+            ("the versions to go back to", { starter.goingBack = Versions(now: "", chosen: "", missing: "", versions: []) }, { starter.goingBack = nil }),
+            ("another popup", { starter.popup = starter.due }, { starter.popup = nil })]
+        for (what, begin, end) in others {
+            starter.closed = .distantPast
+            begin()
+            end()
+            check("not right after \(what)", starter.free && starter.due == nil)
+        }
+        starter.closed = .distantPast
+        await say(Script(popups: [shared], auto: true, slow: true))
+        starter.lookForUpdates()
+        check("not while it looks for updates: the one it finds has a window as well", starter.free && starter.due == nil)
+        await starter.stopLooking()
+        check("it would be due", starter.due?.id == shared.id)
+        await say(Script(popups: [shared], report: .init()))
+        _ = await starter.report("street", "", on: starter.status!.logs.list[0])
+        check("but whoever has shared this session already is not asked", starter.due == nil && opened.isEmpty)
+
+        // New recommended settings: only a click takes them, and the core changes them, nobody else
+        let better = Script.Popup(
+            id: "better-compact", title: "I have faster settings for your M3 Max", text: "You play with the ones I recommended until now. Nothing changes unless you click \"Use them\".",
+            points: ["Series S instead of Series X: less work for the graphics chip, but also less detail.", "FSR 4 instead of MetalFX.",
+                     "With these settings a player measured 24.7 frames per second in the benchmark, on an M3 Max with 30 graphics cores like yours. With the ones you have I calculated about 22.",
+                     "Your shaders stay. To go back: \"MetalFX Max\" on the tab Game under Profile."],
+            buttons: [.init(id: "use", title: "Use them", main: true), .init(id: "no", title: "Keep mine")])
+        let choice = starter.status?.choice
+        await ask(Script(popups: [better]))
+        window = sheet()
+        begin = .now
+        while Date.now.timeIntervalSince(begin) < 1 {
+            check("Return changes no settings", !enter(in: window) && starter.popup?.id == better.id)
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        await wait("Esc keeps them") { esc(in: window) }
+        await wait("and the core hears it") { now().answers == [[better.id, "no"]] && starter.popup == nil }
+        await ask(Script(popups: [better]))
+        starter.answer(starter.popup!, with: starter.popup!.buttons[0])
+        await wait("a click tells the core, and the page stays") { now().answers == [[better.id, "use"]] && starter.popup == nil && starter.page == .game }
+        check("the app itself changes nothing", starter.status?.choice == choice)
+
         // As high as what is in it, but never higher than the smallest window
         func height(_ popup: Script.Popup, room: CGFloat = .infinity) throws -> CGFloat {
             let popup = try JSONDecoder().decode(Status.Popup.self, from: JSONEncoder().encode(popup))
@@ -248,6 +347,8 @@ extension Click {
         let heights = try [height(setting), height(setting, room: small), height(update), height(update, room: small), height(much), height(much, room: small)]
         check("both are seen whole in the smallest window \(heights)", heights[0] == heights[1] && heights[2] == heights[3] && heights[0] < small && heights[2] < heights[0])
         check("so is the one for Redstone, with every line it can have", try height(redstone) == height(redstone, room: small))
+        check("and the one after a long session", try height(shared) == height(shared, room: small))
+        check("and the one with new settings", try height(better) == height(better, room: small))
         check("and a long list rolls", heights[4] > 2 * small && heights[5] <= small && heights[5] > small - 60)
 
         try FileManager.default.removeItem(at: file)

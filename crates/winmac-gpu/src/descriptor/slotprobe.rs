@@ -1278,6 +1278,7 @@ fn keys(rounds: usize) {
             named: (0, 0),
             wrap_id: 1,
             forgot_at: 0,
+            mark: 0,
         };
         let maps = [0, u64::MAX].map(|fold| {
             let mut map: KeyMap<CachedBufferView> = KeyMap::with_hasher(super::KeyBuild { fold });

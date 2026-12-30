@@ -22,9 +22,12 @@ runs, and the repository never carries the title's files.
 Remarks in the published WinMac name some of the title's shaders, by name or by
 a number. This fork leaves those as they are and adds none: the gate refuses
 every new one, whole or shortened. Where it had to tell
-seventeen programs from the rest, as they keep their bounds checks,
+twenty-two programs from the rest, as they keep their bounds checks,
 `crates/winmac-gpu/src/pipeline/keep_bounds.rs` has a 32-bit check number of each
-one's hash, not the hash, and nothing of the program itself.
+one's hash, not the hash, and nothing of the program itself. So does
+`crates/winmac-gpu/src/screen_effects.rs`, for the six programs that make the
+title's distance soft, and `crates/winmac-gpu/src/vignette.rs`, for the twelve
+that make the corners of its picture darker.
 
 You supply your own legally obtained copy of the title. WinMac reads it from
 `game_dir` in `winmac.toml` and writes derived data to `cache_dir`; both live
@@ -33,7 +36,7 @@ outside the repository. So does everything the shader workshop makes.
 ## The save of the benchmark
 
 `tools/starter/benchmark/save.zip` is the one file here that is not text. It is a
-save that was made by playing, right next to a mission. The benchmark plays on a
+save that was made by playing, near a mission. The benchmark plays on a
 copy of it, so that every Mac measures the same place. It is no file of the
 title, and the licence of this project does not speak for it. Both checks let it
 pass at this place and with this content only, and there is no second one.
@@ -102,7 +105,10 @@ without them the switches named here change nothing:
 | `range_fix`, `rain_fix` | two faults in the title's own code: `WINMAC_RANGE_FIX`, `WINMAC_RAIN_RANGE_FIX` |
 | `series_x_temporal` | `WINMAC_SERIES_X_TEMPORAL` |
 | `first_person` | `WINMAC_FIRST_PERSON`, and F7, the menu and the chord on a controller |
-| `prompts` | `WINMAC_PROMPTS`: the button symbols of the title's hints as PlayStation's or as keys |
+| `prompts` | `WINMAC_PROMPTS`: the button symbols of the title's hints as PlayStation's or Nintendo's, as keys, and as the ones that count now |
+| `prompts_live` | the same symbols, changing while they are on the screen, and the four ways of the D-pad each for itself |
+| `seat` | `WINMAC_SEAT`: the driving keys go on and off by themselves |
+| `pad_effects` | `WINMAC_DUALSENSE_TRIGGERS`: the triggers of a DualSense do what the title says |
 | `compute` | `WINMAC_M4_EARLY_COMPUTE_OPT`, `WINMAC_M4_MID_COMPUTE_OPT`, `WINMAC_M4_IND_COMPUTE_OPT`, `WINMAC_M5_LOCKSTEP_BAR_FUSE`, `WINMAC_M5_FC_CHAIN` |
 | `console_sync` | `WINMAC_RAGE_SYNC_CLEAR_OPT`, `WINMAC_METAL_ENHANCED_BARRIER_OPT` |
 
@@ -116,16 +122,20 @@ checksum of its code. Its `crates/winmac-game/src/hooks.rs` and
 the title chooses its camera, and which of its views is first person. Its
 `apps/winmac/src/run.rs` and `crates/winmac-game/src/prompts.rs` have the ones
 for `prompts`: how the title finds the movie with its button symbols, and which
-symbol shows which button. So none of the seven files is in this repository (our
+symbol shows which button. Its `crates/winmac-hle/src/modules/title_controls.rs`
+has the ones for `seat`: how to get from the player to the vehicle, and from
+there to who sits at its wheel. Its `apps/winmac/src/vehicle_brake.rs` has the ones for
+`pad_effects`: where the title hands its controller what the triggers do, and the
+numbers of the kinds of effects. So none of the nine files is in this repository (our
 `hooks.rs` and `run.rs` are older ones), and no
 number was taken from them, not even for a test or a remark. Our own
 `apps/winmac/src/title_fixes.rs` has the code of the two fixes without the
 numbers (NOTICE), and our own `play-main-mac.sh` does not name that program. The
-same question of Setup covers the files (254 KB; mark, sizes and SHA-256 in
+same question of Setup covers the files (306 KB; mark, sizes and SHA-256 in
 `tools/einrichten/notizen.py`). Setup writes a title profile from them, outside
-of the repository. What is here knows the form of the seven files and of a few
+of the repository. What is here knows the form of the nine files and of a few
 machine instructions, and its tests use made-up ones. `tools/sauber.py` refuses
-the seven files and the one with the fixes for water and fog, and any number that
+the nine files and the one with the fixes for water and fog, and any number that
 could be such a place in our own `title_fixes.rs`.
 
 `WINMAC_M4_SHADOW_LISTEN=<file>` is a list of the same kind for

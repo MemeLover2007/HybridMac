@@ -27,6 +27,13 @@
 // 23 to 32 ms and gives nothing back meanwhile. With two pictures for each of its own a title of 60 falls to 20 then; so the made ones are left out until
 // that has passed.
 //
+// Not every screen waits for the graphics chip. A made picture has a time to show at, and in the log of an M3 Pro, over the whole screen, two showed at theirs to the tenth of a
+// millisecond although the chip was done with them 1.0 ms after that, on average. What it has not drawn by then cannot be there. The screen begins at the top, and 2 ms are a
+// quarter of the height at 120 Hz: with what stood there before, that is a broken upper part, seen only while the camera moves, and that is what the player told (assumed, not
+// seen here). The plan did not hear of it: no picture came late, so the way from the chip to the screen was taken to be ever shorter, until there was none, and about one picture
+// in fifteen was shown too soon (worked out). Now a picture that was on the screen before the chip was done says that this screen does not wait, and from then on the plan keeps
+// as far away from the chip as with one that does.
+//
 // All times are seconds on the clock of mach_absolute_time, as presentedTime, GPUEndTime and presentDrawable:atTime: have them.
 #pragma once
 #include <math.h>
@@ -53,6 +60,7 @@ typedef struct {
     int idle; double loose;     // how many pairs in a row found the graphics chip with nothing left to do, the window having kept them back; until when pairs show at once for that
     int full, trial; double pace;               // how many pairs in a row held the title up a little, what they took, and whether made ones are left out to see if it is faster by itself
     int tight; double again, wait;              // it is, and there is no room for two; when to try again, and how long after that
+    int blind;                  // this screen shows a made picture at its time even if the chip is not done with it
     unsigned nr, chip_nr; double chip;          // which pair this is, the last one the graphics chip is done with, and when it was
     double pair, pairs[6]; unsigned chip_n;     // what the chip takes from one pair to the next, and the last six of them
     double need;                // from having the window's pictures until the chip is done, with nothing else in its way
@@ -70,6 +78,8 @@ typedef struct {
     int by_chip; double given, begun;           // the second one counted; and when the pair was handed to the chip, and begun
 } FGPair;
 enum { PLAN_COARSE = 90 };
+#define PLAN_DONE 0.0005        // sooner after the chip is done than this a screen that waits for it shows nothing: 0.96 ms was the least of 16,000 on an M5 Pro
+#define PLAN_SPARE 0.0025       // and so long before its time a picture is to be done on one that does not
 
 static double plan_middle(double a, double b, double c) { return fmax(fmin(a, b), fmin(fmax(a, b), c)); }
 static double plan_slot(FGPlan *s, double due, double step)
@@ -230,8 +240,16 @@ static void plan_shown(FGPlan *s, const FGPair *p)
     if (p->held > 0.002 && had > before - 0.002 && p->shown_made - fmax(p->ready, p->planned ? plan_ask(p, p->made) : 0) > 2.2 * s->least) s->slow_pairs++;
     else s->slow_pairs = 0;
     if (!p->planned) return;
+    const double gap = p->shown_made - p->ready;
+    if (gap < PLAN_DONE) {
+        // As much more as was missing, at once: every one of them is seen. It wears off so slowly that it takes most of a minute until the next.
+        s->blind = 1;
+        s->late = 0;
+        s->way = fmin(s->least, s->way + PLAN_SPARE - gap);
+        return;
+    }
     const double half = fmax(0.0005, 0.5 * p->step), late = p->shown_made - p->made, later = p->shown_real - p->real;
-    const double took = fmin(3 * s->least, p->shown_made - p->ready - half);            // from done to the screen, if it was not there in time
+    const double took = fmin(3 * s->least, gap - half);            // from done to the screen, if it was not there in time
     const int apart = p->real > p->made + s->least * 1.2, pushed = p->shown_real < p->shown_made + s->least * 1.2;
     if (pushed && !apart && later > half) return;               // it cannot be told why
     // The real one is there long before its time. If it still shows at another, that is the window's way: some whole pictures later while others draw on
@@ -251,5 +269,5 @@ static void plan_shown(FGPlan *s, const FGPair *p)
         if (fabs(whole) > 0.001) return;                        // asked for before that was known
     }
     if (late > half) { if (++s->late >= 2 && took > s->way) s->way += 0.5 * (took - s->way); }
-    else { s->late = 0; s->way = fmax(0, fmin(s->way, p->shown_made - p->ready) - 0.00001); }
+    else { s->late = 0; s->way = s->blind ? fmax(PLAN_SPARE, s->way - 0.000002) : fmax(0, fmin(s->way, gap) - 0.00001); }
 }

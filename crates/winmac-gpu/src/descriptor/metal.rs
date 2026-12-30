@@ -91,6 +91,9 @@ pub(crate) use direct::StageTimed;
 #[cfg(feature = "slotprobe")]
 #[path = "slotprobe.rs"]
 pub(crate) mod slotprobe;
+#[path = "aging.rs"]
+pub(crate) mod aging;
+use aging::TYPED;
 
 /// Metadata collected while building one Metal heap entry (avoids TLS traffic).
 #[derive(Default)]
@@ -133,6 +136,8 @@ struct SlotMeta {
     /// (`pages::name_holding`), for a kept buffer entry ([`buffer_cache_on`]); whether the entry must not be kept.
     wrap_handle: u64,
     named: (u64, u64),
+    /// mac: the mark of the typed view the entry names ([`BufferWrap::mark`]).
+    mark: u32,
     no_cache: bool,
     is_buffer: bool,
 }
@@ -200,6 +205,9 @@ struct BufferWrap {
     epoch: u64,
     forgot_at: u64,
     named: (u64, u64),
+    /// The mark of the typed view the entry names ([`crate::view_age::Views::again`]); 0: it names none that may go before
+    /// its wrap.
+    mark: u32,
 }
 
 /// A kept entry whose textures are all still live.
@@ -353,6 +361,8 @@ struct CachedBufferView {
     named: (u64, u64),
     words: [u32; 4],
     stride_val: u32,
+    /// As [`BufferWrap::mark`].
+    mark: u32,
 }
 
 const _: () = assert!(size_of::<CachedBufferView>() <= 96);
@@ -369,12 +379,14 @@ impl CachedBufferView {
             named: w.named,
             words: c.words,
             stride_val: c.stride_val,
+            mark: w.mark,
         }
     }
 
+    /// Whether its wrap and the typed view it names stand. The view does until the hold of `BUILDING` this is asked in ends.
     #[inline]
     fn wrap_live(&self, now_forgot: u64) -> bool {
-        !is_wrap_dead(self.wrap_id) && (self.forgot_at == 0 || self.forgot_at == now_forgot)
+        !is_wrap_dead(self.wrap_id) && (self.forgot_at == 0 || self.forgot_at == now_forgot) && TYPED.again(self.mark)
     }
 
     #[inline]
@@ -393,6 +405,7 @@ impl CachedBufferView {
                 epoch: 0,
                 forgot_at: self.forgot_at,
                 named: self.named,
+                mark: self.mark,
             }),
             mip: None,
         }
@@ -423,6 +436,7 @@ fn build_const_direct(
             epoch: 0,
             forgot_at: 0,
             named: (va, size),
+            mark: 0,
         }),
         mip: None,
     })
@@ -603,7 +617,7 @@ fn is_wrap_dead(wrap_id: u64) -> bool {
 
 #[inline]
 fn buffer_wrap_live(w: BufferWrap, now_forgot: u64) -> bool {
-    !is_wrap_dead(w.wrap_id) && (w.forgot_at == 0 || w.forgot_at == now_forgot)
+    !is_wrap_dead(w.wrap_id) && (w.forgot_at == 0 || w.forgot_at == now_forgot) && TYPED.again(w.mark)
 }
 
 /// A hasher for record keys (64 bits already spread over generation and index): one multiply.
@@ -823,7 +837,7 @@ fn lookup_buffer_cache(key: u64) -> Option<ResolvedCachedView> {
             return None;
         }
         let c = shard.entries.get(&key)?;
-        let wrap = c.wrap.filter(|w| w.epoch == now)?;
+        let wrap = c.wrap.filter(|w| w.epoch == now && TYPED.again(w.mark))?;
         Some(ResolvedCachedView {
             entry: c.entry,
             words: c.words,
@@ -2569,7 +2583,7 @@ impl MetalHeap {
                 owner: None,
                 texture: None,
                 depth: None,
-                wrap: Some(BufferWrap { wrap_id, handle: meta.wrap_handle, epoch: move_before, forgot_at: 0, named: meta.named }),
+                wrap: Some(BufferWrap { wrap_id, handle: meta.wrap_handle, epoch: move_before, forgot_at: 0, named: meta.named, mark: meta.mark }),
                 mip: None,
             })
         });
@@ -3063,6 +3077,21 @@ impl MetalHeap {
     }
 }
 
+/// mac (`crate::air_whole`): the slots `slots` (a heap's address, and the slot in it) are made from their records again before the next
+/// submission, whatever they hold now. A heap that has gone is left out.
+pub(crate) fn make_again(slots: &[(usize, u32)]) {
+    let heaps: Vec<(Arc<MetalHeap>, u32)> = {
+        let live = LIVE.lock().unwrap_or_else(|e| e.into_inner());
+        slots.iter().filter_map(|&(heap, slot)| Some((live.as_ref()?.get(&heap)?.upgrade()?, slot))).collect()
+    };
+    for (heap, slot) in heaps {
+        let Some(key) = heap.keys.get(slot as usize) else { continue };
+        key.store(FORGOTTEN_KEY, Ordering::Release);
+        heap.forgotten.lock().unwrap_or_else(|e| e.into_inner()).push(slot);
+        heap.forgotten_epoch.store(u64::MAX, Ordering::Release);
+    }
+}
+
 /// A view heap twin of our own with no title slots, for draws and
 /// dispatches that bind none (title memory through its page table only).
 pub(crate) fn own() -> Option<&'static MetalHeap> {
@@ -3092,6 +3121,47 @@ pub(crate) fn watch_entries(fine: &dyn Fn(u64) -> bool) -> u64 {
         }
     }
     asked
+}
+
+/// Which of the texture views `ids` an entry of a live view heap names, or one that waits to be written by the GPU
+/// ([`take_late`]) or is on its way through it ([`OnTheWay`]). These are asked in the order an entry takes, so that none slips by
+/// from one place to the next. Only the entries say what a slot shows of a texture the GPU writes: the slot does not hold it
+/// (`texture_entry_of`), and is not looked at again while its record stays the same. A slot that is given another view while
+/// this looks is one of the two; whoever gives it one has asked for the texture in that frame.
+pub(crate) fn named_views(ids: &[u64]) -> HashSet<u64> {
+    named_views_by(ids, |read| read())
+}
+
+/// [`named_views`], for a thread that wants to run the long part in another way than the rest: `run` is to call what it is
+/// given, once, which reads the heaps for some ms, holds no lock and asks for no memory.
+fn named_views_by(ids: &[u64], run: impl FnOnce(&mut dyn FnMut())) -> HashSet<u64> {
+    let mut named = HashSet::with_capacity(ids.len());
+    if ids.is_empty() {
+        return named;
+    }
+    let ids = crate::metal::ended::Ids::of(ids);
+    {
+        let late = LATE.lock().unwrap_or_else(|e| e.into_inner());
+        named.extend(late.iter().map(|(_, _, entry, _)| entry.view).filter(|&view| ids.has(view)));
+    }
+    named.extend(ON_THE_WAY.lock().unwrap_or_else(|e| e.into_inner()).iter().flat_map(|(_, views)| views).filter(|&&view| ids.has(view)));
+    let live: Vec<Arc<MetalHeap>> = LIVE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map_or_else(Vec::new, |live| live.values().filter_map(Weak::upgrade).collect());
+    run(&mut || {
+        for heap in live.iter().filter(|h| !h.sampler) {
+            for i in 0..heap.count as usize {
+                // SAFETY: the heap has `count` entries as long as it lives; an id is one aligned word.
+                let view = unsafe { (*std::ptr::addr_of!((*heap.entries.add(i)).view).cast::<AtomicU64>()).load(Ordering::Acquire) };
+                if ids.has(view) {
+                    named.insert(view);
+                }
+            }
+        }
+    });
+    named
 }
 
 /// Live heap twins by pinned `Arc::as_ptr` address (`Weak` so upgrading is
@@ -3412,7 +3482,47 @@ pub(crate) fn remake_mips_cached(
 
 /// Entries a submission writes: their slots take entries at once again
 /// when it is dropped, once the GPU ran it.
-pub(crate) struct Published(Vec<(Arc<MetalHeap>, u32, Option<Arc<crate::metal::texture::MetalTexture>>)>);
+pub(crate) struct Published(Vec<(Arc<MetalHeap>, u32, Option<Arc<crate::metal::texture::MetalTexture>>)>, #[allow(dead_code)] OnTheWay);
+
+/// The views named by entries that are recorded for the GPU: they stand no longer in [`LATE`], and in no slot before the GPU has
+/// run what was recorded, which after an error it has only once that was recorded again (`crate::metal::once`).
+/// [`named_views`] asks here too. By the number of what was recorded; 0: nothing.
+struct OnTheWay(u64);
+static ON_THE_WAY: Mutex<Vec<(u64, Vec<u64>)>> = Mutex::new(Vec::new());
+
+impl OnTheWay {
+    /// Those of `entries`, which are taken from the list: under its lock, so that whoever looks for a view meanwhile finds it there
+    /// or here.
+    fn of(entries: &[LateEntry]) -> OnTheWay {
+        static NUMBER: AtomicU64 = AtomicU64::new(1);
+        if entries.is_empty() {
+            return OnTheWay(0);
+        }
+        let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+        let views = entries.iter().map(|(_, _, entry, _)| entry.view).collect();
+        ON_THE_WAY.lock().unwrap_or_else(|e| e.into_inner()).push((number, views));
+        OnTheWay(number)
+    }
+}
+
+impl Drop for OnTheWay {
+    fn drop(&mut self) {
+        if self.0 != 0 {
+            ON_THE_WAY.lock().unwrap_or_else(|e| e.into_inner()).retain(|&(number, _)| number != self.0);
+        }
+    }
+}
+
+/// All entries that wait in the list, for the GPU to write.
+fn take_waiting() -> (Vec<LateEntry>, OnTheWay) {
+    let mut late = LATE.lock().unwrap_or_else(|e| e.into_inner());
+    let taken = std::mem::take(&mut *late);
+    if !taken.is_empty() {
+        LATE_COUNT.store(0, Ordering::Release);
+    }
+    let on_the_way = OnTheWay::of(&taken);
+    (taken, on_the_way)
+}
 
 impl Drop for Published {
     fn drop(&mut self) {
@@ -3458,19 +3568,12 @@ fn forget_late(heap: usize) {
 /// the late entries: each slot's last. The staging memory to keep until the
 /// GPU ran it.
 pub(crate) fn take_late(stream: &mut crate::metal::Stream) -> Option<crate::metal::texture::Staging> {
-    let (late, heaps) = {
+    let (late, on_the_way, heaps) = {
         let live = LIVE.lock().unwrap_or_else(|e| e.into_inner());
-        let late = {
-            let mut late_guard = LATE.lock().unwrap_or_else(|e| e.into_inner());
-            let taken = std::mem::take(&mut *late_guard);
-            if !taken.is_empty() {
-                LATE_COUNT.store(0, Ordering::Release);
-            }
-            taken
-        };
+        let (late, on_the_way) = take_waiting();
         let heaps: HashMap<usize, Arc<MetalHeap>> =
             late.iter().filter_map(|&(h, ..)| Some((h, live.as_ref()?.get(&h)?.upgrade()?))).collect();
-        (late, heaps)
+        (late, on_the_way, heaps)
     };
     if late.is_empty() {
         return None;
@@ -3489,7 +3592,7 @@ pub(crate) fn take_late(stream: &mut crate::metal::Stream) -> Option<crate::meta
             }
         }
     }
-    let published = Published(kept);
+    let published = Published(kept, on_the_way);
     if last.is_empty() {
         return None;
     }
@@ -4220,6 +4323,10 @@ fn texture_entry_of(
             }
             return twin_entry(&t, desc);
         }
+        // What the title's program takes it for: the view's format, or the resource's own where the view names none.
+        let named = desc.map(|d| d[0]).filter(|&dxgi| dxgi != 0);
+        let own = || crate::resource::texture_memory(resource).map_or(t.console_format, |(_, d)| d.format);
+        crate::metal::room::written(&t, named.unwrap_or_else(own));
     }
     // Single-sample RGB9E5_FLOAT textures are backed by R32_UINT so aliased
     // UAVs can write them without remaking; default/format-0 SRVs view as RGB9E5.
@@ -4435,19 +4542,6 @@ fn stand_in(dxgi: u32) -> Option<u64> {
         })
         .as_ref()
         .map(|(_, id)| *id)
-}
-
-/// Sharded by wrap instance id: typed buffer views keyed by `wrap_id` ->
-/// `(buffer handle, offset in it, texels, Metal format) -> (view handle, resource id)`.
-/// Keying by `wrap_id` makes [`wrap_gone`] O(1) instead of scanning the shard.
-const TYPED_SHARDS: usize = 16;
-type TypedKey = (Handle, u64, u64, u64);
-type TypedMap = HashMap<u64, HashMap<TypedKey, (Handle, u64)>>;
-static TYPED: [RwLock<Option<TypedMap>>; TYPED_SHARDS] = [const { RwLock::new(None) }; TYPED_SHARDS];
-
-#[inline]
-fn typed_shard(wrap_id: u64) -> &'static RwLock<Option<TypedMap>> {
-    &TYPED[(wrap_id as usize) & (TYPED_SHARDS - 1)]
 }
 
 /// Shadow typed SRV buffers for formats Metal lacks natively (`RGB32` `dxgi=6/7/8`,
@@ -5267,24 +5361,15 @@ fn typed_view(
         return shadow_typed_view(place.wrap_id, address, width * bytes, dxgi, format, width, bytes, None, shadow_uses_on().then_some(&mut meta.shadow));
     }
     let key = (place.handle, place.offset, width, format);
-    let shard = typed_shard(place.wrap_id);
-    if let Some(&(_, id)) = shard
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .and_then(|m| m.get(&place.wrap_id))
-        .and_then(|w| w.get(&key))
-    {
-        return Ok(id);
-    }
-    let mut typed = shard.write().unwrap_or_else(|e| e.into_inner());
-    let by_wrap = typed.get_or_insert_with(HashMap::new).entry(place.wrap_id).or_default();
-    if let Some(&(_, id)) = by_wrap.get(&key) {
-        return Ok(id);
-    }
-    let v = crate::metal::metal().and_then(|m| m.buffer_view(place.handle, place.offset, width, format, bytes)).ok_or(4usize)?;
-    by_wrap.insert(key, (v.handle, v.resource_id));
-    Ok(v.resource_id)
+    let (id, mark) = TYPED
+        .ask_or_make(place.wrap_id, key, || {
+            let v = crate::metal::metal()?.buffer_view(place.handle, place.offset, width, format, bytes)?;
+            aging::begin();
+            Some((v.handle, v.resource_id))
+        })
+        .ok_or(4usize)?;
+    meta.mark = mark;
+    Ok(id)
 }
 
 /// Wrap instance `wrap_id` is released (`crate::metal::memory`): the slots
@@ -5293,15 +5378,7 @@ fn typed_view(
 pub(crate) fn wrap_gone(wrap_id: u64) -> Vec<Handle> {
     mark_wrap_dead(wrap_id);
     forget_uses(wrap_id);
-    let mut views = Vec::new();
-    if let Some(removed) = typed_shard(wrap_id)
-        .write()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_mut()
-        .and_then(|m| m.remove(&wrap_id))
-    {
-        views.extend(removed.into_values().map(|(view, _)| view));
-    }
+    let mut views = TYPED.wrap_gone(wrap_id);
     // The generation moves under the write lock, so a refresh's plan never holds a shadow that has gone.
     let removed = (SHADOW_TYPED_COUNT.load(Ordering::Relaxed) != 0)
         .then(|| {
@@ -5427,7 +5504,9 @@ fn shared_sampler_id(key: SamplerKey) -> Option<u64> {
 }
 
 /// mac (`WINMAC_M4_LODBIAS=1`; HybridMac's starter sets it on an M5 and
-/// later): from Apple10 on the bridge converts shaders without
+/// later, and on an older chip whose driver says that a sampler can hold a
+/// bias: M4 Pro and M4 Max in macOS 27.2.1): from Apple10 on the bridge
+/// converts shaders without
 /// `IRCompatibilityFlagSamplerLODBias`, so they never read the bias this
 /// file writes beside each heap entry, and the title's `MipLODBias` is lost
 /// (softer textures). With the switch the bias
@@ -5439,6 +5518,9 @@ fn shared_sampler_id(key: SamplerKey) -> Option<u64> {
 /// code for older chips leaves it out where the program gives the gradients
 /// itself (`SampleGrad`, every `Sample` of a compute program) and in
 /// `CalculateLevelOfDetail` (measured, tools/macos/tests/sampler-bias.sh).
+/// Many of the title's programs that draw surfaces read textures
+/// with gradients of their own. With the switch those shaders find a bias of
+/// 0 beside the entry, so it is not added twice.
 /// Returns the bias in 64ths. Each value the title uses is said once, with
 /// who adds it.
 fn native_bias(bits: u32) -> Option<i16> {
@@ -5650,6 +5732,38 @@ mod tests {
     }
 
     use super::*;
+
+    /// Without Metal: whoever makes an unordered view of a texture says what the title's program takes it for
+    /// (`WINMAC_METAL_ATOMIC_ROOM=whole`, `crate::metal::room::written`), a view that names no format too: it has the
+    /// resource's. A shader view says nothing.
+    #[test]
+    fn an_unordered_view_of_whole_numbers_is_told_to_the_room() {
+        use crate::atomic_room::Level;
+        use crate::metal::{format::mtl, room::HERE, texture::bare};
+        let told = |resource: This, desc: Option<[u32; 10]>, made: u32, roomy: bool, unordered: bool| {
+            let mut t = bare();
+            (t.format, t.console_format, t.roomy, t.target, t.resource_id) = (mtl::R8_UINT, made, roomy, true, 77);
+            HERE.set(Some((Level::Whole, false)));
+            let entry = texture_entry_of(Arc::new(t), resource, desc.as_ref(), unordered, &mut SlotMeta::default());
+            assert_eq!(entry.map(|e| e.view), Some(77), "{desc:?}, made as {made}, unordered {unordered}");
+            HERE.take().expect("set above") == (Level::Whole, true)
+        };
+        // Dimension 4 is a flat texture: its first level, which is all of it.
+        let view = |dxgi: u32| Some([dxgi, 4, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let null = std::ptr::null();
+        assert!(told(null, view(62), 61, false, true), "R8_UINT");
+        assert!(!told(null, view(62), 61, true, true), "it has room");
+        assert!(!told(null, view(62), 61, false, false), "no shader writes it");
+        // The Metal texture was made for one of R8_UNORM, and stands for this one of R8_UINT too.
+        let (whole, plain) = (crate::resource::test_texture_for(88, 40, 62, 0, 4), crate::resource::test_texture_for(88, 40, 61, 0, 4));
+        for desc in [None, view(0)] {
+            assert!(told(whole, desc, 61, false, true) && !told(plain, desc, 61, false, true), "{desc:?}");
+            assert!(!told(null, desc, 61, false, true) && told(null, desc, 62, false, true), "{desc:?}: a mip handle's texture");
+        }
+        for r in [whole, plain] {
+            assert_eq!(crate::object::release_ref(r), 0);
+        }
+    }
 
     #[test]
     fn scratch_releases_every_item_and_limits_retained_capacity() {
@@ -5930,7 +6044,7 @@ mod tests {
                 owner: None,
                 texture: None,
                 depth: None,
-                wrap: Some(BufferWrap { wrap_id: 42, handle: 9, epoch, forgot_at: 0, named: (0x1000, 256) }),
+                wrap: Some(BufferWrap { wrap_id: 42, handle: 9, epoch, forgot_at: 0, named: (0x1000, 256), mark: 0 }),
                 mip: None,
             };
             let key = 0x7_dead_beef_u64 << 8;
@@ -5984,7 +6098,7 @@ mod tests {
             owner: None,
             texture: None,
             depth: None,
-            wrap: Some(BufferWrap { wrap_id, handle: 9, epoch: 1, forgot_at, named: (0x2000, 256) }),
+            wrap: Some(BufferWrap { wrap_id, handle: 9, epoch: 1, forgot_at, named: (0x2000, 256), mark: 0 }),
             mip: None,
         };
         let base = 0x5_0000_0000_u64;
@@ -6092,7 +6206,7 @@ mod tests {
                 owner: None,
                 texture: None,
                 depth: None,
-                wrap: Some(BufferWrap { wrap_id, handle: 17, epoch, forgot_at, named: (0x2000, 512) }),
+                wrap: Some(BufferWrap { wrap_id, handle: 17, epoch, forgot_at, named: (0x2000, 512), mark: 0 }),
                 mip: None,
             };
             let live_id = 70_101u64;
@@ -6141,7 +6255,7 @@ mod tests {
                     owner: None,
                     texture: None,
                     depth: None,
-                    wrap: Some(BufferWrap { wrap_id: live_id, handle: 21, epoch: 1, forgot_at: 0, named: (0x4000, 64) }),
+                    wrap: Some(BufferWrap { wrap_id: live_id, handle: 21, epoch: 1, forgot_at: 0, named: (0x4000, 64), mark: 0 }),
                     mip: None,
                 };
                 let base = 0xa_0000_0000_u64;
@@ -6303,6 +6417,7 @@ mod tests {
                             epoch: 1,
                             forgot_at: 0,
                             named: (0x5000, 64),
+                            mark: 0,
                         }),
                         mip: None,
                     };
@@ -7477,6 +7592,43 @@ mod tests {
         drop(h);
         let late = LATE.lock().unwrap_or_else(|e| e.into_inner());
         assert!(!late.iter().any(|e| e.0 == at), "no entry is left for a heap made at its address");
+    }
+
+    /// What lets the textures the GPU writes go asks the entries, as no slot holds such a texture.
+    #[test]
+    fn the_entries_say_which_textures_they_name() {
+        let name = "the_entries_say_which_textures_they_name";
+        let (Some(h), Some(samplers)) = (MetalHeap::new(false, 2048), MetalHeap::new(true, 8)) else {
+            println!("SKIPPED {name}: no Metal bridge");
+            return;
+        };
+        // No texture of Metal's has such an id.
+        let id = |n: u64| (0x7E57 << 48) + n;
+        let names = |n: u64| Entry { view: id(n), ..Entry::default() };
+        let named = || {
+            let found = named_views(&[1, 2, 3, 4, 5].map(id));
+            [1, 2, 3, 4, 5].map(|n| found.contains(&id(n)))
+        };
+        // Another test may hold the heap for a moment, or have its submission write a late entry.
+        let settles = |want: [bool; 5]| {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while named() != want && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            assert_eq!(named(), want);
+        };
+        h.set(0, names(1), false, None);
+        h.set(2047, names(2), false, None);
+        h.set(7, names(9), false, None);
+        samplers.set(3, names(4), false, None);
+        settles([true, true, false, false, false]);
+        h.set(0, Entry::default(), false, None);
+        settles([false, true, false, false, false]);
+        h.set(5, names(3), true, None);
+        settles([false, true, true, false, false]);
+        drop(h);
+        settles([false; 5]);
+        assert!(named_views(&[]).is_empty());
     }
 
     #[test]

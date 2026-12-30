@@ -5,8 +5,8 @@
    "id": "standard",
    "name": "Standard",
    "tested": true,
-   "note": "The setting of our test drives on 24 and 25 December 2026, on an M5 Pro with 24 GB.",
-   "note_without_title_notes": "The setting of our test drives on 24 and 25 December 2026, except for the upscaler: here the game uses its own.",
+   "note": "The settings of my test drives, on an M5 Pro with 24 GB. Players ran the benchmark with them on an M3 Max, an M4 Max and an M5 Max.",
+   "note_without_title_notes": "The settings of my test drives, except for the upscaler: here the game uses its own.",
    "settings": {"console": "x", "output": "1080p", "inner": "1280x720", "fsr4": "on", "sharpness": "game", "frame_rate": "30", "raytracing": "on", "draw_distance": 0.7, "pedestrians": 0.5, "traffic": 0.5}
   },
   {
@@ -21,14 +21,21 @@
    "id": "compact",
    "name": "Compact",
    "tested": false,
-   "note": "Series S needs less memory and a smaller graphics chip.",
+   "note": "Standard as a Series S, which needs less memory and less of the graphics chip and shows less detail.",
    "settings": {"console": "s", "output": "1080p", "inner": "1280x720", "fsr4": "on", "sharpness": "game", "frame_rate": "30", "raytracing": "on", "draw_distance": 0.7, "pedestrians": 0.5, "traffic": 0.5}
+  },
+  {
+   "id": "light",
+   "name": "Light",
+   "tested": false,
+   "note": "Compact, rendered at 960 × 544: for a graphics chip that does not reach 30 frames per second. A little softer.",
+   "settings": {"console": "s", "output": "1080p", "inner": "960x544", "fsr4": "on", "sharpness": "game", "frame_rate": "30", "raytracing": "on", "draw_distance": 0.7, "pedestrians": 0.5, "traffic": 0.5}
   },
   {
    "id": "metalfx-max",
    "name": "MetalFX Max",
    "tested": false,
-   "note": "For M3 Max and M4 Max. MetalFX does the upscaling. FSR 4 is possible too, but takes these chips longer.",
+   "note": "Series X with MetalFX, for an M3 Max or M4 Max without FSR 4.",
    "note_without_title_notes": "For M3 Max and M4 Max. With Series X MetalFX and FSR 4 need title notes, which are not part of this project: here the game uses its own upscaler. Setup can get them.",
    "settings": {"console": "x", "output": "1080p", "inner": "1280x720", "fsr4": "off", "sharpness": "game", "frame_rate": "30", "raytracing": "on", "draw_distance": 0.7, "pedestrians": 0.5, "traffic": 0.5}
   },
@@ -36,28 +43,52 @@
    "id": "metalfx",
    "name": "MetalFX",
    "tested": false,
-   "note": "For M3 and M4. Series S with MetalFX. FSR 4 is possible too, but takes these chips longer.",
+   "note": "Series S with MetalFX, for an M3 or M4 without FSR 4.",
    "settings": {"console": "s", "output": "1080p", "inner": "1280x720", "fsr4": "off", "sharpness": "game", "frame_rate": "30", "raytracing": "on", "draw_distance": 0.7, "pedestrians": 0.5, "traffic": 0.5}
   },
   {
    "id": "basic",
    "name": "Basic",
    "tested": false,
-   "note": "For M1 and M2, without ray tracing. Not recommended, expect a very low frame rate.",
+   "note": "For M1 and M2, without ray tracing. Expect a low frame rate.",
    "settings": {"console": "s", "output": "1080p", "inner": "1280x720", "fsr4": "off", "sharpness": "game", "frame_rate": "30", "raytracing": "off", "draw_distance": 0.7, "pedestrians": 0.5, "traffic": 0.5}
+  },
+  {
+   "id": "basic-light",
+   "name": "Basic Light",
+   "tested": false,
+   "note": "Basic, rendered at 960 × 544, for an M1 or M2 with up to 20 graphics cores. Softer, and how much faster is only estimated.",
+   "settings": {"console": "s", "output": "1080p", "inner": "960x544", "fsr4": "off", "sharpness": "game", "frame_rate": "30", "raytracing": "off", "draw_distance": 0.7, "pedestrians": 0.5, "traffic": 0.5}
   }
  ],
  "recommend": [
   {"profile": "max", "family_from": 1010, "classes": ["max", "ultra"], "gb_from": 36, "why": "The larger graphics chip leaves room for 1440p and full draw distance.",
    "why_without_title_notes": "The larger graphics chip leaves room for full draw distance."},
-  {"profile": "standard", "family_from": 1010, "classes": ["pro", "max", "ultra"], "gb_from": 24, "why": "These are the settings of our test drives.",
-   "why_without_title_notes": "These are the settings of our test drives, except for the upscaler."},
+  {"profile": "standard", "family_from": 1010, "classes": ["pro", "max", "ultra"], "gb_from": 24, "why": "These are the settings of my test drives.",
+   "why_without_title_notes": "These are the settings of my test drives, except for the upscaler."},
+  {"profile": "light", "family_from": 1010, "family_to": 1010, "classes": ["base"], "cores_to": 10, "needs": ["fsr4", "inner"],
+   "why": "Its {cores} graphics cores do not reach 30 frames per second. Rendered at 960 × 544 they get 10 to 15 % more (calculated)."},
+  {"profile": "compact", "family_from": 1011, "family_to": 1011, "classes": ["base"], "why": "A player measured 26.9 frames per second with it in the benchmark, on an M6 with 12 graphics cores."},
   {"profile": "compact", "family_from": 1010, "gb_to": 23, "why": "{gb} GB is not enough for the Series X profile."},
   {"profile": "compact", "family_from": 1010, "why": "Series S suits its graphics chip better than Series X."},
-  {"profile": "metalfx-max", "family_from": 1009, "family_to": 1009, "classes": ["max", "ultra"], "gb_from": 36, "why": "FSR 4 takes a chip before the M5 longer, so MetalFX does the upscaling.",
+  {"profile": "standard", "family_from": 1009, "family_to": 1009, "classes": ["max", "ultra"], "gb_from": 36, "cores_from": 32, "needs": ["fsr4"],
+   "why": "Players measured 28 to 30 frames per second with it in the benchmark, on an M3 Max and an M4 Max."},
+  {"profile": "compact", "family_from": 1009, "family_to": 1009, "classes": ["max"], "gb_from": 36, "cores_to": 31, "needs": ["fsr4"],
+   "why": "A player measured 24.7 frames per second with it in the benchmark, on an M3 Max with 30 graphics cores."},
+  {"profile": "metalfx-max", "family_from": 1009, "family_to": 1009, "classes": ["max", "ultra"], "gb_from": 36, "why": "Its larger graphics chip suits Series X. MetalFX does the upscaling.",
    "why_without_title_notes": "Its larger graphics chip suits Series X. The game uses its own upscaler here: MetalFX and FSR 4 need title notes, which are not part of this project: Setup can get them."},
-  {"profile": "metalfx", "family_from": 1009, "family_to": 1009, "why": "FSR 4 takes a chip before the M5 longer, and Series S suits this Mac better than Series X."},
-  {"profile": "basic", "family_to": 1008, "why": "M1 and M2 have no ray tracing hardware. Expect a very low frame rate. \"Rendered at\" on the tab Picture has smaller sizes that can help."},
-  {"profile": "basic", "why": "The starter does not know this chip, so it begins with the lightest profile."}
+  {"profile": "light", "family_from": 1009, "family_to": 1009, "needs": ["fsr4", "inner"],
+   "why": "With FSR 4 it is enough to render at 960 × 544: the picture stays about as fine as with MetalFX at 1280 × 720. That gives 5 to 15 % more frames (calculated)."},
+  {"profile": "metalfx", "family_from": 1009, "family_to": 1009, "why": "Series S suits this Mac better than Series X. MetalFX does the upscaling."},
+  {"profile": "basic-light", "family_from": 1007, "family_to": 1008, "cores_to": 20, "needs": ["inner"],
+   "why": "M1 and M2 have no ray tracing hardware, and a picture rendered at 960 × 544 is less work for {cores} graphics cores. Expect a very low frame rate."},
+  {"profile": "basic", "family_to": 1008, "why": "M1 and M2 have no ray tracing hardware. Expect a low frame rate. \"Rendered at\" on the tab Picture has smaller sizes that can help."},
+  {"profile": "basic", "why": "The starter does not know this chip, so it begins with a careful profile."}
+ ],
+ "earlier": [
+  {"profile": "compact", "family_from": 1010, "family_to": 1010, "classes": ["base"], "cores_to": 10},
+  {"profile": "metalfx-max", "family_from": 1009, "family_to": 1009, "classes": ["max", "ultra"], "gb_from": 36},
+  {"profile": "metalfx", "family_from": 1009, "family_to": 1009},
+  {"profile": "basic", "family_from": 1007, "family_to": 1008, "cores_to": 20}
  ]
 }

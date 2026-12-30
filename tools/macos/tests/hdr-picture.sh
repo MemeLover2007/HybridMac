@@ -355,7 +355,7 @@ int main(void) { @autoreleasepool {
     id<MTLTexture> signs = plane(EIGHT, 2048, 8, ^uint32_t(NSUInteger x, NSUInteger y) { return x % 7 < 3 ? eight(99, 99, 99, 0) : eight((uint32_t)(x * 5) & 255, (uint32_t)(x * 3) & 255, (uint32_t)x & 255, (uint32_t)(x * 11) & 255); });
     id<MTLBuffer> goes = [device newBufferWithLength:120 * 68 options:MTLResourceStorageModeShared];
     memset(goes.contents, 0, goes.length);
-    const struct { float size[2], motion[2], view[2], side, part; uint32_t anew, bare; } ask = { .size = { 2048, 8 }, .view = { 1024, 4 }, .side = 2048 / 120.0f, .part = 0.5f };
+    const struct { float size[2], motion[2], view[2], side, part; uint32_t anew, bare; int32_t down, spare; } ask = { .size = { 2048, 8 }, .view = { 1024, 4 }, .side = 2048 / 120.0f, .part = 0.5f, .down = 1 };
     const typeof(ask) *asked = &ask;
     for (int look = 0; look < 2; look++) for (int f = HDR_NEAREST; f <= HDR_SHRINK; f++) for (int w = 1024; w <= 1536; w += 512) {
         hdr_look = look; settle();

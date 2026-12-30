@@ -14,6 +14,7 @@ import subprocess as sp
 import sys
 import tempfile
 import time
+import types
 import unittest
 import zipfile
 from pathlib import Path
@@ -22,7 +23,7 @@ from unittest import mock
 HIER = Path(__file__).resolve().parent
 sys.path[:0] = [str(HIER), str(HIER.parent)]
 from bausteine import GERAET, NAMEN, STARTER, bruecke_bauen, mac_bauen, original_bauen, redstone_legen, uebrig, werkstatt_legen      # noqa: E402
-from kern import benchmark, bericht, fenster, haengt, kopie, lauf, nachher, optionen as o, popups, quelle, umgebung, umstieg, wache, zaun     # noqa: E402
+from kern import benchmark, bericht, controller, fenster, haengt, kopie, lauf, nachher, optionen as o, popups, quelle, umgebung, umstieg, wache, zaun     # noqa: E402
 from kern.lage import Lage, laufzeit, redstone                                          # noqa: E402
 from kern.orte import AELTER, OHNE_REDSTONE, SCHUTZ, Orte                               # noqa: E402
 
@@ -141,8 +142,8 @@ class Lauf(Basis):
             menue.write_text(text)
             ist.append((*start('--log', 'on'), auswahl()['frame_generation']))
         self.assertEqual(ist, [
-            (0, '0:', ['What you changed in the F10 menu also counts for the next start. Frame generation: Apple MetalFX, Upscaler: spatial, Mouse look speed: 2x.'], True, 'on'),
-            (0, '1: [picture] upscaler = spatial [controls] mouse_speed = 2x', ['Still set from the F10 menu in the game: Upscaler spatial, Mouse look speed 2x. Choose "default" there to take it back.'], False, 'on')])
+            (0, '0:', ['What you changed in the F10 menu also counts for the next start. Frame generation: Apple MetalFX, Mouse look speed: 2×, Upscaler: spatial.'], True, 'on'),
+            (0, '1: [picture] upscaler = spatial [controls]', ['Still set from the F10 menu in the game: Upscaler spatial. Choose "default" there to take it back.'], False, 'on')])
         fsr4 = next(x for x in json.loads(self.rufen('state', '--json')[1])['options'] if x['id'] == 'fsr4')
         self.assertIn('"Upscaler: spatial" in the F10 menu', next(w['text'] for w in fsr4['values'] if w['id'] == fsr4['value']))
 
@@ -247,6 +248,31 @@ class Lauf(Basis):
         self.assertEqual(lesen(), (['fixes: read'], 'Z:'+str(self.w/'privat/korrekturen/korrekturen.txt').replace('/', '\\')))
         p.unlink()
         self.assertEqual(lesen(), ([], None))
+
+    def test_eigene_tasten_kommen_an(self):
+        """Als Datei im Laufordner, die das Spiel lesen darf und nicht aendern. Ohne eigene ist sie leer: Dann ist alles wie immer, und umstellen geht trotzdem, waehrend es
+        laeuft. Ein Programm ohne den Schalter bekommt sie nicht. Im Log steht nur, wie viele es sind."""
+        exe = self.w/'hybrid/probe.exe'
+
+        def lesen():
+            code, zeilen, run = self.starten('--log', 'on')
+            self.assertEqual(code, 0, zeilen)
+            with zipfile.ZipFile(next(x for x in zeilen if x['art'] == 'log')['log']['path']) as paket:
+                teile = {n: paket.read(n).decode(errors='replace') for n in paket.namelist() if not n.endswith('/')}
+            self.assertEqual([n for n, text in teile.items() if n != 'game.log' and ('Mouse4' in text or 'tasten' in n)], [])
+            alles = '\n'.join(teile.values())
+            return [z for z in teile['game.log'].splitlines() if z.startswith('keys')], '1 action on other keys' in alles
+        self.assertEqual(lesen(), ([], False))
+        exe.write_text('exe WINMAC_KEY_BINDINGS')
+        self.rufen('keys', 'set', 'foot.jump', 'Mouse4')
+        self.assertEqual(lesen(), (['keys: foot.jump=Mouse4 '], True))
+        exe.write_text('exe')           # nach "Go back": Die Datei liegt da, und nichts davon gilt
+        self.assertEqual(lesen(), ([], False))
+        exe.write_text('exe WINMAC_KEY_BINDINGS')
+        self.rufen('keys', 'reset')
+        self.assertEqual(lesen(), (['keys: '], False))
+        (self.w/'zustand/tasten.json').write_text('kaputt')         # damit startet es auch
+        self.assertEqual(lesen(), (['keys: '], False))
 
     def test_gepackte_shader_kommen_an(self):
         """Die Werkstatt legt sie neben den vorgewaermten Speicher. Das Spiel bekommt sie ohne Einstellung und darf sie durch den Zaun lesen, nicht aendern.
@@ -468,7 +494,8 @@ class Lauf(Basis):
         self.assertEqual((code, run), (0, None), zeilen)
         with zipfile.ZipFile(next(x for x in zeilen if x['art'] == 'log')['log']['path']) as paket:
             s = json.loads(paket.read('summary.json'))
-        self.assertGreater(s['left_out_MB'], 1)
+        self.assertEqual(s['left_out_MB'], 0)
+        self.assertGreater(s['frames_only_counted']['frames'], 1000)
         self.assertTrue(s['guard']['confirmed'])                    # der Anfang mit den Einstellungen ist noch da
         self.assertTrue(s['confirmed_by_log']['traffic'])
         self.assertAlmostEqual(s['performance']['average_fps'], 1000/35, 1)
@@ -556,6 +583,122 @@ class Lauf(Basis):
         (self.w/'env.json').write_text('{"WINMAC_METAL_BOUNDS": "0"}')
         self.assertEqual([wache.zurueck(self.lage.orte, self.w).strip() for _ in 'ab'], [satz, ''])
 
+    def test_ein_fehler_der_karte_schaltet_auch_das_schnellere_metalfx_aus(self):
+        """"Experimental faster MetalFX" gibt es nur auf M1 und M2. Es geht denselben Weg wie die Option davor, wenn MetalFX wirklich damit rechnete: nicht mit FSR 4 und nicht ab dem M3, der es von
+        selbst so macht. Waeren einmal beide an, nennt der Satz beide, und beide sind aus"""
+        os.environ['WINMAC_PRUEFUNG_M2'] = '1'          # siehe bausteine.py
+        self.addCleanup(os.environ.pop, 'WINMAC_PRUEFUNG_M2')
+        datei = self.w/'zustand/auswahl.json'
+        gemerkt = lambda: tuple(json.loads(datei.read_text())[n] for n in ('metalfx_direct', 'm5_shaders'))
+        andere = '"M3/M4 Experimental Shader Speedup" was on. It is off again now.'
+        eins, beide = '"Experimental faster MetalFX" was on. It is off again now.', '"M3/M4 Experimental Shader Speedup" and "Experimental faster MetalFX" were on. They are off again now.'
+        code, zeilen, _ = self.starten('--fsr4', 'off', '--metalfx-direct', 'on')
+        self.assertEqual((code, gemerkt(), eins in str(zeilen)), (0, ('on', 'off'), False))
+        self.assertIn(', Experimental faster MetalFX on', str(zeilen))
+        code, zeilen, _ = self.starten('--fsr4', 'off', '--metalfx-direct', 'on', art='karte')
+        self.assertNotEqual(code, 0)
+        self.assertEqual((gemerkt(), self.art(zeilen, 'hang')[-1].count(eins)), (('off', 'off'), 1))
+        an = dict(WINMAC_METALFX_DIRECT='1', WINMAC_FSR4='0', WINMAC_METAL_GPU_FAMILY='1008', WINMAC_METAL_BOUNDS='1')
+        vorher = json.dumps(dict(json.loads(datei.read_text()), metalfx_direct='on', m5_shaders='on'))
+        for i, (mehr, satz, danach) in enumerate((({}, eins, ('off', 'on')), (dict(WINMAC_METAL_BOUNDS='0'), beide, ('off', 'off')), (dict(WINMAC_METAL_GPU_FAMILY='1007'), eins, ('off', 'on')),
+                                                  (dict(WINMAC_FSR4='412'), '', ('on', 'on')), (dict(WINMAC_METAL_GPU_FAMILY='1009'), '', ('on', 'on')),
+                                                  (dict(WINMAC_METAL_GPU_FAMILY='1009', WINMAC_METAL_BOUNDS='0'), andere, ('on', 'off')), (dict(WINMAC_METAL_GPU_FAMILY='1010'), '', ('on', 'on')), (dict(WINMAC_METAL_GPU_FAMILY=''), '', ('on', 'on')),
+                                                  (dict(WINMAC_METALFX_DIRECT='0'), '', ('on', 'on')))):
+            run = self.w/('lauf-%d' % i)
+            run.mkdir()
+            (run/'env.json').write_text(json.dumps(dict(an, **mehr)))
+            datei.write_text(vorher)
+            self.assertEqual(([wache.zurueck(self.lage.orte, run).strip() for _ in 'ab'], gemerkt()), ([satz, ''], danach), mehr)
+        datei.unlink()
+        (self.w/'lauf-3/env.json').write_text(json.dumps(an))
+        self.assertEqual(wache.zurueck(self.lage.orte, self.w/'lauf-3').strip(), '"Experimental faster MetalFX" was on. Please turn it off.')
+
+    def test_amds_netze_auf_der_neural_engine_nach_einem_haenger(self):
+        """Auch das geht nach einem Haenger bald nach dem Start von selbst aus. Der Schalter steht nur in der Umgebung, wenn es an war und AMD Redstone gewaehlt"""
+        datei = self.w/'zustand/auswahl.json'
+        datei.parent.mkdir(exist_ok=True)
+        for i, (e, satz, danach) in enumerate((({'WINMAC_REDSTONE_NEURAL': '1'}, '"Redstone on the Neural Engine (experimental)" was on. It is off again now.', 'off'), ({}, '', 'on'))):
+            run = self.w/('neural-%d' % i)
+            run.mkdir()
+            (run/'env.json').write_text(json.dumps(e))
+            datei.write_text(json.dumps(dict(redstone_neural='on')))
+            umgebung.versuch_merken('neural', self.lage.orte)           # "trial neural" ist dasselbe: Auch das stuende sonst beim naechsten Start wieder an
+            self.assertEqual((wache.zurueck(self.lage.orte, run).strip(), json.loads(datei.read_text())['redstone_neural']), (satz, danach))
+            self.assertEqual(umgebung.versuch_gewaehlt(self.lage.orte), 'neural'*(not satz))
+            umgebung.versuch_merken('wait', self.lage.orte)             # ein anderer Versuch bleibt
+            (run/'m5_aus').unlink(missing_ok=True)
+            self.assertEqual((wache.zurueck(self.lage.orte, run).strip(), umgebung.versuch_gewaehlt(self.lage.orte)), (satz, 'wait'))
+            umgebung.versuch_datei(self.lage.orte).unlink()
+
+    def test_die_neural_engine_vor_dem_start(self):
+        """Setup kommt nur, wenn hier noch nichts geprobt ist. Danach beginnt das Spiel auf jeden Fall, und ohne eine gute Probe hier ohne den Schalter. Wer ihn nicht hat, merkt von alldem nichts"""
+        wahl = dict(lauf.o.STANDARD, output='4k', inner='960x544', frame_generation='redstone')         # die Zwischenbilder entstehen dann bei 1440p
+        lage = types.SimpleNamespace(redstone=Path('/r'), geraet=dict(chip='Apple M4', build='26C1'), orte=types.SimpleNamespace(ordner=Path('/z')))
+        gut, nein, offen, bleibt = ('gut', ''), ('nein', 'the numbers are too far off'), ('offen', ''), 'AMD Redstone stays on the graphics chip: %s.'
+        for folge, geht, setup, saetze in (([gut], True, 0, []), ([nein], False, 0, [bleibt % nein[1]]), ([offen, gut], True, 1, []), ([offen, nein], False, 1, [bleibt % nein[1]]),
+                                           ([offen, offen], False, 1, [bleibt % 'Setup could not prepare it for the Neural Engine'])):
+            for fehler, versuch in ((None, ''), (sp.TimeoutExpired('x', 1), 'neural'), (OSError(), 'wait')):
+                e, angaben = dict(WINMAC_REDSTONE_NEURAL='1', A='b'), dict(versuch=versuch)
+                with mock.patch.object(lauf, 'neural_stand', side_effect=folge) as stand, mock.patch.object(lauf.sp, 'run', side_effect=fehler) as run, mock.patch.object(wache, 'sagen') as sagt:
+                    lauf.neural_bereiten(lage, wahl, e, angaben)
+                self.assertEqual((e, angaben), (dict(A='b', **({'WINMAC_REDSTONE_NEURAL': '1'} if geht else {})), dict(versuch=versuch if geht or versuch == 'wait' else '')), folge)
+                self.assertEqual({x.args for x in stand.call_args_list}, {(Path('/r'), '2560x1440', 'Apple M4', '26C1')})
+                self.assertEqual([x.args[0] for x in sagt.call_args_list if x.args[1] == 'note'], saetze)
+                self.assertEqual([x.args[1] for x in sagt.call_args_list if x.args[1] != 'note'], ['step']*setup)
+                self.assertEqual([x.args[0][3:] for x in run.call_args_list], [[str(lauf.EINRICHTEN), 'neural', '2560x1440', '--json']]*setup)
+                self.assertEqual([x.kwargs['env']['WINMAC_HYBRID_PFADE'] for x in run.call_args_list], ['/z/pfade.json']*setup)
+        with mock.patch.object(lauf, 'neural_stand') as stand:
+            lauf.neural_bereiten(lage, wahl, {}, {})
+        self.assertFalse(stand.called)
+        self.assertTrue(lauf.EINRICHTEN.is_file())
+        quelle = Path(lauf.__file__).read_text(encoding='utf-8')
+        self.assertLess(quelle.index('umgebung.bauen(wahl, lage, run)'), quelle.index('        neural_bereiten(lage, wahl, e, angaben)\n'))
+        self.assertLess(quelle.index('        neural_bereiten(lage, wahl, e, angaben)\n'), quelle.index('        run.mkdir(mode=0o700, parents=True)\n'))
+
+    def test_setup_macht_die_netze_fuer_jede_neue_groesse(self):
+        """Andere Ausgabe, anderes Bildformat: Vor dem naechsten Start macht Setup die Netze dafuer, genau fuer die Groesse, die das Spiel bekommt. Zurueck zur alten Groesse kommt es nicht noch einmal.
+        Jede Groesse, die das Fenster anbietet, haben die Netze"""
+        d, chip, build = self.w/'redstone', 'Apple M4', '26C1'
+        lage = types.SimpleNamespace(redstone=d, geraet=dict(chip=chip, build=build), orte=types.SimpleNamespace(ordner=self.w))
+        fertig, gemacht, kommt = types.SimpleNamespace(returncode=0), [], []
+
+        def macht(befehl, **_):
+            if befehl[3:5] != [str(lauf.EINRICHTEN), 'neural']:
+                return fertig                               # der Schreiber sagt: Die Dateien passen
+            gemacht.append(befehl[5])
+            o_ = d/'neural'/befehl[5]
+            o_.mkdir(parents=True)
+            (o_/'redstone.json').write_text(json.dumps(dict(tested=dict(ok=True, chip=chip, build=build))))
+            return fertig
+        hier = [(f, a, i) for f in o.FORMATE for a in o.AUSGABE for i in ('1280x720', '1920x1080')]        # aus dem kleineren entstehen die Bilder fuer 4K bei 1440p
+        with mock.patch.object(lauf.sp, 'run', side_effect=macht), mock.patch.object(wache, 'sagen'):
+            for f, a, i in hier+hier[::-1]:                 # hin und wieder zurueck
+                wahl = o.angepasst(dict(o.STANDARD, frame_generation='redstone', aspect=f, output=a, inner=i))[0]
+                e = {'WINMAC_REDSTONE_NEURAL': '1'}
+                lauf.neural_bereiten(lage, wahl, e, {})
+                self.assertEqual((e, wahl['frame_generation']), ({'WINMAC_REDSTONE_NEURAL': '1'}, 'redstone'), (f, a, i))
+                kommt.append('%dx%d' % o.ausgabe(wahl, o.skaliert_auf(wahl)))
+        self.assertEqual(gemacht, sorted(set(kommt), key=kommt.index))
+        sys.path.insert(0, str(lauf.EINRICHTEN.parents[1]/'macos/redstone'))
+        self.addCleanup(sys.path.pop, 0)
+        import layout
+        self.assertEqual(set(gemacht), {'%dx%d' % x for x in layout.DISPLAYS})
+
+    def test_setup_laeuft_waehrend_der_starter_seine_sperre_haelt(self):
+        """neural_bereiten ruft Setup mitten im Start. Setup laesst die Sperre dann gelten, weil der Starter es selbst rief. Von jemand anderem gerufen, wartet es nicht und sagt, warum"""
+        orte = self.lage.orte
+        kind = ('import pathlib, sys, types\nsys.path.insert(0, %r)\nimport einrichten\ntry:\n    with einrichten.allein(types.SimpleNamespace(heim=pathlib.Path(%r), pfade={})): print("in")\n'
+                'except einrichten.Abbruch as e: print(e)' % (str(lauf.EINRICHTEN.parent), str(orte.ordner)))
+        ruft = lambda: sp.run([sys.executable, '-I', '-B', '-c', kind], capture_output=True, text=True, timeout=30)
+        with lauf.allein(orte):
+            r = ruft()
+            self.assertEqual((r.stdout, r.stderr), ('in\n', ''))
+        haelt = 'import fcntl, sys\nf = open(%r, "rb"); fcntl.flock(f, fcntl.LOCK_EX); print("has it", flush=True); sys.stdin.read()' % str(orte.ordner/'starter.lock')
+        with sp.Popen([sys.executable, '-I', '-B', '-c', haelt], stdin=sp.PIPE, stdout=sp.PIPE, text=True) as fremd:
+            self.assertEqual(fremd.stdout.readline(), 'has it\n')
+            self.assertEqual(ruft().stdout, 'The game is running. Please quit it first.\n')
+            fremd.stdin.close()
+
     def test_die_grenze_steht_in_der_uebersicht(self):
         """Nur wenn sie eine andere ist als die des Spiels."""
         for rate, ende in (('30', 'traffic 50 %'), ('40', 'traffic 50 %, frame limit 40 FPS'), ('60', 'traffic 50 %, frame limit 60 FPS'), ('max', 'traffic 50 %, no frame limit')):
@@ -624,6 +767,14 @@ class Weiter(Basis):
         aus = self.rufen('logs', 'pack', '--json')[1]
         self.assertIn('Dropouts   1 of the graphics chip, the game went on\n', json.loads(aus)['summary']+'\n', aus)
         self.assertEqual([z.split('.')[0] for z in self.art(zeilen, 'log')], ['The graphics chip dropped out in this session, and the game went on'])
+
+    def test_der_grafikspeicher_war_voll(self):
+        """Lief der Speicher des Grafikchips voll, sagt es ein Satz nach dem Spiel, und sonst keiner. Was andere Programme belegen, ist eine andere Sache mit einem eigenen Satz"""
+        with mock.patch.dict(os.environ, WINMAC_PRUEFUNG_OFFEN='Something Big'):          # siehe bausteine.py
+            for art, mal in (('voll', 1), ('gut', 0)):
+                code, zeilen, run = self.starten(art=art)
+                self.assertEqual([sum(z.startswith(satz) for z in self.art(zeilen, 'note')) for satz in
+                                  ('The graphics memory was full, and the graphics chip dropped work.', 'Still open: Something Big (1.5 GB). The game is short of that memory.')], [mal, 1], zeilen)
 
     def test_ein_fehler_des_spiels_und_es_geht_weiter(self):
         """Kehrt das Spiel aus einem Aufruf zurueck, der es sonst beendet haette (WINMAC_TRAP_RETURNS), erfaehrt der Spieler es, und das Protokoll bleibt da, auch wenn er keins bestellt hat"""
@@ -900,6 +1051,16 @@ class Abbruch(Basis):
                 self.assertIsNone(run)                  # alles abgeschlossen und weggeraeumt
                 self.assertEqual(uebrig(self.w), [])
 
+    def test_das_loeschen_darf_zu_ende_kommen(self):
+        """Den Laufordner loescht ein eigener Prozess, auf den niemand wartet. Auf einem Mac, der viel zu tun hat, lief er am Ende einer Pruefung manchmal noch, und die war dann rot"""
+        ordner = self.lage.orte.laeufe/'viel'
+        for i in range(40):
+            (ordner/str(i)).mkdir(parents=True)
+            for k in range(100):
+                (ordner/str(i)/str(k)).touch()
+        lauf.wegwerfen(self.lage.orte, ordner)
+        self.assertEqual((uebrig(self.w), list(self.lage.orte.laeufe.iterdir())), ([], []))
+
     def test_abbruch_vor_dem_spiel(self):
         """Noch beim Kopieren abgebrochen: Das Spiel startet nicht, und der naechste Start raeumt den angefangenen Ordner weg."""
         def nach(p):
@@ -967,6 +1128,53 @@ class Abbruch(Basis):
             pass
 
 
+class Trigger(Basis):
+    """Wie auch immer das Spiel endet: Der Starter laesst die Trigger des DualSense los (loslassen.py), wartet nicht darauf, und was dabei schiefgeht, merkt niemand"""
+    def losgelassen(self, wie_oft=1, wartet=10):
+        p, bis = self.w/'losgelassen', time.monotonic()+wartet
+        while (not p.is_file() or len(p.read_text()) < wie_oft) and time.monotonic() < bis:
+            time.sleep(.02)
+        return len(p.read_text()) if p.is_file() else 0
+
+    def test_nach_jedem_ende(self):
+        def abbrechen(p):
+            while '"running"' not in p.stdout.readline():
+                pass
+            self.assertEqual(self.losgelassen(wartet=.3), i-1)       # erst danach
+            os.killpg(p.pid, signal.SIGINT)
+        for i, (art, nach) in enumerate((('gut', None), ('absturz', None), ('laeuft', abbrechen)), 1):
+            with self.subTest(art):
+                self.starten(art=art, nach=nach)
+                self.assertEqual(self.losgelassen(i), i)
+
+    def test_auch_wenn_macos_den_prozess_festhaelt(self):
+        def nach(p):
+            z = ''
+            while '"running"' not in z:
+                z = p.stdout.readline()
+            self.pid = json.loads(z)['pid']
+            time.sleep(1)
+            p.send_signal(signal.SIGINT)
+        self.fest('fest', nach)
+        self.assertEqual(self.losgelassen(), 1)
+
+    def test_nicht_wo_es_nichts_zu_tun_gibt(self):
+        for controller_ in ('keyboard', 'xbox'):
+            code, zeilen, _ = self.starten('--controller', controller_)
+            self.assertEqual((code, self.losgelassen(wartet=.5)), (0, 0), zeilen)
+
+    def test_es_haelt_nichts_auf(self):
+        """Es haengt oder geht nicht: Das Spiel endet genauso, mit denselben Meldungen, und der Starter ist fertig, waehrend es noch haengt"""
+        def lauf_(text):
+            (self.w/'loslassen.py').write_text(text)
+            code, zeilen, _ = self.starten()
+            self.assertEqual(self.art(zeilen, 'raw'), [])
+            return code, self.art(zeilen, 'end')
+        self.assertEqual(lauf_('das ist kein Python'), (0, ['The game has ended.']))
+        self.assertEqual(lauf_('import os, pathlib, time; pathlib.Path(__file__).with_name("haengt").write_text(str(os.getpid())); time.sleep(300)'), (0, ['The game has ended.']))
+        os.kill(int((self.w/'haengt').read_text()), signal.SIGKILL)
+
+
 class Benchmark(Basis):
     """Der eingebaute Benchmark: eigener Spielstand, feste Einstellungen, 4 Minuten, und das Spiel geht von selbst zu. Vom Menschen vor dem Mac bleibt alles, wie es war."""
 
@@ -987,7 +1195,7 @@ class Benchmark(Basis):
         self.assertEqual(code, 0, zeilen)
         self.assertEqual(self.art(zeilen, 'end'), ['The game has ended.'])
         schritte = ' '.join(self.art(zeilen, 'step'))
-        for stueck in ('fresh copies of the Wine profile, the save of the benchmark', "Raul's mission is right next to you", 'running, for 4 minutes', 'is done. The game closes by itself'):
+        for stueck in ('fresh copies of the Wine profile, the save of the benchmark', "Look for Raul's mission on the game's map", 'running, for 4 minutes', 'is done. The game closes by itself'):
             self.assertIn(stueck, schritte)
         self.assertIn('Benchmark: 28.6 real frames per second on average, 28.6 in the median, over 4 minutes.', self.art(zeilen, 'note'))
         self.assertEqual((s['ended'], s['performance']['seconds'], s['benchmark_run']), ('benchmark finished', 240, dict(
@@ -1106,8 +1314,8 @@ class Benchmark(Basis):
     def test_ohne_die_wahl_unter_f10(self):
         """Ein Benchmark beginnt ohne das, was jemand im Spiel unter F10 eingestellt hat, und aendert daran nichts"""
         self.assertEqual(self.rufen('state', '--save', '--choice', '{"traffic": 0.8}', '--json')[0], 0)
-        (self.w/'zustand/f10.json').write_text('{"lines": {"mouse_speed": "2x"}, "beside": {}}')
-        (self.w/'spiel/f10').write_text('[picture]\nupscaler = bilinear\nanti_lag = off\n[controls]\nmouse_speed = 3x\n')
+        (self.w/'zustand/f10.json').write_text('{"lines": {"present_filter": "linear"}, "beside": {}}')
+        (self.w/'spiel/f10').write_text('[picture]\nupscaler = bilinear\nanti_lag = off\n[controls]\ncontrol_scheme = classic\n')
         gespeichert = lambda: [(self.w/'zustand'/n).read_text() for n in ('auswahl.json', 'f10.json')]
         vorher = gespeichert()
         code, zeilen, _, text = self.fahren('kurz', '--benchmark', 'x')
@@ -1132,8 +1340,8 @@ class Benchmark(Basis):
     def test_seine_einstellungen_gelten(self):
         """Die Vorgabe steht hier noch einmal. Aenderte sonst jemand die beiden Profile, liessen sich neue Ergebnisse still nicht mehr mit den alten
         vergleichen."""
-        fest = dict(output='1080p', inner='1280x720', fsr4='on', sharpness='game', texture_filter='game', raytracing='on', draw_distance=.7, pedestrians=.5, traffic=.5, prewarmed='on', log='on', log_level='medium',
-                    frame_rate='30', hdr='off', anti_lag='off')
+        fest = dict(output='1080p', inner='1280x720', fsr4='on', sharpness='game', texture_filter='game', heat_haze='on', distance_blur='on', depth_of_field='on', vignette=100, raytracing='on', draw_distance=.7, pedestrians=.5, traffic=.5, prewarmed='on', log='on', log_level='medium',
+                    frame_rate='30', hdr='off', anti_lag='off', first_person='off', input_guide='off', redstone_neural='off')
         rate = o.Option('frame_rate', 'Frame rate', 'picture', tuple(o.Wert(x, x) for x in ('30', '40', '60', 'max')), '', ())
         for art in 'xs':
             for x in ('30', '40', '60', 'max'):
@@ -1151,6 +1359,19 @@ class Benchmark(Basis):
             self.assertEqual(code, 1)
             self.assertIn('always uses its own settings', text)
 
+    def test_das_blatt_bleibt_niedrig(self):
+        """Bis 125 Zeichen hat ein Schritt im Fenster zwei Zeilen, von 80 bis 160 Prozent Groesse. Mit einer dritten wird das Blatt hoeher, und es rollt nicht"""
+        self.assertEqual([x for x in benchmark.SCHRITTE if len(x) > 125], [])
+
+    def test_keine_eigene_wahl_veraendert_ihn(self):
+        """Was jemand auch eingestellt hat, der Benchmark faehrt gleich. Kommt eine Option dazu, faellt dieser Test durch, bis feststeht, ob sie ihn veraendern darf"""
+        werte = lambda x: [w.id for w in x.werte]+([x.regler.von, x.regler.bis] if x.regler else [])
+        for art in 'xs':
+            soll = benchmark.wunsch(art, o.STANDARD)
+            anders = {x.id for x in o.OPTIONEN for w in werte(x) if benchmark.wunsch(art, dict(o.STANDARD, **{x.id: w})) != soll}
+            self.assertEqual(anders, set(benchmark.EIGEN)-{'version'})      # das Original kann ihn nicht fahren, da nimmt er den Hybrid
+        self.assertEqual({n: soll[n] for n in ('first_person', 'input_guide', 'frame_rate_shown')}, dict(first_person='off', input_guide='off', frame_rate_shown='max'))
+
     def test_was_ein_mac_nicht_kann(self):
         klein = Lage(self.lage.orte, dict(geraet=dict(GERAET, chip='Apple M4', familie=1009, ram_gib=16), optionen={}))
         a = benchmark.anzeige(klein, self.wahl)
@@ -1167,6 +1388,17 @@ class Benchmark(Basis):
         alt = Lage(self.lage.orte, dict(geraet=GERAET, optionen=dict(metal4=dict(geht='nein', grund='Metal says this Mac has no Metal 4.'))))
         self.assertIn('needs Metal 4', benchmark.anzeige(alt, self.wahl)['reason'])
         self.assertEqual(a['settings'], 'Always the same settings: 1280 × 720 shown at 1920 × 1080, FSR 4, ray tracing, draw distance 70 %, pedestrians and traffic 50 %, at most 30 frames per second.')
+
+    def test_immer_in_16_9(self):
+        """In einem anderen Format hat das Bild mehr Pixel, dann waeren die Ergebnisse nicht zu vergleichen. Wer eines gewaehlt hat, liest es, und seine Wahl bleibt"""
+        self.lage.merker['bildformate'] = {'16x10', '21x9'}
+        ohne = benchmark.anzeige(self.lage, self.wahl)
+        for k, name in (('16x10', '16:10'), ('21x9', '21:9')):
+            a, eigener = benchmark.anzeige(self.lage, dict(self.wahl, aspect=k)), dict(self.wahl, aspect=k)
+            self.assertEqual(a, dict(ohne, settings=ohne['settings']+' The picture is always 16:9 here, not your %s.' % name))
+            for art in 'xs':
+                self.assertEqual((benchmark.wunsch(art, eigener)['aspect'], eigener['aspect']), ('16x9', k))
+        self.assertNotIn('16:9', ohne['settings'])
 
     def test_zu_wenig_speicher_fuer_beide(self):
         """Genannt wird die Konsole, die weniger braucht. Sonst stehen im selben Fenster zwei Zahlen."""
@@ -1496,6 +1728,24 @@ class Hybrid(Basis):
         drehbuch.rename(drehbuch.with_suffix('.weg'))
         self.assertEqual(start(), (1, None, None, 'dualsense', True))
 
+    def test_eigene_controller_einstellungen(self):
+        """Das Spiel bekommt sie in seinen Laufordner, auch wenn nichts umgestellt ist. Ein aelteres Programm, das sie nicht kennt, startet wie bisher"""
+        def start(*worte):
+            _, zeilen, run = self.starten(*worte, art='absturz')         # nach einem guten Ende waere der Laufordner weg
+            self.assertTrue(run, zeilen)
+            datei = run/controller.FUERS_SPIEL
+            return datei.read_text() if datei.exists() else None, json.loads((run/'env.json').read_text()).get(controller.SCHALTER), run
+        self.assertEqual(start()[:2], (None, None))
+        (self.w/'hybrid'/'probe.exe').write_text('exe WINMAC_PAD_SETTINGS')
+        text, wert, run = start()
+        self.assertEqual((text, wert), ('', umgebung.win(run/controller.FUERS_SPIEL)))
+        controller.umstellen(self.lage.orte, ['dualsense.R1=RT', 'dualsense.vibration=80'])
+        self.assertEqual(start()[0], 'dualsense.both.R1=RT\ndualsense.vibration=80\n')
+        self.assertEqual(start('--controller', 'keyboard')[:2], (None, None))
+        zeilen = self.starten('--log', 'on', '--controller', 'dualsense')[1]
+        with zipfile.ZipFile(next(z for z in zeilen if z['art'] == 'log')['log']['path']) as paket:
+            self.assertRegex(paket.read('summary.txt').decode(), r'(?m)^  Controller settings +DualSense: 1 button of your own, vibration 80 %$')
+
     def test_falsche_bruecke(self):
         bruecke_bauen(self.w/'hybrid/bruecke/aarch64-unix/winmac_metal.so', 'x86_64')
         self.assertIn('not built for this version', self.lage.orte.hybrid.fehlt())
@@ -1799,6 +2049,77 @@ class Merker(Basis):
                 self.neu_lesen()
                 self.assertEqual((self.lage.start_fehlt(self.wahl), zaun.bauen(run, self.lage, self.wahl)[0]), ('', '/usr/bin/sandbox-exec'))
 
+    def test_der_zaun_laesst_fotos_in_ihren_ordner_und_nirgends_sonst(self):
+        """Mit dem echten Zaun, in einem Ordner nur fuer diese Pruefung: Das Spiel legt den Ordner selbst an, und daneben schreibt es nichts"""
+        run, bilder = self.w/'lauf', self.w/'Pictures'
+        (run/'Spielkopie').mkdir(parents=True)
+        bilder.mkdir()
+        orte = self.lage.orte
+        with mock.patch.object(type(orte), 'fotos', bilder/'HybridMac'):
+            args, e = zaun.bauen(run, self.lage, self.wahl), umgebung.bauen(self.wahl, self.lage, run)[0]
+        self.assertEqual(e['WINMAC_PHOTOS'], str(bilder/'HybridMac'))
+        sh = lambda befehl: sp.run(args+['/bin/sh', '-c', befehl], cwd=bilder, stderr=sp.DEVNULL).returncode
+        self.assertEqual(sh('/bin/mkdir HybridMac && : > HybridMac/.x.part && /bin/mv HybridMac/.x.part "HybridMac/x y.png"'), 0)
+        for verboten in (': > x.png', '/bin/mkdir anders', ': > HybridMacs', '/bin/mv "HybridMac/x y.png" x.png', '/bin/cat "HybridMac/x y.png"'):
+            self.assertNotEqual(sh(verboten), 0, verboten)
+        self.assertEqual(sorted(str(p.relative_to(bilder)) for p in bilder.rglob('*')), ['HybridMac', 'HybridMac/x y.png'])
+        # Ohne einen Ort dafuer steht nichts davon da, und das Spiel sagt, dass es nicht speichern darf
+        (run/'Spiel.sb').unlink()
+        with mock.patch.object(type(orte), 'fotos', None):
+            zaun.bauen(run, self.lage, self.wahl)
+            self.assertNotIn('WINMAC_PHOTOS', umgebung.bauen(self.wahl, self.lage, run)[0])
+        self.assertNotIn('HybridMac"', (run/'Spiel.sb').read_text())
+        self.assertNotIn('WINMAC_PHOTOS', umgebung.bauen(self.wahl, self.lage)[0])         # Die Werkstatt fragt ohne einen Lauf: Fuer die Shader zaehlt er nicht
+
+    def test_der_zaun_laesst_die_controller_einstellungen_lesen(self):
+        """Mit dem echten Zaun: Das Spiel liest sie in seinem Laufordner, auch nachdem der Starter sie mitten im Spiel ausgetauscht hat, und schreibt sie nie"""
+        run = self.w/'lauf'
+        (run/'Spielkopie').mkdir(parents=True)
+        controller.mitgeben(self.lage.orte, run)
+        args, datei = zaun.bauen(run, self.lage, self.wahl), run/controller.FUERS_SPIEL
+        sh = lambda befehl: sp.run(args+['/bin/sh', '-c', befehl], stdout=sp.PIPE, stderr=sp.DEVNULL, text=True)
+        self.assertEqual(sh('/bin/cat "%s"' % datei).returncode, 0)
+        controller.in_einem_zug(datei, 'dualsense.both.R1=RT\n')
+        self.assertEqual(sh('/bin/cat "%s"' % datei).stdout, 'dualsense.both.R1=RT\n')
+        self.assertNotEqual(sh(': > "%s"' % datei).returncode, 0)
+        self.assertEqual(datei.read_text(), 'dualsense.both.R1=RT\n')
+
+    def test_wo_die_fotos_hinkommen(self):
+        """In den Ordner Bilder, auch wenn der auf einer anderen Platte liegt. Nie dorthin, wohin ein Verweis zeigt, der selbst HybridMac heisst: Der koennte auf alles zeigen"""
+        fotos, haus = lambda: self.lage.orte.fotos, self.w/'haus'
+        (haus/'Pictures').mkdir(parents=True)
+        with mock.patch.object(Path, 'home', return_value=haus):
+            self.assertEqual(fotos(), haus/'Pictures/HybridMac')
+            self.assertFalse(fotos().exists())
+            fotos().symlink_to('/')
+            self.assertIsNone(fotos())
+            (haus/'Pictures/HybridMac').unlink()
+            (haus/'Pictures').rename(self.w/'Meine Bilder')
+            (haus/'Pictures').symlink_to(self.w/'Meine Bilder')
+            self.assertEqual(fotos(), self.w/'Meine Bilder/HybridMac')
+            (haus/'Pictures').unlink()
+            (self.w/'Meine Bilder').rename(self.w/'Meine "Bilder"')
+            (haus/'Pictures').symlink_to(self.w/'Meine "Bilder"')
+            self.assertIsNone(fotos())
+
+    def test_nach_dem_spiel_steht_da_wo_die_fotos_sind(self):
+        ordner, gesagt = self.w/'Pictures/HybridMac', []
+        with mock.patch.object(type(self.lage.orte), 'fotos', ordner), mock.patch.object(wache, 'sagen', lambda *a, **k: gesagt.append((a, k))):
+            lauf.fotos_sagen(self.lage.orte, 0)         # nie ein Foto gemacht: Den Ordner gibt es nicht, und niemand liest etwas davon
+            ordner.mkdir(parents=True)
+            for name, wann in (('HybridMac 2026-12-28 at 10.00.00.png', 1000), ('HybridMac 2026-12-29 at 04.50.12 2.png', 3000), ('HybridMac 2026-12-29 at 04.50.12.png', 2000),
+                               ('Urlaub.png', 3000), ('HybridMac 2026-12-29 at 04.50.12.jpg', 3000), ('.HybridMac 2026-12-29 at 04.50.13.png.part', 3000), ('.anderes.part', 3000)):
+                (ordner/name).write_text('x')
+                os.utime(ordner/name, (wann, wann))
+            lauf.fotos_sagen(self.lage.orte, 4000)
+            self.assertEqual(gesagt, [])
+            lauf.fotos_sagen(self.lage.orte, 1500)
+            lauf.fotos_sagen(self.lage.orte, 2500)
+        zweites = str(ordner/'HybridMac 2026-12-29 at 04.50.12 2.png')
+        self.assertEqual(gesagt, [(('2 photos saved in Pictures > HybridMac.', 'photos'), dict(title='2 photos saved', photo=zweites)),
+                                  (('1 photo saved in Pictures > HybridMac.', 'photos'), dict(title='1 photo saved', photo=zweites))])
+        self.assertEqual({p.name for p in ordner.iterdir() if p.name.startswith('.')}, {'.anderes.part'})       # nur was von uns uebrig war, ist weg
+
     def test_nicht_lesbare_korrekturen_halten_den_start_auf(self):
         """Das Spiel liefe sonst ohne sie, und niemand merkte es: Die Probe im Zaun liest auch diese Datei, bevor etwas startet"""
         run, p = self.w/'lauf', self.w/'zustand/nur-lokal/korrekturen/korrekturen.txt'
@@ -1881,6 +2202,16 @@ class ZweiOrdner(Basis):
             for was in (text, '\n'.join(bericht.eckdaten(s))):
                 self.assertRegex(was, r'\nNOT A PAIR The launcher is older than the program, so it may have set wrong switches\.\n'
                                       r'Version    Hybrid, build a{12}-123456, update 2099-01-01-2\nLauncher   build [0-9a-f]{12,}, update '+re.escape(self.hier)+r'\n')
+
+    def test_das_log_eines_alten_fensters(self):
+        """Von der Umgebung des Fensters bis in das Log: dass es nicht passt, und warum nicht. Ob hier gerade ein richtiges liegt, haengt an diesem Mac"""
+        for umgebung, soll in ((dict(WINMAC_HYBRID_WINDOW='a'*12), ('other', quelle.warum(dict(WINMAC_HYBRID_WINDOW='a'*12)))), (dict(WINMAC_HYBRID_WINDOW=quelle.quelle()), ('same', ''))):
+            with mock.patch.dict(os.environ, umgebung):
+                zeilen = self.starten('--log', 'on')[1]
+            with zipfile.ZipFile(next(z for z in zeilen if z['art'] == 'log')['log']['path']) as paket:
+                s, text = json.loads(paket.read('summary.json'))['launcher'], paket.read('summary.txt').decode()
+            self.assertEqual((s['window'], s['window_why'], 'NOT A PAIR The window' in text), (*soll, soll[0] == 'other'))
+            self.assertIn(soll[1], ('open', 'disk') if soll[0] == 'other' else ('',))
 
     def test_ein_fenster_aus_einer_anderen_fassung(self):
         """/Applications/HybridMac.app kann aelter sein als der Ordner, zu dem es gehoert. Das Fenster sagt, aus welchem Quelltext es ist, und das Log, ob das passt"""

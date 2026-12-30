@@ -737,12 +737,58 @@ pub fn first_person(profile: Option<&Profile>) -> Option<Result<FirstPerson, Str
     })
 }
 
+/// Where the title says whether the player sits at the wheel (`crate::hooks::seat`), as far as that can be checked without
+/// the title.
+pub fn seat(profile: Option<&Profile>) -> Option<Result<sec::Seat, String>> {
+    from_profile(profile, "seat", |p| {
+        let s = p.section::<sec::Seat>("seat")?;
+        Some(s.and_then(|s| winmac_hle::seat::fits(&s).map(|()| s)))
+    })
+}
+
+/// Where the title hands its pad the effects for the triggers (`crate::pad_effects`), as far as that can be checked without
+/// the title.
+pub fn pad_effects(profile: Option<&Profile>) -> Option<Result<sec::PadEffects, String>> {
+    from_profile(profile, "pad_effects", |p| {
+        let s = p.section::<sec::PadEffects>("pad_effects")?;
+        Some(s.and_then(|s| {
+            let k = s.kinds;
+            let mut kinds = [k.off, k.push, k.point, k.buzz, k.push_zones, k.slope, k.buzz_zones];
+            kinds.sort_unstable();
+            if s.left == s.right || kinds.windows(2).any(|two| two[0] == two[1]) {
+                return Err("two things have the same number".to_owned());
+            }
+            Ok(s)
+        }))
+    })
+}
+
 /// How the title's user interface finds its movies, from the profile's `[prompts]`.
 pub struct Prompts {
     /// Where the pointer is to the function that gives a movie's address, and the function that gives a string a text.
     pub address: usize,
     pub assign: usize,
     pub icons: winmac_game::prompts::Icons,
+    /// The function that finds a class by its name, and how it begins; or why it is not known (`[prompts_live]`).
+    pub search: Result<(usize, Vec<u8>), String>,
+}
+
+/// What the profile's `[prompts_live]` adds: the function, and in `icons` the four ways of the direction pad. An error leaves
+/// `icons` as they are and costs only what this section is for.
+fn prompts_live(p: &Profile, icons: &mut winmac_game::prompts::Icons) -> Result<(usize, Vec<u8>), String> {
+    use winmac_game::prompts::Control::{self, Down, Left, Other, Right, Up};
+    let s = p.section::<sec::PromptsLive>("prompts_live").ok_or("the title profile has no [prompts_live]")??;
+    let mut more = icons.clone();
+    for (number, word) in &s.ways {
+        let way = Control::from_word(word).filter(|way| [Up, Down, Left, Right].contains(way));
+        let icon = more.0.iter_mut().find(|(n, control)| number.parse() == Ok(*n) && *control == Other);
+        let (Some(way), Some(icon)) = (way, icon) else {
+            return Err(format!("[prompts_live]: ways: {number} = {word:?} is no other symbol and its way"));
+        };
+        icon.1 = way;
+    }
+    *icons = more;
+    Ok((s.search.rva as usize, s.search.bytes))
 }
 
 /// The way of the title's button symbols (`crate::prompts`).
@@ -762,7 +808,9 @@ pub fn prompts(profile: Option<&Profile>) -> Option<Result<Prompts, String>> {
             if address % 8 != 0 {
                 return Err(format!("{} is no place of a pointer", s.address));
             }
-            Ok(Prompts { address, assign: called(p, &s.assign)?, icons: Icons(icons.collect::<Result<_, _>>()?) })
+            let mut icons = Icons(icons.collect::<Result<_, _>>()?);
+            let search = prompts_live(p, &mut icons);
+            Ok(Prompts { address, assign: called(p, &s.assign)?, icons, search })
         })())
     })
 }
@@ -919,6 +967,74 @@ arena = "arena"
         Box::leak(Box::new(Profile::parse(text, Path::new("profile.toml")).unwrap()))
     }
 
+    /// A made-up title's seats. Without the section, or with something missing or impossible, the driving keys stay by hand.
+    #[test]
+    fn the_seat_is_only_what_the_profile_says() {
+        let text = r#"
+format = 1
+[image]
+unverified = true
+[seat]
+map = { rva = 0x18000, bytes = [0x41, 0x55, 0x53, 0x56, 0x57] }
+stopped = [0x25000, 0x25001]
+player = 0x25008
+kind_at = 0x11
+handle_at = 0x14
+number = 0xfff
+table = 0x7000
+people = { kind = 9, table = 0x3000, width = 0x25010, slots = 0x25018, parts = 0x25020 }
+vehicles = { kind = 7, table = 0x5000, width = 0x25030, slots = 0x25038, parts = 0x25040 }
+riding = [{ part = 1, bit_at = 0x21, bit = 0x40, vehicle_at = 0x28 }]
+seats = 0x25050
+driver_at = 0x31
+sitting_at = 0x34
+sitting = 4
+everybody = [0x25058, 0x25060]
+size_at = 0x18
+model_at = 0x40
+model_kind_at = 0x52
+model_kind_bits = 0x3
+model_kind = 2
+class_at = 0x54
+aircraft = [1, 4]
+"#;
+        let t = seat(Some(kept(text))).unwrap().unwrap();
+        assert_eq!((t.map.rva, t.riding.len(), t.vehicles.parts, &t.aircraft[..]), (0x18000, 1, 0x25040, &[1, 4][..]));
+        assert!(seat(Some(kept("format = 1\n[image]\nunverified = true\n"))).is_none());
+        for (was, now) in [
+            ("driver_at = 0x31\n", ""),
+            ("driver_at = 0x31", "driver_at = 0x31\nmore = 1"),
+            ("0x41, 0x55, 0x53, 0x56, 0x57", "0x48, 0x83, 0xec, 0x28, 0x90"),
+            ("sitting = 4", "sitting = 0"),
+        ] {
+            assert!(text.contains(was), "{was}");
+            assert!(seat(Some(kept(&text.replacen(was, now, 1)))).unwrap().is_err(), "{now}");
+        }
+    }
+
+    /// A made-up title's effects for the triggers. Without the section, or with something missing, nobody listens.
+    #[test]
+    fn the_effects_for_the_triggers_are_only_what_the_profile_says() {
+        let text = r#"
+format = 1
+[image]
+unverified = true
+[pad_effects]
+slot = 0x25000
+function = 0x18000
+left = 5
+right = 6
+kinds = { off = 12, push = 13, point = 14, buzz = 15, push_zones = 17, slope = 18, buzz_zones = 19 }
+"#;
+        let t = pad_effects(Some(kept(text))).unwrap().unwrap();
+        assert_eq!((t.slot, t.function, t.right, t.kinds.buzz_zones), (0x25000, 0x18000, 6, 19));
+        assert!(pad_effects(Some(kept("format = 1\n[image]\nunverified = true\n"))).is_none());
+        for (was, now) in [("right = 6\n", ""), ("right = 6", "right = 5"), ("slope = 18", "slope = 13"), ("slope = 18", "slope = 18, more = 1")] {
+            assert!(text.contains(was), "{was}");
+            assert!(pad_effects(Some(kept(&text.replacen(was, now, 1)))).unwrap().is_err(), "{now}");
+        }
+    }
+
     /// A made-up title's choice of camera. Without the section, or with something missing, there is none.
     #[test]
     fn first_person_is_only_what_the_profile_says() {
@@ -971,9 +1087,24 @@ icons = { 3 = "a", 40 = "other" }
 "#;
         let t = prompts(Some(kept(text))).unwrap().unwrap_or_else(|e| panic!("{e}"));
         assert_eq!((t.address, t.assign), (0x29008, 0x18000));
-        let mut icons = t.icons.0;
-        icons.sort_unstable();
-        assert_eq!(icons, [(3, Control::A), (40, Control::Other)]);
+        let sorted = |mut icons: Vec<(u32, Control)>| {
+            icons.sort_unstable();
+            icons
+        };
+        let plain = [(3, Control::A), (40, Control::Other)];
+        assert_eq!((t.search.unwrap_err().as_str(), sorted(t.icons.0)), ("the title profile has no [prompts_live]", plain.to_vec()));
+        // What the symbols need to change on the screen has a section of its own. One that is not right costs only that.
+        let more = format!("{text}\n[prompts_live]\nsearch = {{ rva = 0x18010, bytes = [1, 2, 3, 4, 5] }}\nways = {{ 40 = \"up\" }}\n");
+        let t = prompts(Some(kept(&more))).unwrap().unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!((t.search, sorted(t.icons.0)), (Ok((0x18010, vec![1, 2, 3, 4, 5])), vec![(3, Control::A), (40, Control::Up)]));
+        for (was, now) in [
+            ("ways = { 40 = \"up\" }\n", ""), ("40 = \"up\"", "40 = \"b\""), ("40 = \"up\"", "40 = \"upwards\""), ("40 = \"up\"", "3 = \"up\""), ("40 = \"up\"", "41 = \"up\""),
+            ("40 = \"up\"", "40 = \"up\", 3 = \"down\""), ("40 = \"up\"", "40 = \"up\", 41 = \"down\""), ("40 = \"up\"", "x = \"up\""), (", bytes = [1, 2, 3, 4, 5]", ""), ("[prompts_live]", "[prompts_live]\nmore = 1"),
+        ] {
+            assert!(more.contains(was));
+            let t = prompts(Some(kept(&more.replace(was, now)))).unwrap().unwrap_or_else(|e| panic!("{e}"));
+            assert!(t.search.is_err_and(|why| why.contains("[prompts_live]")) && sorted(t.icons.0) == plain, "{now}");
+        }
         assert!(prompts(Some(kept("format = 1\n[image]\nunverified = true\n"))).is_none());
         for (was, now) in [
             ("address = \"movie_address\"", "address = \"assign_text\""),

@@ -28,7 +28,7 @@ anything is loaded, and Setup asks again only for something that was not on it. 
 | The few files of the original WinMac that the build needs but this repository does not contain (reasons in `NOTICE`, names and checksums in `original.json`) | its author's GitHub page | about 0.2 MB |
 | The source of the 72 ray tracing programs of the original WinMac | its author's GitHub page, checked with the Git checksum in `ersatz.py`; `strahlen.py` puts a guard around every ray and a fixed limit into every loop before they are compiled | about 6 MB |
 | One file of the original WinMac v0.1.15 with its fixes for the water and fog of the game | its author's GitHub page, checked with the checksum in `korrekturen.py` | 16 KB |
-| Seven files of the original WinMac v0.1.15 with the places in the game that Series X needs for FSR 4 and MetalFX, with the program after which the game forgets a barrier, with the place where it chooses its camera, for first person, and with the way to its button symbols | its author's GitHub page, checked with the checksums in `notizen.py` | 254 KB |
+| Eight files of the original WinMac v0.1.15 with the places in the game that Series X needs for FSR 4 and MetalFX, with the program after which the game forgets a barrier, with the place where it chooses its camera, for first person, with the way to its button symbols, and with where it says who sits at the wheel | its author's GitHub page, checked with the checksums in `notizen.py` | 290 KB |
 | The source code of Wine 11.23 | dl.winehq.org, checksum in `wine_bau.py` | 47 MB |
 | A small signed start program for that Wine | the release of MetalSharp Wine 16.0 on GitHub, checksums and signature in `lader.py` | about 7 MB |
 
@@ -135,7 +135,8 @@ are in one folder. Setup, the shader workshop and the starter find them there, a
     nativ/bridge.patch.gz           single programs you wrote by hand in Metal, as a patch for tools/macos/metal-bridge.sh
     korrekturen/korrekturen.txt     the fixes for water and fog as a finished data file, see below; then nothing is downloaded for them
     fsr4/                           an FSR 4 runtime (src and build); Setup puts a copy here if a WinMac on this Mac has one, or `amd` loads it
-    redstone/                       AMD Redstone, made by `amd`. redstone/amd is what came from AMD, the rest is converted from it
+    redstone/                       AMD Redstone, made by `amd`. redstone/amd is what came from AMD, the rest is converted from it;
+                                    redstone/neural is only there after `neural`
     original/                       files of the original WinMac you already have; Setup then does not ask to download them
 ```
 
@@ -196,6 +197,22 @@ files, of our converter, and the chip that did the test. After every run and eve
 folder is made again from `redstone/amd`, without a question and without a network. If it came from another Mac, the test runs once here. If that
 fails, everything else goes on, and Redstone is not offered until the button gets it again.
 
+### Its two networks on the Neural Engine
+
+```sh
+einrichten.py neural 2560x1440   # for pictures of this size; "off" removes it
+```
+
+HybridMac calls it before the first start with AMD Redstone on an M3 or newer, unless **Redstone on the Neural Engine (experimental)** is off in the window, and the game only uses it with that (`WINMAC_REDSTONE_NEURAL=1`, [tuning.md](../../docs/tuning.md)). `tools/macos/redstone/neural.py` writes both networks once more as five
+models for Core ML, from `redstone/amd` and without a network, Xcode or other tools, to `redstone/neural/2560x1440` (11 MB, and what macOS makes of it).
+macOS translates them for exactly this chip, and one translation I met was wrong in every second square. So a folder counts only with a test on this chip
+and with this build of macOS: `tools/macos/redstone/neural.sh` holds what the Neural Engine makes against what the processor makes of the same numbers. The
+result stands in `redstone.json` in that folder. After an update of HybridMac or macOS, and on another Mac, the next run of Setup tests it again, unless the option is off in the window: then the next start with it does. If the
+test says no, the graphics chip computes all of it, as it does without this. It says no when the numbers are too far off, when macOS gives a model to the processor instead
+(it does that without a word where the Neural Engine of a chip cannot do one), and when a made picture would not even be in time at 15 frames a second. For that both networks run
+30 times a second for five seconds, for a chip that rests in between gets slower. What they took then is in `redstone.json` as well, and the game goes by it: in a scene
+that is too fast for them the graphics chip makes the pictures.
+
 ## FSR 4 from a WinMac on this Mac
 
 A WinMac that has FSR 4 keeps the runtime in `~/Library/Application Support`: in `WinMac` or in `fsr4-native-macos`. If
@@ -248,9 +265,13 @@ Setup only reads this script and never runs it.
 Two more are for first person, with every console. `hooks.rs` says where the game chooses its camera and where the number of the view stands, and
 `firstperson.rs` which number is the game's own first person. Setup takes only these out of them; the rest of `hooks.rs` is not used.
 
-The last two are for the button symbols in the game's own hints, with every console. The game draws them all from one small movie of its interface.
-`run.rs` says where the game asks for the address of a movie, and `prompts.rs` which symbol of that movie shows which button. Setup takes only that out
-of them, none of the code and none of the drawings.
+Two more are for the button symbols in the game's own hints, with every console. The game draws them all from one small movie of its interface.
+`run.rs` says where the game asks for the address of a movie and where it looks up a part of its interface by name, so that symbols on the screen can
+change too, and `prompts.rs` which symbol of that movie shows which button. Setup takes only that out of them, none of the code and none of the drawings.
+
+The last one is for keyboard and mouse, with every console. W is a step on foot and the gas in a car, but the game only knows a controller, where these
+are two different things. `title_controls.rs` says how to get from the player to the vehicle and from there to who sits at its wheel. With that the
+driving keys go on and off by themselves; without it the G key does it. Setup takes only the places and numbers out of it, none of the code.
 
 They belong to the same question as the ray tracing programs, and updates handle them like the fixes for water and fog. `notizen.py` checks the loaded
 files, reads the numbers in them, makes `nur-lokal/notizen/titel.toml` and checks that, too. If one thing is not as expected, nothing is written. A

@@ -12,8 +12,8 @@ import sys
 from pathlib import Path
 
 from . import messlauf, optionen as o, original
-from .orte import ALT_REDSTONE, DURCHGEFALLEN_REDSTONE, HOLEN, NOTIZEN, OHNE_LAUFZEIT, OHNE_REDSTONE, redstone_stand
-from .profile import NEUESTE
+from .orte import AELTER, ALT_REDSTONE, DURCHGEFALLEN_REDSTONE, HOLEN, NOTIZEN, OHNE_GROESSE_REDSTONE, OHNE_LAUFZEIT, OHNE_REDSTONE, redstone_groessen, redstone_stand
+from .profile import neu_und_ungeprueft
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.append(str(REPO/'tools/einrichten'))
@@ -22,8 +22,9 @@ import redstone                                             # noqa: E402
 GERAET = REPO/'tools/einrichten/geraet.py'
 SYSENV = dict(PATH='/usr/bin:/bin:/usr/sbin:/sbin', LC_ALL='C')
 M5 = 1010      # Apple10. FSR 4 rechnet hier mit den Tensor-Befehlen, davor auf einem laengeren Weg (tools/macos/fsr4/build.sh, winmac_apple10)
-VOR_M5 = ('Never run on a chip before the M5. These chips compute it in another way, and that takes the graphics chip longer than on an M5. '
-          'If the game gets slower, choose Off.')
+VOR_M5 = 'A chip before the M5 computes it in another way, and that takes the graphics chip longer: '
+# ms je Bild bei 1080p aus 1280x720, vom Hochrechner allein: Das misst Setup auf jedem Mac (messlauf.py), und in den Logs von Spielern bis 28.12.2026 steht es
+FSR4_GEMESSEN = {1: '', 2: '1.9 ms a frame on an M2 Max', 3: '1.4 ms a frame on an M3 Max, up to 3.7 on an M3 Pro', 4: '1.2 to 1.5 ms a frame on an M4 Max, up to 2.7 on an M4 Pro and 5.6 on an M4'}
 # Frame generation auf M1 bis M4: ein Rat, die Wahl bleibt. Ohne sie rechnet die Karte nur echte Bilder
 # Kurz, weil es auf der Seite "Picture" steht: Mit einer Zeile mehr muesste man sie auf vielen Fenstergroessen rollen
 FG_SCHNELLER = 'Fastest here is frame generation off%s.'
@@ -118,6 +119,7 @@ class Lage:
         self.log_umgestellt = self.log_gewaehlt = False         # ebenso: war das Session log noch aus wie frueher? Oder sagt gerade jemand selbst, wie er es will?
         self.hdr_umgestellt = self.hdr_gewaehlt = False         # und fuer HDR
         self.redstone_umgestellt = self.bilder_gewaehlt = False         # und fuer die Zwischenbilder, sobald AMD Redstone da ist
+        self.format_gewaehlt = False            # waehlt gerade jemand selbst das Bildformat? Dann fragt niemand mehr danach (popups.py, bildwahl)
         self.merker = {}
 
     @classmethod
@@ -131,20 +133,51 @@ class Lage:
             self.merker[name] = tun()
         return self.merker[name]
 
+    def bietet(self, id, wahl):
+        """Steht diese Option hier im Fenster und im Terminal? Das Bildformat erst, wenn das benutzte Programm es kann, die Neural Engine
+        fuer AMD Redstone erst, wenn die Bruecke es kann. Wer schon ein anderes gewaehlt hat und dann zu einem aelteren
+        Programm zurueckgeht, sieht es weiter, grau und mit dem Grund. Der Regler der dunklen Ecken und die der Maus haben keine Werte, die grau sein koennten: Kennt sie ein aelteres
+        Programm nicht, stehen sie nicht da. Die Neural Engine ist von sich aus an: Wo es sie nicht gibt, tut das nichts (umgebung.py, zwischenbilder), und es haelt niemanden auf."""
+        return (o.gibt_es(id, self.familie) and (id != 'aspect' or not o.normal(wahl) or bool(self.bildformate())) and
+                (id not in o.MAUS or not self.einmal('ohne_'+id, lambda: self.orte.hybrid.ohne_mausregler(o.MAUS[id]))) and
+                (id != 'vignette' or not self.einmal('ohne_vignette', self.orte.hybrid.ohne_vignette)) and
+                (id != 'redstone_neural' or not self.einmal('ohne_neural', self.orte.hybrid.ohne_neural)))
+
+    def bildformate(self):
+        """Die Bildformate ausser 16:9, die das benutzte Programm kann"""
+        return self.einmal('bildformate', lambda: self.orte.hybrid.bildformate([k for k in o.FORMATE if k != o.NORMAL]))
+
     def _vom_chip(self, name, wert):
         """Was der Chip nicht kann. Unabhaengig davon, ob schon eingerichtet ist."""
         if (name, wert) == ('raytracing', 'on') and self.familie and self.familie < M3:
             return 'Needs an M3 chip or newer.'
-        if wert == 'on' and not o.gibt_es(name, self.familie):
+        if wert == 'on' and name in o.NUR_AUF and not o.gibt_es(name, self.familie):       # die Neural Engine fuer AMD Redstone ist von sich aus an. Vor dem M3 tut das nichts, und niemand hat es gewaehlt
+            if name == 'metalfx_direct':
+                return 'An M3 or newer does that by itself where macOS lets it.' if (self.familie or 0) >= M3 else 'Only for M1 and M2.'
             return 'An M5 always runs like this.' if (self.familie or 0) >= M5 else 'Only for M3 and M4.'
         if (name, wert) in (('console', 'x'), ('output', '4k')) and (self.geraet.get('ram_gib') or RAM_X) < RAM_X:         # 4K auch nicht als Series S
             return 'Needs %d GB of memory.' % RAM_X
         x = self.pruefung.get(KENNUNG.get((name, wert)), {})
         return (x.get('grund') or 'Does not work on this Mac.') if x.get('geht') == 'nein' else ''
 
+    def geht(self, einstellungen, namen):
+        """Gehen hier von den Einstellungen eines Profils alle diese? Danach richtet sich, was der Starter empfiehlt (profile.py)"""
+        wahl = dict(o.STANDARD, **einstellungen)
+        return not any(o.sperre(n, einstellungen[n], wahl, self) for n in namen)
+
+    def knapp(self, wahl):
+        """So viele GB hat dieser Mac, wenn sie fuer das, was diese Einstellung mehr nimmt (optionen.holt_mehr), eng werden, sonst 0. Er hat dann weniger, als die Series X braucht: Mit
+        16 GB gingen so Auftraege der Grafikkarte verloren."""
+        gb = self.geraet.get('ram_gib') or RAM_X
+        return gb if o.holt_mehr(wahl) and gb < RAM_X else 0
+
     def fsr4_laenger(self):
-        """Ein Satz, wenn FSR 4 auf diesem Chip den laengeren Weg geht, sonst ''. Verboten ist es dort nicht: Das entscheidet, wer spielt."""
-        return VOR_M5 if self.familie and self.familie < M5 else ''
+        """Ein Satz, wenn FSR 4 auf diesem Chip den laengeren Weg geht, sonst ''. Ab dem M3 wird es trotzdem empfohlen, davor entscheidet, wer spielt."""
+        if not self.familie or self.familie >= M5:
+            return ''
+        m = re.search(r'M([1-4])\b', self.chip)
+        ms = FSR4_GEMESSEN[int(m[1]) if m else {1007: 1, 1008: 2}.get(self.familie, 3)]
+        return VOR_M5+(ms+' (measured).' if ms else 'nobody has measured how much on an M1.')+' If the game gets slower, choose Off.'*(self.familie < M3)
 
     def fsr4_gemessen(self):
         """Was Setup auf diesem Chip ueber die Wege durch FSR 4 gemessen hat (messlauf.py), {} = nichts, das hier gilt. Ab dem M5 gibt es nichts zu waehlen."""
@@ -157,24 +190,29 @@ class Lage:
         """(AMD Redstone, Apple MetalFX): ms je gemachtem Bild auf genau diesem Chip, '' = nicht gemessen"""
         return FG_GEMESSEN.get((self.chip.replace('Apple ', ''), self.geraet.get('gpu_kerne')), ('', ''))
 
-    def metalfx_kostet(self, ausgabe='1080p'):
+    @staticmethod
+    def _gemessen_bei(ausgabe, normal):
+        """Alle diese Zeiten sind bei 1920 x 1080 gemessen. Das steht dabei, wo jemand etwas anderes sieht. 1080p heisst auch in 21:9 eine Ausgabe, dort stehen die Pixel"""
+        return ' at 1920 × 1080' if not normal else ' at 1080p' if ausgabe != '1080p' else ''
+
+    def metalfx_kostet(self, ausgabe='1080p', normal=True):
         """Auf M1 bis M4 der Rat zu Apples Zwischenbildern, sonst ''"""
         if not self.familie or self.familie >= M5:
             return ''
         ms = self._gemessen()[1]
-        return FG_SCHNELLER % ''+' '+(FG_JE_BILD % 'MetalFX takes %s ms (measured%s)' % (ms, ' at 1080p'*(ausgabe != '1080p')) if ms else 'Each made picture takes time from the real ones.')
+        return FG_SCHNELLER % ''+' '+(FG_JE_BILD % 'MetalFX takes %s ms (measured%s)' % (ms, self._gemessen_bei(ausgabe, normal)) if ms else 'Each made picture takes time from the real ones.')
 
-    def redstone_laenger(self, ausgabe='1080p'):
+    def redstone_laenger(self, ausgabe='1080p', normal=True):
         """Dasselbe fuer AMDs: Sie gehen ab dem M1, aber nur der M5 rechnet sie mit den Tensor-Befehlen. Bei 4K gibt es keine von Apple"""
         if not self.familie or self.familie >= M5:
             return ''
         m = re.search(r'M([1-4])(?: (Max|Ultra|Pro))?', self.chip)
         mehr = REDSTONE_MEHR[int(m[1]) if m else {1007: 1, 1008: 2}.get(self.familie, 3)][2 if not m or not m[2] else 1 if m[2] == 'Pro' else 0]
-        (amd, apple), dort = self._gemessen(), ' at 1080p'*(ausgabe != '1080p')
+        (amd, apple), dort = self._gemessen(), self._gemessen_bei(ausgabe, normal)
         zeit = FG_JE_BILD % ('AMD Redstone takes %s ms%s (measured%s)' % (amd, ' and MetalFX %s ms' % apple*(bool(apple) and ausgabe != '4k'), dort) if amd else
-                             'AMD Redstone takes about %d ms longer than MetalFX (estimated%s)' % (mehr, dort))
+                             'AMD Redstone takes about %d ms longer than MetalFX (estimated%s)' % (mehr, dort*normal))         # nur geschaetzt: Ein anderes Format aendert daran nichts, was man merkt
         satz = 'Made for the M5. %s %s' % (FG_SCHNELLER % (', then MetalFX'*(ausgabe != '4k')), zeit)
-        return satz+' At %s Redstone takes about %s times as long.' % (o.zeigen('output', ausgabe), REDSTONE_MAL[ausgabe]) if ausgabe in REDSTONE_MAL else satz
+        return satz+' At %s Redstone takes about %s times as long.' % (o.zeigen('output', ausgabe), REDSTONE_MAL[ausgabe]) if normal and ausgabe in REDSTONE_MAL else satz
 
     @property
     def fuer_redstone(self):
@@ -182,7 +220,7 @@ class Lage:
 
     def redstone_empfohlen(self, wahl):
         """Ab dem M5 empfehlen wir AMDs Zwischenbilder, wo sie mit dieser Einstellung gehen und so schon gespielt wurden: im Text der Option und als erste Wahl (starter.py)"""
-        return (self.fuer_redstone and o.gilt('frame_generation', wahl) and (wahl['output'], wahl['inner']) == o.REDSTONE_GEFAHREN and
+        return (self.fuer_redstone and o.gilt('frame_generation', wahl) and o.redstone_gefahren(wahl) and
                 not o.sperre('frame_generation', 'redstone', wahl, self))
 
     @property
@@ -201,6 +239,11 @@ class Lage:
         """Steht darin, wie das Spiel den Film mit seinen Knopfsymbolen findet? Auch das erst seit dem 27.12.2026"""
         return self.einmal('knopfsymbole', lambda: self._in_den_notizen('[prompts]'))
 
+    @property
+    def knopfsymbole_live(self):
+        """Steht darin auch, wo das Spiel jedes Symbol einzeln holt? Nur dann wechseln die, die schon zu sehen sind. Das erst seit dem 29.12.2026"""
+        return self.einmal('knopfsymbole_live', lambda: self._in_den_notizen('[prompts_live]'))
+
     def _in_den_notizen(self, abschnitt):
         try:
             return abschnitt in self.orte.notizen.read_text(encoding='utf-8').splitlines()
@@ -217,13 +260,13 @@ class Lage:
         will, etwa ein Profil aus 1472x828, faellt darum auf 1080p. Wer 1440p selbst anklickt, bekommt es (optionen.mitziehen)."""
         if self.notizen or wahl['console'] != 'x':
             return ''
-        if (name, wert) in (('fsr4', 'on'), ('frame_generation', 'on'), ('frame_generation', 'redstone')):
+        if (name, wert) in (('fsr4', 'on'), ('frame_generation', 'on'), ('frame_generation', 'redstone')) or name == 'aspect':      # eine Groesse, die das Spiel nicht selbst nimmt
             return 'With Series X this needs the %s.%s' % (NOTIZEN, HOLEN)
         if (name, wert) == ('output', '4k') or name == 'inner' and wert != 'game' and (wahl['output'], wert) != ('1080p', '1280x720'):
             return 'Needs the %s.%s' % (NOTIZEN, HOLEN)
         # Bei 1080p steht innen 1280x720, das heisst noch nicht, dass jemand 1440p daraus will
         if (name, wert) == ('output', '1440p') and wahl['inner'] != 'game' and (wahl['output'] == '1440p' or wahl['inner'] != '1280x720'):
-            return '1440p rendered at %s needs the %s.%s' % (o.zeigen('inner', wahl['inner']), NOTIZEN, HOLEN)
+            return '%s rendered at %s needs the %s.%s' % (o.zeigen('output', wert, wahl), o.zeigen('inner', wahl['inner'], wahl), NOTIZEN, HOLEN)
         return ''
 
     @property
@@ -234,18 +277,27 @@ class Lage:
     def _redstone_ordner(self):
         return self.orte.ordner/'nur-lokal/redstone'
 
+    def redstone_stand(self):
+        """'gut', 'alt', 'durchgefallen' oder 'fehlt' (orte.redstone_stand)"""
+        return self.einmal('redstone_stand', lambda: redstone_stand(self._redstone_ordner()))
+
     def _ohne_redstone(self):
         """Warum der Ordner nicht zaehlt, '' = er zaehlt. Fehlt auch FSR 4, holt Setup mit einem Knopf gleich beides."""
-        stand = self.einmal('redstone_stand', lambda: redstone_stand(self._redstone_ordner()))
+        stand = self.redstone_stand()
         if stand in ('gut', 'alt'):
             return ALT_REDSTONE if stand == 'alt' else ''
         return (DURCHGEFALLEN_REDSTONE if stand == 'durchgefallen' else OHNE_REDSTONE) % ('Get FSR 4 and Redstone' if self._fsr4()[1] else 'Get AMD Redstone')
 
+    def ohne_redstone_groesse(self, pixel):
+        """Warum AMDs Zwischenbilder in dieser Groesse nicht gehen, '' = sie gehen: Das weiss der Plan, den Setup hier gemacht hat. Ist er nicht zu lesen, sagt es die Bruecke."""
+        kann = self.einmal('redstone_groessen', lambda: redstone_groessen(self._redstone_ordner()))
+        return '' if kann is None or tuple(pixel) in kann else OHNE_GROESSE_REDSTONE % tuple(pixel)
+
     def _ohne_ordner(self, name, wert, wahl):
         """Angaben zum Spiel, die Laufzeit fuer FSR 4 und die Dateien fuer Redstone. Ob es sie hier geben wird, weiss erst das Einrichten, darum gilt es auch schon vorher."""
-        if (name, wert) == ('frame_generation', 'redstone') and self._ohne_redstone():
-            return self._ohne_redstone()
-        bilder = name == 'button_symbols' and wert in ('playstation', 'keyboard')
+        if (name, wert) == ('frame_generation', 'redstone') and (self._ohne_redstone() or self.ohne_redstone_groesse(o.ausgabe(wahl, o.skaliert_auf(wahl)))):
+            return self._ohne_redstone() or self.ohne_redstone_groesse(o.ausgabe(wahl, o.skaliert_auf(wahl)))
+        bilder = name == 'button_symbols' and wert in o.GEZEICHNET
         if (name, wert) == ('first_person', 'on') and not self.ichperspektive or bilder and not self.knopfsymbole:
             fehlt = ['chooses its camera']*(not self.ichperspektive)+['finds its button symbols']*(not self.knopfsymbole)      # fehlt beides, ist es ein Satz fuer beide
             return ('Your own title notes do not say where the game %s.' % ' and '.join(fehlt) if self.notizen and not self.orte.geholte_notizen else
@@ -263,7 +315,7 @@ class Lage:
         if name == 'output' and (wert == '4k' or s and wert != '1080p') or name == 'inner' and o.neue_groesse(dict(wahl, inner=wert)):
             return self.einmal('groessen_s' if s else 'groessen', lambda: teile.hybrid.ohne_groessen(s))
         if (name, wert) == ('fsr4', 'on'):
-            return self._fsr4()[0] or (self.einmal('fsr4_nur_1080', teile.fsr4_nur_1080) if wahl['output'] != '1080p' else '')
+            return self._fsr4()[0] or (self.einmal('fsr4_nur_1080', teile.fsr4_nur_1080) if o.ueber_1080p(wahl) else '')
         if name == 'frame_rate' and wert != '30':
             return self.einmal('bildrate', teile.hybrid.ohne_bildrate)
         if (name, wert) == ('frame_generation', 'on'):
@@ -274,12 +326,15 @@ class Lage:
             return self.einmal('bildgrenze', teile.hybrid.ohne_bildgrenze)
         if (name, wert) == ('hdr', 'on'):
             return self.einmal('hdr', teile.hybrid.ohne_hdr) or (self.einmal('hdr_fg', teile.hybrid.ohne_hdr_fg) if wahl['frame_generation'] != 'off' else '')
+        if name in o.WEICH and wert == 'off':
+            return self.einmal('ohne_schaerfe', teile.hybrid.ohne_schaerfe)
         if (name, wert) == ('anti_lag', 'on'):
             return self.einmal('ohne_anti_lag', teile.hybrid.ohne_anti_lag)
         if (name, wert) == ('first_person', 'on'):
             return self.einmal('ohne_ichperspektive', teile.hybrid.ohne_ichperspektive)
-        if name == 'button_symbols' and wert in ('playstation', 'keyboard'):
-            return self.einmal('ohne_knopfsymbole', teile.hybrid.ohne_knopfsymbole)
+        if name == 'button_symbols' and wert in o.GEZEICHNET:
+            nintendo = wert == 'nintendo'
+            return self.einmal('ohne_nintendo' if nintendo else 'ohne_knopfsymbole', lambda: teile.hybrid.ohne_knopfsymbole(nintendo))
         if (name, wert) == ('raytracing', 'on'):
             return self.einmal('ersatz', teile.ersatz_fehlt)
         if (name, wert) == ('controller', 'xbox'):
@@ -330,8 +385,8 @@ class Lage:
         return 'Get AMD Redstone' if ohne and not fsr4 else None
 
     def amd_setup(self, wahl):
-        """Der Knopf neben Setup: {title, again}. Fehlt etwas davon, ist es derselbe wie bei den Optionen. Ist beides da, holt er es noch einmal ganz neu. None = dieser
-        Chip kann es nicht, oder Setup muss erst laufen"""
+        """Der Knopf neben Setup: {title, again}. Fehlt etwas davon, ist es derselbe wie bei den Optionen. Ist beides da, holt er es noch einmal ganz neu.
+        None = dieser Chip kann es nicht, oder Setup muss erst laufen"""
         if self._vom_chip('version', 'hybrid') or self._vom_chip('fsr4', 'on') or not self.orte.da:
             return None
         holen = self.amd_knopf('fsr4', wahl) or self.amd_knopf('frame_generation', wahl)
@@ -348,6 +403,8 @@ class Lage:
             grund = self.einmal('version', self.orte.hybrid.fehlt)
             exe = self.orte.hybrid.engine_exe(wert)
             return grund or ('Run ARM64EC Setup to build and test this engine for the current version.' if exe is None else '')
+        if name == 'aspect':
+            return '' if wert == o.NORMAL else AELTER if wert not in self.bildformate() else self.ohne_notizen(name, wert, wahl)
         return self._vom_chip(name, wert) or self._ohne_ordner(name, wert, wahl) or (self._von_den_teilen(name, wert, wahl) if self.orte.da else '')
 
     def start_fehlt(self, wahl):
@@ -385,7 +442,7 @@ class Lage:
         return aus
 
     def ungeprueft(self):
-        """Alles Gepruefte lief auf einem M5 Pro. Auf jedem anderen Chip ist auch das nur ein Vorschlag."""
-        if self.familie and self.familie > NEUESTE:
+        """Alles, was ich selbst geprueft habe, lief auf einem M5 Pro. Auf jedem anderen Chip ist auch das nur ein Vorschlag."""
+        if neu_und_ungeprueft(self.geraet):
             return 'New chip, not tested.'
-        return '' if re.match(r'Apple M5 Pro\b', self.chip) else 'Everything here was only tested on an M5 Pro so far.'
+        return '' if re.match(r'Apple M5 Pro\b', self.chip) else 'I have only tested this on an M5 Pro so far.'

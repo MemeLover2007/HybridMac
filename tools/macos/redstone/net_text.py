@@ -15,6 +15,8 @@ COMMON = r'''// Kernels of our own for the layers of the network in AMD's Fideli
 #define RS_H 1080
 #endif
 enum : uint { ACROSS = (RS_W + 255) / 256, SMALL_ACROSS = (RS_W + 15) / 16, SMALL_DOWN = (RS_H + 15) / 16 };
+// 186 makes 32 points at once. At a width that is no multiple of 128 the last of them lie beside the picture, where the next 3x3 has to find zeros.
+#define ROWS_REACH_OVER ((RS_W + 15) / 16 % 8 != 0)
 '''
 
 # Der Rand von Feldern, die eine Schicht mit 3x3 liest (layout.borders)
@@ -262,6 +264,9 @@ inline void store(device uint *p, Sums v, uint every, uint x, uint width, uint l
     p[every] = x + 8 < width ? small(v.b) : 0;
 }
 inline void store_half(device uint *p, Sums v, uint lane) { device half4 *to = (device half4 *)(p + point_of(lane) * 16) + column_of(lane); to[0] = half4(v.a); to[64] = half4(v.b); }
+#if ROWS_REACH_OVER
+inline Sums inside(Sums v, uint x, uint width, uint lane) { x += point_of(lane); return { x < width ? v.a : float4(0), x + 8 < width ? v.b : float4(0) }; }
+#endif
 enum : uint { SMALL_TAIL = 0, SMALL_TILES = 271488 / 4 };     // in the bank of small_layer: the end of the model with the biases, then the weights
 
 inline Sums add(In x, const device uint *weights, uint tile, Sums sum, uint) {
@@ -401,6 +406,9 @@ kernel void rs_decode_186(const device uint *w [[buffer(0)]], device uint *s [[b
     UNROLL for (uint tap = 0; tap < 4; tap++) {
         Sums a = decoder_bias(w, BIAS_UP_32 + g.z, lane);
         UNROLL for (uint j = 0; j < 3; j++) a = add(x[j], w, UP_32 + g.z * 12 + 4 * j + tap, a, lane);
+#if ROWS_REACH_OVER
+        a = inside(a, g.x * 16, 2 * SMALL_ACROSS, lane);
+#endif
         store_half(out + (tap / 2) * (30784 / 4) + 8 * (tap & 1), a, lane);
     }
 }
@@ -628,6 +636,9 @@ inline void store_half(device uint *p, Sums v, uint lane) {
     p += point_of(lane) * 16 + column_of(lane) / 2;
     UNROLL for (uint j = 0; j < 4; j++) p[(j / 2) * 128 + (j % 2) * 4] = as_type<uint>(half2(v.v[2 * j], v.v[2 * j + 1]));
 }
+#if ROWS_REACH_OVER
+inline Sums inside(Sums v, uint x, uint width, uint lane) { UNROLL for (uint j = 0; j < 8; j++) if (x + point_of(lane) + (j & 4) * 2 >= width) v.v[j] = 0; return v; }
+#endif
 enum : uint { SMALL_TAIL = 10385664 / 4, SMALL_TILES = 10657152 / 4 };           // in the bank "model": the biases where the model has them, the weights behind it
 '''
 

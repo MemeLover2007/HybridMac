@@ -31,6 +31,8 @@ use std::sync::OnceLock;
 
 use winmac_gpu::MetalPads;
 
+#[cfg(windows)]
+use super::padmap::Kind;
 use super::{PADS, PadState};
 
 /// `WINMAC_CONTROLLER`.
@@ -397,6 +399,8 @@ pub(super) struct Pads {
     /// `None` until the first read.
     api: Option<Option<list::Api>>,
     listed: Option<Listed>,
+    /// What they are, where all of them are the same.
+    kind: Option<Kind>,
     /// Arrivals and removals up to this read; reads that found another list than the last.
     seen: u32,
     changes: u32,
@@ -424,7 +428,8 @@ impl Pads {
         let came_or_went = events != self.seen;
         if first || came_or_went || now >= self.again {
             self.seen = events;
-            let listed = api.pads();
+            let (listed, kind) = api.pads().unzip();
+            self.kind = kind.flatten();
             if came_or_went || listed != self.listed {
                 self.changes = self.changes.wrapping_add(1);
             }
@@ -435,6 +440,11 @@ impl Pads {
             self.again = now + if first || came_or_went { RELIST } else { RELIST_IDLE };
         }
         self.last()
+    }
+
+    /// What the pads of the last read are (`super::padmap`), where all of them are the same.
+    pub(super) fn kind(&self) -> Option<Kind> {
+        self.kind
     }
 
     /// The same without looking.
@@ -452,7 +462,7 @@ mod list {
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     use windows_sys::core::GUID;
 
-    use super::Listed;
+    use super::{Kind, Listed};
 
     /// Wine's `GUID_DEVINTERFACE_WINEXINPUT`.
     const WINEXINPUT: GUID = GUID::from_u128(0x6c53d5fd_6480_440f_b618_476750c5e1a6);
@@ -537,11 +547,11 @@ mod list {
         }
 
         /// The pads listed now; `None` when the call fails.
-        pub(super) fn pads(&self) -> Option<Listed> {
+        pub(super) fn pads(&self) -> Option<(Listed, Option<Kind>)> {
             let mut paths = vec![0u16; 8192];
             // SAFETY: the class, no device id, room for `len` characters; flags 0: devices present.
             let status = unsafe { (self.list)(&WINEXINPUT, std::ptr::null(), paths.as_mut_ptr(), paths.len() as u32, 0) };
-            (status == 0).then(|| Listed::from_paths(&paths))
+            (status == 0).then(|| (Listed::from_paths(&paths), Kind::from_paths(&paths)))
         }
     }
 }
@@ -605,7 +615,7 @@ mod measure {
         // A stick a little off its rest, moving: what the title sees as a pad in use.
         let left_x = 0.3 + 0.2 * (t * 3.0).sin() as f32;
         let pad = PadState { buttons: if held { A } else { 0 }, left_x, ..Default::default() };
-        Some(Sample { connected, pad: if connected { pad } else { PadState::default() } })
+        Some(Sample { connected, pad: if connected { pad } else { PadState::default() }, ..Default::default() })
     }
 
     fn shown(hub: &Hub) -> String {

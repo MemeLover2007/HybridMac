@@ -13,13 +13,15 @@ import re
 import resource
 import shutil
 import subprocess as sp
+import sys
 import threading
 import time
+from pathlib import Path
 
-from . import benchmark, bericht, f10, haengt, kopie, nachher, nebenbei, optionen as o, original, profile, protokoll, rohlog, umgebung, umstieg, wache, werkstatt, zaun
+from . import benchmark, bericht, controller, f10, haengt, karte_voll, kopie, loslassen, nachher, nebenbei, optionen as o, original, profile, protokoll, rohlog, tasten, umgebung, umstieg, wache, werkstatt, zaun
 from .kopie import muss
 from .monitor import Monitor, uhr_ns
-from .orte import bauart
+from .orte import bauart, neural_stand
 from .staende import Staende
 
 FREI = 16*2**30
@@ -27,6 +29,8 @@ WIR = 'WinMac Hybrid'       # Kennung in Start.json: Nur solche Laufordner räum
 LIEGT_NOCH = 'A part of the game is still running. Please restart your Mac before you play again.'
 HALT = 15           # s nach SIGKILL. Das kann kein Prozess ablehnen: Ist er dann noch da, hält macOS ihn fest, und auf ihn wartet niemand mehr
 BELEGT = 'The game, a test, an update or the shader work is running already. Please start again when it is done.'
+EINRICHTEN = Path(__file__).resolve().parents[2]/'einrichten/einrichten.py'
+NEURAL_S = 180      # die Probe der Neural Engine hat selbst höchstens 120 s (einrichten.py, NEURAL_PROBE_S)
 
 
 def stille():
@@ -185,7 +189,7 @@ def uebersicht(lage, wahl, angaben, saetze, bench=None):
             o.zeigen('engine', wahl.get('engine', 'hybrid')), o.zeigen('console', wahl['console']), ' → '.join('%d × %d' % tuple(x) for x in weg), wahl['fsr4'], wahl['raytracing'],
             *(o.zeigen(n, wahl[n]) for n in ('draw_distance', 'pedestrians', 'traffic')),
             '' if ziel == 30 else ', frame limit %d FPS' % ziel if ziel else ', no frame limit', ', HDR if the screen can show it'*(wahl['hdr'] == 'on'),
-            ', M3/M4 Experimental Shader Speedup on'*(wahl['m5_shaders'] == 'on')))
+            o.experimente({n: x for n, x in wahl.items() if lage.bietet(n, wahl)})))
         wache.sagen('Hang protection is on. The screen and the Mac stay awake while the game runs.')
         saetze = [*filter(None, lage.orte.hybrid.starter_zu_alt()), *saetze, *filter(None, [not bench and f10.satz(lage.orte)])]
     for satz in saetze:
@@ -252,6 +256,8 @@ def spielen(run, lage, wahl, e, meta, cmd, server, w, end):
             wache.zeichen_aus()
             if job is not None and not zu.is_set():      # nur nach einem unerwarteten Fehler hier: das Spiel nicht allein weiterlaufen lassen
                 beenden()
+            if job is not None and eigene and wahl['controller'] == 'dualsense':
+                loslassen.los()         # wie auch immer es zu Ende ging: Kein Trigger bleibt fest. Darauf wartet hier nichts
             if job is not None and job.returncode is not None:
                 end['game_exit'] = job.returncode
             elif job is not None:
@@ -343,20 +349,29 @@ def abschluss(run, wahl, end):
             wache.sagen('Your Mac is hot, and macOS slows its chips down then. This Mac has a High Power Mode, in which the fans may run faster. You find it in '
                         'System Settings > Battery > Energy Mode, "On power adapter" (on a Mac without a battery the page is called Energy).', 'note')
         ja, p = end.get('belege') or {}, end.get('protokoll') or {}
-        fehlt = [o.NACH_ID[n].titel for n, ok in ja.items() if not ok]
+        fehlt = [o.NACH_ID[n].titel for n, ok in ja.items() if not ok and not (n == 'aspect' and p.get('format_weg'))]        # dazu kommt gleich ein eigener Satz
         if fehlt:
             wache.sagen("The game's log does not show these settings the way you chose them: %s." % ', '.join(fehlt), 'note')
-        elif ja:
-            wache.sagen("The game's log confirms the settings (%s)." % ', '.join(o.NACH_ID[n].titel for n in ja), 'note')
+        elif any(ja.values()):
+            wache.sagen("The game's log confirms the settings (%s)." % ', '.join(o.NACH_ID[n].titel for n, ok in ja.items() if ok), 'note')
+        if p.get('format_weg'):
+            wache.sagen(nachher.format_satz(wahl, p['format_weg']), 'note')
+            wahl = dict(wahl, aspect=o.NORMAL)
+        if p.get('karte_voll'):
+            wache.sagen(karte_voll.satz(wahl), 'note')
         if p.get('fallen'):
             wache.sagen('The game had an error of its own that would have ended it, %s, and went on. If something is wrong with your progress now, choose the save from before this session '
                         'under "Go back…".' % ('once' if p['fallen'] == 1 else '%d times' % p['fallen']), 'note')
         if p.get('keine_zwischenbilder'):
             wache.sagen('Frame generation made no frame. The log says: '+p['keine_zwischenbilder'], 'note')
+        if p.get('statt_redstone'):
+            wache.sagen('AMD Redstone could not make the pictures in between, so MetalFX made them. The log says: '+p['statt_redstone'], 'note')
+        if p.get('kein_neural'):
+            wache.sagen('The graphics chip computed AMD Redstone, not the Neural Engine. The log says: '+p['kein_neural'], 'note')
         if p.get('kein_hdr'):
             wache.sagen('There was no HDR picture: %s.' % p['kein_hdr'], 'note')
         if p.get('zu_klein'):
-            wache.sagen('Careful, the game rendered below 1280 × 720 (%d × %d).' % tuple(p['innen']), 'note')
+            wache.sagen(o.im_format('Careful, the game rendered below 1280 × 720', wahl)+' (%d × %d).' % tuple(p['innen']), 'note')
         if p.get('verweigert'):
             wache.sagen("This Mac's graphics chip does not take a picture from %d × %d to %d × %d with FSR 4 or MetalFX. It was scaled in a simpler way and looks softer. "
                         'Choose a larger size under Rendered at.' % tuple(p['verweigert']), 'note')
@@ -367,6 +382,17 @@ def abschluss(run, wahl, end):
             wache.sagen('The hang protection in the graphics bridge did not report. Please build the bridge again before you play on.', 'note')
     if end.get('rest_laeuft'):
         wache.sagen(LIEGT_NOCH, 'note')
+
+
+def fotos_sagen(orte, seit):
+    """Wo die Fotos dieser Sitzung liegen. Das Fenster hat dazu einen Knopf, der das letzte im Finder zeigt."""
+    try:
+        da = nachher.fotos(orte.fotos, seit)
+    except Exception:       # auch ein Fehler von uns: Das Aufraeumen danach geht vor
+        return
+    if da:
+        wieviele = '1 photo saved' if len(da) == 1 else '%d photos saved' % len(da)
+        wache.sagen('%s in Pictures > HybridMac.' % wieviele, 'photos', title=wieviele, photo=str(da[-1]))
 
 
 def ueberstanden(end):
@@ -482,9 +508,9 @@ def aufraeumen(orte, drin=False):
 
 def nachholen(orte):
     """Was frühere Läufe liegen ließen, weil der Mac ausging oder der Starter beendet wurde: Spielstand retten, dann aufräumen.
-    Läufe mit Fehler ohne Log bleiben, aber nur die drei neuesten. Rückgabe: Ging der Mac mit "M3/M4 Experimental Shader Speedup" aus? Dann kam
-    die Wache nicht mehr dazu, es auszuschalten, und es geschieht hier. Und was frühere Fassungen auf M3 und M4 umstellten, kommt weg, auch ein selbst gewählter Wert, und ebenso ein "trial" für ein früheres Update."""
-    ausgeschaltet = False
+    Läufe mit Fehler ohne Log bleiben, aber nur die drei neuesten. Rückgabe: Womit ging der Mac aus, von dem, was erst wenige Macs kennen (wache.experimente)? Dann kam
+    die Wache nicht mehr dazu, es auszuschalten, und es geschieht hier: {Option: 'off'}. Und was frühere Fassungen auf M3 und M4 umstellten, kommt weg, auch ein selbst gewählter Wert, und ebenso ein "trial" für ein früheres Update."""
+    ausgeschaltet = {}
     frueher = [p for p in umgebung.alias_von_frueher(orte) if p.exists()]
     selbst = umgebung.alias_datei(orte) in frueher
     for p in frueher:
@@ -520,7 +546,7 @@ def nachholen(orte):
                     wache.sagen('Your last session was cut off. Checking what can be saved …', 'step')
                 satz = wache.zurueck(orte, run)
                 if satz:
-                    ausgeschaltet = True
+                    ausgeschaltet.update(dict.fromkeys(wache.experimente(run), 'off'))
                     wache.sagen(satz.strip(), 'note')
             if i:       # nur der neueste Lauf kann noch den neuesten Spielstand haben
                 hang_dateien(run)
@@ -531,6 +557,27 @@ def nachholen(orte):
         except (OSError, ValueError, KeyError) as err:
             wache.sagen('An older session folder could not be tidied up: %s' % wache.klartext(err), 'note')
     return ausgeschaltet
+
+
+def neural_bereiten(lage, wahl, e, angaben):
+    """AMD Redstone auf der Neural Engine: Dafür schreibt Setup seine beiden Netze für diese Ausgabe und probt sie auf diesem Chip mit diesem macOS (tools/einrichten, "neural"): beim ersten Start
+    damit, bei einer anderen Ausgabe und nach einem Update. Ging die Probe hier schon einmal schief, fragt niemand noch einmal. Geht es nicht, beginnt das Spiel trotzdem, und der Schalter
+    kommt aus der Umgebung `e`: Dann rechnet die Grafikkarte alles, wie ohne die Option. "trial neural" (umgebung.py) hat dann auch nichts geaendert."""
+    if e.get('WINMAC_REDSTONE_NEURAL') != '1':
+        return
+    groesse = '%dx%d' % o.ausgabe(wahl, o.skaliert_auf(wahl))
+    stand = lambda: neural_stand(lage.redstone, groesse, lage.geraet.get('chip'), lage.geraet.get('build'))
+    wie, warum = stand()
+    if wie == 'offen':
+        wache.sagen('Preparing AMD Redstone for the Neural Engine of this Mac, for pictures of %s. This takes up to a minute, once for each output …' % groesse.replace('x', ' × '), 'step')
+        with contextlib.suppress(OSError, sp.SubprocessError):
+            sp.run([sys.executable, '-I', '-B', str(EINRICHTEN), 'neural', groesse, '--json'], env=dict(os.environ, WINMAC_HYBRID_PFADE=str(lage.orte.ordner/'pfade.json')), stdin=sp.DEVNULL,
+                   stdout=sp.DEVNULL, stderr=sp.DEVNULL, timeout=NEURAL_S)
+        wie, warum = stand()
+    if wie != 'gut':
+        del e['WINMAC_REDSTONE_NEURAL']
+        angaben['versuch'] = '' if angaben.get('versuch') == 'neural' else angaben.get('versuch', '')
+        wache.sagen('AMD Redstone stays on the graphics chip: %s.' % (warum.rstrip('.') or 'Setup could not prepare it for the Neural Engine'), 'note')
 
 
 def starten(lage, wahl, saetze=(), melden=False, bench=None, ohne_native=False):
@@ -549,8 +596,9 @@ def starten(lage, wahl, saetze=(), melden=False, bench=None, ohne_native=False):
     if not ohne_native and wartet(lage, wahl):
         return wache.ERST_NATIVE
     with allein(orte):
-        if nachholen(orte):
-            wahl = dict(wahl, m5_shaders='off')         # gleich für diesen Start
+        aus = nachholen(orte)
+        if aus:
+            wahl = dict(wahl, **aus)                    # gleich für diesen Start
             if not ohne_native and wartet(lage, wahl):  # und dafür liegen vielleicht keine Shader da
                 return wache.ERST_NATIVE
         wahl = umgebung.versuch_wahl(wahl, orte) if eigene else wahl        # so steht es dann auch im Protokoll
@@ -561,6 +609,7 @@ def starten(lage, wahl, saetze=(), melden=False, bench=None, ohne_native=False):
         if bench and benchmark.feste_uhr(lage):
             e[benchmark.UHR] = str(benchmark.gespeichert()+3600)        # im Spiel ist es immer eine Stunde nach dem Speichern
         uebersicht(lage, wahl, angaben, saetze, bench)
+        neural_bereiten(lage, wahl, e, angaben)
         run.mkdir(mode=0o700, parents=True)
         schreiben(run/'Start.json', dict(starter=WIR))      # so erkennt ihn der nächste Start als unseren, falls gleich der Strom ausfällt
         meta = dict(starter=WIR, wahl=wahl, angaben=angaben, geraet=lage.geraet, profil=profile.profil_von(wahl), fassungen=protokoll.fassungen(orte, wahl['version']))
@@ -569,6 +618,10 @@ def starten(lage, wahl, saetze=(), melden=False, bench=None, ohne_native=False):
         wache.sagen('Making fresh copies of the Wine profile, %s and the prepared shaders …' % ('the save of the benchmark' if bench else 'your save')
                     if eigene else 'Getting ready …', 'step')
         try:
+            if tasten.SCHALTER in e:
+                tasten.mitgeben(orte, run)
+            if controller.SCHALTER in e:
+                controller.mitgeben(orte, run)
             neben = nebenbei.Fremdlast()
             if eigene:
                 meta['kopie'] = bereiten(run, lage, wahl, bench)
@@ -590,8 +643,11 @@ def starten(lage, wahl, saetze=(), melden=False, bench=None, ohne_native=False):
                                                                          str(baum/'target/wine-cx/bin/wineserver')], baum
             meta['fremdlast'] = neben.ergebnis()
             platz(orte)
+            seit = time.time()
             spielen(run, lage, wahl, e, meta, cmd, server, w, end)
             abschluss(run, wahl, end)
+            if eigene:
+                fotos_sagen(orte, seit)
             if eigene:
                 lernen(run, lage, wahl, meta, end)
         finally:
@@ -604,7 +660,7 @@ def starten(lage, wahl, saetze=(), melden=False, bench=None, ohne_native=False):
         if (end.get('benchmark') or {}).get('fertig') and gepackt and not melden:
             wache.sagen('The result, and a message that is filled in: ./Start.command logs report')
         elif gepackt and not melden:
-            wache.sagen('To share it with us, in a message that is filled in: ./Start.command logs share --text="what happened"')
+            wache.sagen('To share it with me, in a message that is filled in: ./Start.command logs share --text="what happened"')
     code = end.get('game_exit')
     if (end.get('benchmark') or {}).get('fertig') and sauber_zu_ende(end):
         code = 0        # der Starter hat es selbst geschlossen

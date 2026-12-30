@@ -21,7 +21,7 @@ extension Status {
              updates: Updates? = nil) -> Status {
         Status(mac: mac ?? self.mac, setup: setup ?? self.setup, profile: profile, recommended: recommended, recommendation: recommendation, profiles: profiles, game: game, choice: choice ?? self.choice,
                notes: notes, options: options ?? self.options, size: size, saves: saves ?? self.saves, guard: self.guard, start: start ?? self.start, benchmark: benchmark, blocked: blocked ?? self.blocked,
-               running: running, logs: logs, keys: keys, updates: updates ?? self.updates)
+               running: running, logs: logs, keys: keys, updates: updates ?? self.updates, controller: controller)
     }
 }
 
@@ -44,6 +44,10 @@ extension SessionLog {
     }
 }
 
+@MainActor private extension Starter {
+    var effects: [Status.Option] { ["heat_haze", "distance_blur", "depth_of_field", "vignette"].compactMap { status?.option($0) } }
+}
+
 /// What a view shows and offers, without a window: SwiftUI makes a menu of it (NSHostingMenu), and nobody opens that. Every text and button is a line in it, and a
 /// menu a line with those a click would show. What draws itself lazily stays empty.
 @MainActor
@@ -61,7 +65,14 @@ struct Lines {
     }
 
     static func pages(_ starter: Starter) -> [Lines] {
-        [Lines(GamePage(), starter), Lines(PicturePage(), starter), Lines(ShadersPage(), starter), Lines(PerformancePage(), starter), Lines(MacPage(), starter)]
+        [Lines(GamePage(), starter), controls(starter), Lines(PicturePage(), starter), Lines(ShadersPage(), starter), Lines(PerformancePage(), starter), Lines(MacPage(), starter),
+         Lines(EffectsPanel(options: starter.effects), starter), controls(starter, .buttons)]
+    }
+
+    /// The page Controls: the part with what can be set, or the other one
+    static func controls(_ starter: Starter, _ part: Controls.Part = .settings) -> Lines {
+        starter.controls.part = part
+        return Lines(ControlsPage(), starter)
     }
 
     var texts: [String] { Self.texts(root) }
@@ -83,9 +94,13 @@ struct Lines {
 
 @main
 struct Click {
+    @MainActor static var opened: [URL] = []            // the pages a real browser would have shown
+
     @MainActor static func main() async throws {
         let words = CommandLine.arguments, game = URL(filePath: words[3]), wrong = URL(filePath: words[4])
-        let starter = Starter(core: Core(repo: URL(filePath: words[1]), paths: words[2]))
+        var noBrowser = Outside()
+        noBrowser.browse = { opened.append($0) }
+        let starter = Starter(core: Core(repo: URL(filePath: words[1]), paths: words[2]), installer: Installer(noBrowser))
 
         func check(_ what: String, _ good: Bool) {
             print(good ? "ok     " : "WRONG  ", what)
@@ -103,8 +118,10 @@ struct Click {
             let texts = pages.flatMap(\.texts), values = status.options.filter(\.applies).flatMap(\.values)
             // Whatever is grey says why: with its name in front, or alone where one reason is meant for all
             let silent = values.filter { value in !value.blocked.isEmpty && !texts.contains { $0 == value.blocked || $0.contains(value.name) && $0.hasSuffix(": \(value.blocked)") } }
-            // macOS ticks the chosen line itself. A picture in a line is a second tick: once the style for the tick boxes of the window put one there
-            let twice = pages.flatMap(\.menus).filter { lines in lines.contains { $0.image != nil } || lines.count { $0.state == .on } > 1 }
+            // macOS ticks the chosen line itself. A picture in a line is a second tick: once the style for the tick boxes of the window put one there. The switch for the Neural Engine, below a line of
+            // its own, has its own tick
+            let engine = status.option("redstone_neural")?.title
+            let twice = pages.flatMap(\.menus).filter { lines in lines.contains { $0.image != nil } || lines.count { $0.state == .on && $0.title != engine } > 1 }
             let unseen = status.options.compactMap(\.get).filter { !texts.contains($0) }
             return silent.map { "\($0.name) is grey without a reason" } + unseen.map { "the button \($0) is not on the page" } + twice.map { "a second tick in the menu \($0.map(\.title))" }
         }
@@ -115,6 +132,34 @@ struct Click {
             starter.choose(game: game)
             await wait("the game is chosen") { starter.status?.start.ok == true }
             try await native(starter, act: script, check: check) { await wait($0, until: $1) }
+            return print("everything works")
+        }
+        if words.last == "renewal" {        // another one (Neustart)
+            try await renewal(starter.core!, check: check) { await wait($0, until: $1) }
+            return print("everything works")
+        }
+        if words.last == "shapes" {         // and one more (Bildwahl)
+            try await shapes(starter.core!, game, check: check) { await wait($0, until: $1) }
+            return print("everything works")
+        }
+        if words.last == "pads" {           // and one that only draws (Zeichnungen)
+            pads(check: check)
+            return print("everything works")
+        }
+        if words.last == "controls" {       // the page Controls (Steuerung)
+            try await controls(starter.core!, check: check) { await wait($0, until: $1) }
+            return print("everything works")
+        }
+        if words.last == "keys" {           // and one for the sheet with the keys (Tastenwahl)
+            try await keys(starter.core!, check: check) { await wait($0, until: $1) }
+            return print("everything works")
+        }
+        let others = try String(contentsOf: URL(filePath: words[8]), encoding: .utf8).split(separator: "\n").map { try JSONDecoder().decode(Status.self, from: Data($0.utf8)) }
+        if words.last == "sizes" {          // and the last one: every page in every window (Groessen)
+            await starter.load()
+            starter.choose(game: game)
+            await wait("the game is chosen") { starter.status?.start.ok == true }
+            try await everySize(starter.core!, others: others, check: check)
             return print("everything works")
         }
 
@@ -169,7 +214,7 @@ struct Click {
         // Settings
         await starter.load()
         check("a new user sees the steps that are left", starter.page == .game && StepsCard.needed(starter.status!, nil))
-        check("the strip says why there is no start, but not twice beside the steps", PageName.allCases.map(starter.topic) == [nil, .locked, .locked, .locked, .locked]
+        check("the strip says why there is no start, but not twice beside the steps", PageName.allCases.map(starter.topic) == [nil, .locked, .locked, .locked, .locked, .locked]
             && starter.obstacle == "Choose the game first." && !starter.needsSetup)
         check("the window has everything it shows", starter.status != nil && starter.notice == nil)
         check("a new user gets the recommended profile", starter.status?.profile == starter.status?.recommended)
@@ -190,12 +235,12 @@ struct Click {
             let one = Starter(status: status, shaders: nil, work: work, messages: [Message(text: "Something")])
             return PageName.allCases.map(one.topic)
         }
-        check("the last message comes last", strip(fine) == Array(repeating: .last, count: 5))
-        check("before that what keeps the game from starting", strip(lacking) == Array(repeating: .locked, count: 5))
-        check("before that what is at work", strip(lacking, .setup) == Array(repeating: .working, count: 5) && strip(lacking, .shaders) == [.working, .working, nil, .working, .working]
-            && strip(lacking, .updating) == [.working, .working, .working, .working, nil])
-        check("while the game runs its messages", strip(fine, .playing(since: .now)) == Array(repeating: .last, count: 5))
-        check("first of all a hang", strip(lacking.but(blocked: "Restart"), .setup) == Array(repeating: .blocked, count: 5))
+        check("the last message comes last", strip(fine) == Array(repeating: .last, count: 6))
+        check("before that what keeps the game from starting", strip(lacking) == Array(repeating: .locked, count: 6))
+        check("before that what is at work", strip(lacking, .setup) == Array(repeating: .working, count: 6) && strip(lacking, .shaders) == [.working, .working, .working, nil, .working, .working]
+            && strip(lacking, .updating) == [.working, .working, .working, .working, .working, nil])
+        check("while the game runs its messages", strip(fine, .playing(since: .now)) == Array(repeating: .last, count: 6))
+        check("first of all a hang", strip(lacking.but(blocked: "Restart"), .setup) == Array(repeating: .blocked, count: 6))
         let unknown = try shaders(ok: false, done: false)
         func dots(_ status: Status, _ work: Starter.Work = .none, shaders: Shaders? = nil, found: Bool = false) -> [PageName] {
             let one = Starter(status: status, shaders: shaders ?? missing, work: work, update: found ? Message(state: "new") : nil)
@@ -247,6 +292,11 @@ struct Click {
         starter.set("traffic", to: .number(0.8))
         check("a slider moves at once", starter.status?.option("traffic").map { starter.value($0) } == .number(0.8))
         await wait("a change makes the profile Custom") { starter.status?.choice["traffic"] == .number(0.8) && starter.status?.profile == "custom" }
+        let finer = "Far houses are finer at 100 %, for about 4 % graphics time.", card = { Lines(PicturePage(), starter).texts.contains(finer) }
+        check("nothing about the full draw distance yet", !card())
+        starter.set("draw_distance", to: .number(1))
+        check("the card says at once what the full draw distance brings and costs", card())
+        await wait("and it is kept") { starter.status?.choice["draw_distance"] == .number(1) && card() }
         starter.use(profile: "standard")
         await wait("a profile brings its settings back") { starter.status?.profile == "standard" && starter.status?.choice["traffic"] == .number(0.5) }
         // Every size and every frame rate. A new output brings its own inner size, and only what is larger than the output is grey, with the reason
@@ -283,7 +333,6 @@ struct Click {
         starter.set("console", to: .name("x"))
         await wait("back to Series X, and all is as it was") { starter.status?.choice["console"] == .name("x") && starter.status?.profile == "standard" }
         // The same on other Macs: with less memory, with an older chip, without the title notes
-        let others = try String(contentsOf: URL(filePath: words[8]), encoding: .utf8).split(separator: "\n").map { try JSONDecoder().decode(Status.self, from: Data($0.utf8)) }
         check("a button for Redstone alone is on the page", faults(starter.status!.withoutRedstone, Lines.pages(Starter(status: starter.status!.withoutRedstone, shaders: nil))).isEmpty)
         let bad = others.compactMap { other in faults(other, Lines.pages(Starter(status: other, shaders: nil))).first.map { "\(other.mac.line): \($0)" } }
         check("whatever is grey says why, on other Macs too \(others.count) \(bad.first ?? "")", others.count > 20 && bad.isEmpty)
@@ -318,15 +367,30 @@ struct Click {
         check("nobody recommends it there", !lines.contains { $0.contains("Recommended") })
         starter.set("log", to: .name("on"))
         await wait("the log is on") { starter.status?.choice["log"] == .name("on") }
-        // Two switches have only a sign on the page. The question mark beside them says what they are, another one which way for a controller is the best
-        func told(_ ids: String...) -> [String] { Lines(ExplainedPanel(options: starter.status!.options.filter { ids.contains($0.id) }, signs: PlayCard.signs), starter).texts }
-        let signs = told("input_guide", "first_person"), ways = told("controller"), marks = Lines(GamePage(), starter).texts.filter { $0 == "?" }.count
-        check("three question marks are on the page \(marks)", marks == 3)
-        check("what the two signs stand for \(signs)", ["Button guide", "First person"].allSatisfy(signs.contains) && signs.contains { $0.hasPrefix("A small strip in the game") }
-            && signs.contains { $0.contains("first-person view") })
+        // A question mark beside an option says more about it: what the button guide is, and which way for a controller is the best
+        func told(_ ids: String...) -> [String] { Lines(ExplainedPanel(options: starter.status!.options.filter { ids.contains($0.id) }), starter).texts }
+        let more = told("input_guide", "first_person"), ways = told("controller"), names = Lines.controls(starter).texts
+        check("what the two switches do \(more)", ["Button guide in the game", "First person"].allSatisfy(more.contains) && more.contains { $0.hasPrefix("A small strip in the game") }
+            && more.contains { $0.contains("first-person view") })
+        check("every switch on the page Controls has its name beside it", ["Controller", "Mouse beside the controller", "Button guide in the game", "Button symbols"].allSatisfy(names.contains) && Lines(GamePage(), starter).texts.contains("First person"))
         // Anti-lag is on by itself. Its switch is a line in the card of the generated pictures, whether there are any or not
         check("anti-lag starts on, and says to leave it so", starter.status?.choice["anti_lag"] == .name("on") && starter.status?.option("frame_generation") != nil
             && Lines(PicturePage(), starter).texts.contains("Anti-lag") && told("anti_lag").contains { $0.contains("Leave it on.") })
+        // What the game does to the finished picture is behind a button beside "World": three switches and a slider. All of them begin as the game has them
+        let effects = ["Heat haze", "Distance blur", "Depth of field", "Vignette"], shown = Lines(EffectsPanel(options: starter.effects), starter).texts
+        func soft() -> [Bool] { starter.effects.map { starter.value($0) == .name("on") } }
+        check("the button is on the page, and what it opens has a line for each \(shown)", Lines(PicturePage(), starter).texts.contains("Effects") && effects.allSatisfy(shown.contains))
+        check("the picture is as the game draws it", soft() == [true, true, true, false] && starter.status?.choice["vignette"] == .number(100))
+        starter.set("vignette", to: .number(40))
+        await wait("the corners are less dark, and it is still Standard") { starter.status?.choice["vignette"] == .number(40) && starter.status?.profile == "standard" }
+        starter.set("vignette", to: .number(100))
+        await wait("and as before") { starter.status?.choice["vignette"] == .number(100) }
+        starter.set("distance_blur", to: .name("off"))
+        await wait("one of them is off, and it is still Standard") { starter.status?.choice["distance_blur"] == .name("off") && starter.status?.profile == "standard" && soft() == [true, false, true, false] }
+        starter.set("distance_blur", to: .name("on"))
+        await wait("and on again") { starter.status?.choice["distance_blur"] == .name("on") && soft() == [true, true, true, false] }
+        let hazy = told("heat_haze", "distance_blur", "depth_of_field", "vignette")
+        check("the question mark says what each of them is \(hazy)", effects.allSatisfy(hazy.contains) && hazy.count { $0.contains("Off ") } == 3 && hazy.contains { $0.contains("0 % leaves it out") })
         check("which way for a controller is the best \(ways)", ways.contains("Controller (backup)") && ways.contains { $0.hasPrefix("Only if yours does not work") })
         check("the button guide starts off", starter.status?.choice["input_guide"] == .name("off"))
         starter.set("input_guide", to: .name("on"))
@@ -335,7 +399,7 @@ struct Click {
         }
         starter.set("input_guide", to: .name("off"))
         await wait("the button guide is off again") { starter.status?.choice["input_guide"] == .name("off") }
-        check("the mouse beside a controller has a line of its own", Lines(GamePage(), starter).texts.contains("Mouse beside the controller"))
+        check("the mouse beside a controller has a line of its own", names.contains("Mouse beside the controller") && !Lines(GamePage(), starter).texts.contains("Mouse beside the controller"))
         starter.set("mouse", to: .name("off"))
         await wait("a controller can have the game to itself, and it is still Standard") { starter.status?.choice["mouse"] == .name("off") && starter.status?.profile == "standard" }
 
@@ -481,7 +545,7 @@ struct Click {
         // By now every menu of the window has something in it. The one for the scene is in the sheet of a log
         let pages = Lines.pages(starter) + [Lines(BenchmarkPart(log: noted!.long), starter)], wrongs = faults(starter.status!, pages)
         let ticked = Set(pages.flatMap(\.menus).joined().filter { $0.state == .on }.map(\.title))
-        check("the menus tick what is chosen \(ticked.sorted())", ticked == ["Standard", "Keyboard and mouse", "Full screen, Game Mode", "1280 × 720", "Off", "Automatic", "Automatic, 16×", "Choose where you played"])
+        check("the menus tick what is chosen \(ticked.sorted())", ticked == Set(["Standard", "Keyboard and mouse", "Default", "Full screen, Game Mode", "1280 × 720", "Off", "Automatic", "Automatic, 16×", "Choose where you played"]))
         check("only once, and nothing else is wrong \(wrongs)", wrongs.isEmpty && Set(pages.flatMap(\.texts)).isSuperset(of: ["Go back…", "To your original save", "Delete logs…", "Share result…", "Copy text"]))
         (starter.openLog, starter.notice) = (nil, nil)
 
@@ -513,7 +577,7 @@ struct Click {
             await wait("\(pick == nil ? "without a choice it is the one the core suggests" : "or the one that was clicked"), and a longer step shows how far it is") {
                 starter.goingBack == nil && starter.work == .updating && starter.progress?.text == "Back to \(version)" && starter.progress?.fertig == 1
             }
-            check("on every page but its own", starter.share == 0.5 && PageName.allCases.map(starter.topic) == [.working, .working, .working, .working, nil])
+            check("on every page but its own", starter.share == 0.5 && PageName.allCases.map(starter.topic) == [.working, .working, .working, .working, .working, nil])
             starter.stop()
             await wait("Stop ends it") { !starter.busy }
         }
@@ -570,7 +634,6 @@ struct Click {
         check("with the words about the restart, and nowhere else", starter.trouble?.text.contains("Please restart your Mac before you play again") == true && starter.notice == nil)
         starter.openLog = nil
         check("the start stays locked", starter.status?.blocked.isEmpty == false && starter.obstacle == "Restart your Mac first." && PageName.allCases.allSatisfy { starter.topic(on: $0) == .blocked })
-        try await everySize(starter.core!, others: others, check: check)
         starter.deleteLogs()
         await wait("the logs are deleted") { starter.status?.logs.list.isEmpty == true }
         print("everything works")
@@ -635,10 +698,29 @@ extension Click {
         await wait("the second one closes it") { starter.openLog == nil }
     }
 
-    /// Every page is there completely in every window that can be set, in all the states that are usual, with a message of two lines above it: nobody has
-    /// to scroll. A larger window never has smaller type, and one that was dragged looks like one that was that large from the start.
+    /// The window of the app, but it is never shown
+    @MainActor private static func window(_ starter: Starter, _ size: CGSize) -> NSWindow {
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: true), view = NSHostingView(rootView: MainWindow().look().environment(starter))
+        view.sizingOptions = []
+        window.setFrame(CGRect(origin: .zero, size: size), display: false)       // first, or for a moment the view is as high as with a title bar
+        window.contentView = view
+        view.layoutSubtreeIfNeeded()
+        return window
+    }
+    @MainActor private static func scrolls(_ view: NSView) -> [NSScrollView] { (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(scrolls) }
+    /// What does not fit there. Each window has to be gone before the next: SwiftUI has no room for a thousand of them
+    @MainActor static func tooHigh(_ name: String, _ starter: Starter, _ size: CGSize, _ page: Fit.Page = .tabs) -> [String] {
+        Look.fit = Fit(window: size, page: page)
+        let more = autoreleasepool { scrolls(window(starter, size).contentView!).map { $0.documentView!.frame.height - $0.contentView.bounds.height } }
+        return more.count == (page == .result ? 2 : 1) && more.last! < 0.5 && Look.fit == Fit(window: size, page: page) ? [] : ["\(name) \(Int(size.width))×\(Int(size.height)) at \(Look.fit.percent) %: \(more)"]
+    }
+
+    static let sizes = [Fit.least] + [(960, 640), (960, 800), (1100, 760), (1240, 860), (1280, 800), (1512, 860), (1512, 982), (1728, 1080), (2560, 1400)].map { CGSize(width: $0, height: $1) }
+    static let long = Message(text: "The log of the last session is saved.\nmacOS checks for malware at 14:20 at the latest, even in the middle of a game.")
+
+    /// Every page is there completely in every window that can be set, in all the states that are usual, with a message of two lines above it: nobody has to scroll.
+    /// The page Controls is tried with every controller in a run of its own (ClickControls.swift). A larger window never has smaller type, and one that was dragged looks like one that was that large from the start.
     @MainActor static func everySize(_ core: Core, others: [Status], check: (String, Bool) -> Void) async throws {
-        let sizes = [Fit.least] + [(960, 640), (960, 800), (1100, 760), (1240, 860), (1280, 800), (1512, 860), (1512, 982), (1728, 1080), (2560, 1400)].map { CGSize(width: $0, height: $1) }
         let steps = (0...80).flatMap { w in (0...50).map { h in CGSize(width: 900 + 23 * w, height: 600 + 19 * h) } }
         check("a larger window never has smaller type", steps.allSatisfy { size in
             let here = Fit(window: size).percent
@@ -693,6 +775,8 @@ extension Click {
             check("\(title): the menu ticks it, and the card recommends AMD Redstone", page.menus.joined().filter { $0.state == .on }.map(\.title).contains(title)
                 && page.texts.contains { $0.contains(" Recommended for your M5 Pro: AMD Redstone.") } && !page.texts.contains { $0.hasPrefix("FG ") }
                 && !page.texts.contains { $0.contains("only driven with Series") } && status.option("frame_generation")!.values.allSatisfy(\.blocked.isEmpty))
+            let engine = page.menus.joined().filter { $0.title == "Redstone on the Neural Engine (experimental)" }
+            check("\(title): the menu has the switch for the Neural Engine only with AMD Redstone, and it is on by itself", engine.map(\.state) == (name == "redstone" ? [.on] : []))
             states.append(("\(title) with\(choice.isEmpty ? " Series X" : " Series S")", status.but(start: .init(ok: true, reason: ""), blocked: "")))
         }
         // On a chip before the M5 the card says more, and no value is grey for it
@@ -718,32 +802,17 @@ extension Click {
                           option.id != "version" ? option : .init(id: option.id, title: option.title, card: option.card, text: option.text, shown: option.shown, badge: option.badge, remark: option.remark, value: option.value,
                                                                   applies: option.applies, values: both, range: nil, buttons: [], instead: nil)
                       }, saves: .init(kind: "session", text: "Continues from your last session.", original: false, earlier: [.init(id: "1", label: "24 Dec, 21:40")], offer: nil, note: nil)))]
-        let long = Message(text: "The log of the last session is saved.\nmacOS checks for malware at 14:20 at the latest, even in the middle of a game.")
 
-        /// The window of the app, but it is never shown
-        func window(_ starter: Starter, _ size: CGSize) -> NSWindow {
-            let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: true), view = NSHostingView(rootView: MainWindow().look().environment(starter))
-            view.sizingOptions = []
-            window.setFrame(CGRect(origin: .zero, size: size), display: false)       // first, or for a moment the view is as high as with a title bar
-            window.contentView = view
-            view.layoutSubtreeIfNeeded()
-            return window
-        }
-        func scrolls(_ view: NSView) -> [NSScrollView] { (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(scrolls) }
-        /// What does not fit there. Each window has to be gone before the next: SwiftUI has no room for a thousand of them
-        func hidden(_ name: String, _ starter: Starter, _ size: CGSize, _ page: Fit.Page = .tabs) -> [String] {
-            Look.fit = Fit(window: size, page: page)
-            let more = autoreleasepool { scrolls(window(starter, size).contentView!).map { $0.documentView!.frame.height - $0.contentView.bounds.height } }
-            return more.count == (page == .result ? 2 : 1) && more.last! < 0.5 && Look.fit == Fit(window: size, page: page) ? [] : ["\(name) \(Int(size.width))×\(Int(size.height)) at \(Look.fit.percent) %: \(more)"]
-        }
+        func hidden(_ name: String, _ starter: Starter, _ size: CGSize, _ page: Fit.Page = .tabs) -> [String] { tooHigh(name, starter, size, page) }
         func hidden(_ page: PageName, _ status: Status, _ shaders: Shaders, _ size: CGSize) -> [String] {
             let starter = Starter(status: status, shaders: shaders, messages: [long, long])
             starter.page = page
             return hidden("\(page)", starter, size)
         }
+        let whole = PageName.allCases
         for (name, status) in states {
             let missing = sizes.flatMap { size in
-                PageName.allCases.flatMap { hidden($0, status, due, size) } + hidden(.game, status, done, size) + hidden(.shaders, status, done, size)
+                whole.flatMap { hidden($0, status, due, size) } + hidden(.game, status, done, size) + hidden(.shaders, status, done, size)
             }
             check("\(name): every page fits into every window \(missing.prefix(4).joined(separator: ", "))", missing.isEmpty)
         }
@@ -752,7 +821,7 @@ extension Click {
             + "If that does not help, the guide says how to get Apple's toolkit once more."
         let waits = try JSONDecoder().decode(Shaders.self, from: JSONSerialization.data(withJSONObject: [
             "ok": true, "done": false, "running": false, "ready": 9, "total": 12, "text": why, "must": true, "why": why, "fix": "setup"] as [String: Any]))
-        for ((name, status), pages) in [(states[0], PageName.allCases), (states[1], [.game]), (states.last!, [.shaders])] {
+        for ((name, status), pages) in [(states[0], whole), (states[1], [.game]), (states.last!, [.shaders])] {
             let missing = sizes.flatMap { size in pages.flatMap { hidden($0, status, waits, size) } }
             check("\(name), waiting for Make native: \(pages.count) of the pages fit into every window \(missing.prefix(4).joined(separator: ", "))", missing.isEmpty)
         }

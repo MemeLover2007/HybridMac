@@ -14,15 +14,18 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HIER = Path(__file__).resolve().parent
 sys.path[:0] = [str(HIER), str(HIER.parent)]
-from bausteine import STARTER, WERKSTATT, mac_bauen, platz_bauen, programm_bauen, redstone_legen, uebrig      # noqa: E402
+from bausteine import NAMEN, STARTER, WERKSTATT, bruecke_bauen, mac_bauen, platz_bauen, programm_bauen, redstone_legen, uebrig      # noqa: E402
 from kern import fenster                                                         # noqa: E402
+from kern.bildformat import SCHIRME                                              # noqa: E402
 from kern.lauf import WIR                                                        # noqa: E402
-from kern.optionen import AUSGABE, STANDARD                                      # noqa: E402
+from kern.optionen import AUSGABE, FORMATE, STANDARD                             # noqa: E402
 from kern.orte import KLEINER, Orte                                              # noqa: E402
 from kern.spiel import spielstand_ort                                            # noqa: E402
+from kern.tasten import SCHALTER                                                 # noqa: E402
 from test_optionen import MACS, mac, redstone_ordner                             # noqa: E402
 
 # Das Drehbuch von ClickPopups.swift: welche Fenster der Kern zeigen will, und was er gehoert hat
@@ -50,6 +53,11 @@ if 'amd' in sys.argv:            # FSR 4 und Redstone von ihren Urhebern
 if 'fsr4' in sys.argv:           # dasselbe fuer FSR 4: der Bau der Bruecken
     print(json.dumps(dict(v=1, art='step', text='Testing FSR 4 on this graphics chip')), flush=True)
     print(json.dumps(dict(v=1, art='done', text='FSR 4: '+' '.join(sys.argv[sys.argv.index('fsr4')+1:]), setup=False)), flush=True)
+    sys.exit(0)
+if 'report' in sys.argv and os.path.exists(buch) and 'report' in lesen():         # das Log hier ist zu kurz fuer einen echten Text
+    b = lesen()
+    merken(dict(b, answers=b['answers']+[['report', os.path.basename(sys.argv[sys.argv.index('report')+1]), sys.argv[sys.argv.index('--scene')+1]]]))
+    print(json.dumps(b['report']), flush=True)
     sys.exit(0)
 rufen = [sys.executable, '-I', '-B', '-S', '-u', %r, %r, *sys.argv[1:]]
 if 'state' in sys.argv and os.path.exists(buch):         # nur die Fenster kommen aus dem Drehbuch, der Rest ist echt
@@ -102,6 +110,8 @@ elif was == ['versions']:
     sagen('done', '', now='28 Dec 2026 · version 4', chosen='2026-12-28-2', missing='', versions=[
         dict(id='2026-12-28-3', title='28 Dec 2026 · version 3', text='The third.', cost='On this Mac', note='All stays.', shaders_again=False),
         dict(id='2026-12-28-2', title='28 Dec 2026 · version 2', text='The second.', cost='Built first, about 2 min', note='This Mac builds it first.', shaders_again=False)])
+elif was == ['back', '2026-12-28-1']:
+    sagen('done', 'You are back on version 1.', id='abc123')
 elif was[0] == 'back':
     sagen('progress', 'Back to '+was[1], fertig=1, gesamt=2)
     try:
@@ -117,11 +127,24 @@ def andere_macs():
     zeigt, nur einmal. Dazu ein M1 und ein M4 Max mit AMDs Zwischenbildern: Dort steht der Hinweis dabei, dass es laenger dauert"""
     alle = (fenster.aufbauen(mac(name, privat=privat), dict(STANDARD, console=konsole, output=ausgabe))
             for name, privat, konsole, ausgabe in itertools.product(MACS, (True, False), 'xs', AUSGABE))
+    alle = itertools.chain(alle, [fenster.aufbauen(mac('M5 Max 64'), dict(STANDARD, draw_distance=1.0))])        # dann steht auf der Karte World ein anderer Satz
     with tempfile.TemporaryDirectory() as d:
         ort = redstone_ordner(Path(d).resolve())
         mit = [fenster.aufbauen(mac(name, ordner=ort), dict(STANDARD, console=konsole, frame_generation='redstone', raytracing='off' if konsole == 's' else 'on'))
                for name, konsole in (('M1 16', 's'), ('M4 Max 48', 'x'))]
         return list({json.dumps(z['options']): json.dumps(z) for z in (*alle, *mit)}.values())
+
+
+def mit_formaten():
+    """Was den Reiter Picture lang macht, in jedem Bildformat: mit einem Programm, das sie kann, und einem breiten Schirm neben dem MacBook"""
+    def zeigen(name, ort, **mehr):
+        lage = mac(name, ordner=ort)
+        lage.merker['bildformate'] = {'16x10', '21x9'}
+        return [json.dumps(fenster.aufbauen(lage, dict(STANDARD, aspect=k, **mehr))) for k in FORMATE]
+    with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {SCHIRME: 'built-in 1512x982;external 3440x1440'}):
+        ort = redstone_ordner(Path(d).resolve())
+        return [z for name, mehr in (('M5 Pro 24', {}), ('M5 Pro 24', dict(console='s', frame_generation='on')), ('M5 Pro 24', dict(output='1440p', inner='1472x828', frame_generation='on')),
+                                     ('M1 16', dict(console='s', raytracing='off', frame_generation='redstone')), ('M4 Max 48', dict(frame_generation='redstone'))) for z in zeigen(name, ort, **mehr)]
 
 
 class Quellen(unittest.TestCase):
@@ -182,6 +205,17 @@ class Quellen(unittest.TestCase):
         alles = ''.join(p.read_text(encoding='utf-8') for p in (HIER.parent/'app').glob('*.swift'))
         self.assertEqual((alles.count('.modifier(OpenPopup())'), len(re.findall(r'(?<!func )\blookForUpdates\(\)', alles))), (1, 2))
 
+    def test_das_schnellere_metalfx_hat_seine_zeile_nur_ohne_fsr4(self):
+        """Mit FSR 4 tut die Option nichts. Der Kern nennt sie trotzdem, denn mit F10 zaehlt sie, und ohne diese Bedingung stuende sie grau in einem kleinen Fenster"""
+        self.assertEqual((HIER.parent/'app/Cards.swift').read_text(encoding='utf-8').count('$0.id != "metalfx_direct" || $0.applies'), 1)
+
+    def test_die_neural_engine_steht_bei_den_zwischenbildern(self):
+        """Im Menue der Karte "Frame generation", nur mit AMD Redstone, und nicht noch einmal bei den Groessen: Dort steht jede Option, die `own` nicht nennt. Was es ist, sagt das Fragezeichen der Karte"""
+        seiten, karten = ((HIER.parent/'app'/n).read_text(encoding='utf-8') for n in ('Pages.swift', 'Cards.swift'))
+        self.assertIn('"redstone_neural"', seiten[seiten.index('own = ['):seiten.index('var body', seiten.index('own = ['))])
+        self.assertEqual((seiten.count('below: status.option("redstone_neural")'), karten.count('below: below.flatMap { $0.applies ? $0 : nil })'), karten.count('inMenu: below.flatMap { $0.applies ? $0 : nil })'),
+                          karten.count('Explained(options: [small] + [inMenu].compactMap(\\.self))')), (1, 1, 1, 1))
+
 
 @functools.lru_cache(None)
 def uebersetzt():
@@ -201,7 +235,16 @@ class Klicks(unittest.TestCase):
             w, (klick, fehler) = Path(d).resolve(), uebersetzt()
             self.assertEqual(fehler, '')
             pfade = mac_bauen(w/'mac')
-            (w/'mac/hybrid/probe.exe').write_text('exe WINMAC_CLOCK_START WINMAC_RENDER_AT path as a Series S '+KLEINER+' WINMAC_FRAME_HZ_NOW WINMAC_FRAME_HZ_SHOWN WINMAC_HDR WINMAC_INPUT_FRESH')      # kennt auch die neuen Groessen, Bildraten und HDR
+            (w/'mac/hybrid/probe.exe').write_text('exe WINMAC_CLOCK_START WINMAC_DISTANCE_BLUR WINMAC_VIGNETTE WINMAC_RENDER_AT path as a Series S '+KLEINER+' WINMAC_FRAME_HZ_NOW WINMAC_FRAME_HZ_SHOWN WINMAC_HDR WINMAC_INPUT_FRESH')      # kennt auch die neuen Groessen, Bildraten und HDR
+            so = w/'mac/hybrid/bruecke/aarch64-unix/winmac_metal.so'
+            so.with_name('redstone-engine.dylib').touch()
+            if 'shapes' in welche:          # heute kennt noch kein Programm ein anderes Bildformat
+                with (w/'mac/hybrid/probe.exe').open('a') as f:
+                    f.write(' WINMAC_PICTURE_ASPECT picture shape 16x10 picture shape 21x9')
+            bruecke_bauen(so, namen=(*NAMEN, 'WINMAC_REDSTONE_NEURAL', *(('WINMAC_PICTURE_ASPECT', 'picture shape: picture') if 'shapes' in welche else ())))
+            if {'keys', 'controls'} & {*welche}:            # und noch keines eigene Tasten
+                with (w/'mac/hybrid/probe.exe').open('a') as f:
+                    f.write(' %s WINMAC_PAD_SETTINGS WINMAC_NATIVE_PADS WINMAC_MOUSE_SENS WINMAC_MOUSE_UPDOWN WINMAC_MOUSE_AIM' % SCHALTER)
             alles = json.loads(pfade.read_text())
             spiel = Path(alles.pop('spiel'))/alles.pop('spiel_exe')         # das Spiel waehlt erst der Klick
             pfade.write_text(json.dumps(alles))
@@ -222,7 +265,7 @@ class Klicks(unittest.TestCase):
             (run/'Start.json').write_text(json.dumps(dict(starter=WIR, wahl=dict(STANDARD, log='off'), command=['x'])))
             (run/'Spiel.log').write_text('cut off\n')
             sp.run(['/usr/bin/ditto', '-c', '-k', '--sequesterRsrc', '--keepParent', w/'Größe é', w/'Chapter 2.zip'], check=True)      # so packt der Finder
-            (w/'macs.jsonl').write_text('\n'.join(andere_macs()))
+            (w/'macs.jsonl').write_text('\n'.join(mit_formaten() if 'shapes' in welche else andere_macs()))
             r = sp.run([str(klick), str(w/'repo'), str(pfade), str(spiel), str(w/'falsch.exe'), str(w/'Andere Macs'), str(w/'heim/WinMac'), str(w/'Chapter 2.zip'), str(w/'macs.jsonl'), str(redstone_legen(w/'mit redstone')), *welche],
                        capture_output=True, text=True, timeout=600, env=dict(os.environ, HOME=str(w/'heim')))
             self.assertEqual(r.returncode, 0, r.stdout[-3000:]+r.stderr[-2000:])
@@ -242,6 +285,42 @@ class ErstNative(Klicks):
     """Fuer sich, damit der lange Durchgang nicht noch laenger wird: Beide koennen gleichzeitig laufen"""
     def test_das_spiel_wartet_auf_make_native(self):
         self.klicken('native')
+
+
+class Neustart(Klicks):
+    """Auch fuer sich"""
+    def test_nach_einem_update_macht_es_dem_neuen_platz(self):
+        self.klicken('renewal')
+
+
+class Bildwahl(Klicks):
+    """Auch fuer sich: das Fenster mit den gezeichneten Schirmen"""
+    def test_wie_das_bild_den_schirm_fuellt(self):
+        self.klicken('shapes')
+
+
+class Tastenwahl(Klicks):
+    """Auch fuer sich: Welche Taste gedrueckt ist, wo sie liegt, was darauf steht, und was der Kern aus ihr macht"""
+    def test_eine_handlung_auf_einer_anderen_taste(self):
+        self.klicken('keys')
+
+
+class Steuerung(Klicks):
+    """Auch fuer sich: die Seite "Controls", mit dem echten Kern dahinter"""
+    def test_jeder_knopf_tut_was_da_steht(self):
+        self.klicken('controls')
+
+
+class Groessen(Klicks):
+    def test_jede_seite_passt_in_jedes_fenster(self):
+        """Ein eigener Lauf, weil er lange dauert und von den anderen Klicks nichts braucht"""
+        self.klicken('sizes')
+
+
+class Zeichnungen(Klicks):
+    """Auch fuer sich: die gezeichneten Controller und die Tastatur"""
+    def test_jeder_knopf_ist_da_und_leuchtet(self):
+        self.klicken('pads')
 
 
 if __name__ == '__main__':

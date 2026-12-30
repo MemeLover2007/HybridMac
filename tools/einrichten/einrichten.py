@@ -12,6 +12,7 @@ with a macOS older than 27, Setup says so at once and changes nothing.
   einrichten.py remove ID [--json]           delete a built version that is not in use
   einrichten.py private [PATH] [--json]      take over the private folder of another Mac (or say what is in yours)
   einrichten.py amd [--json]                 get what is missing of FSR 4 and AMD Redstone from their makers, test it and build it in; asks first
+  einrichten.py neural SIZE|off [--json]     write AMD Redstone's two networks for this Mac's Neural Engine too, for pictures of SIZE (2560x1440), and test them there
   einrichten.py fsr4 [PATH] [--json]         take over an FSR 4 runtime and build it in: from a WinMac on this Mac, or from the folder you name
   einrichten.py downloads [--json]           everything Setup loads on a Mac that has nothing yet; loads nothing
 
@@ -26,16 +27,17 @@ Options for run:
   --title PATH         a private folder with titel.toml of your own (optional, never part of this repository)
   --replacements PATH  a private folder with replacement programs of your own (optional, never part of this repository)
 The programs for ray tracing are built here from the source the author of the original publishes, if you allow the download. The same
-question covers eight small files of that source: one with fixes for the game's water and fog (korrekturen.py), seven with the places in the
+question covers ten small files of that source: one with fixes for the game's water and fog (korrekturen.py), nine with the places in the
 game that Series X needs for FSR 4 and MetalFX, with what makes every frame a little faster, with the place where the game chooses its
-camera, for first person, and with the way to its button symbols (notizen.py). An update gets these eight
-without asking again and says so. Whoever once said no to such a download does not get them; whoever was never asked is asked once. "run"
-asks again.
+camera, for first person, with the way to its button symbols, with where it says who sits at the wheel, for W as gas in a car,
+and with where it has what a DualSense's triggers do (notizen.py). An update gets these ten without asking again and says so. Whoever once said no to such a download does not get them;
+whoever was never asked is asked once. "run" asks again.
 FSR 4, title and replacements are also found without an option in ~/Library/Application Support/WinMac-Hybrid/nur-lokal. "private"
 puts them there: it copies what is missing, asks where something differs, and never overwrites or deletes anything (README.md).
 If a WinMac on this Mac has the FSR 4 runtime, Setup copies it by itself and tests it on your graphics chip before it is used. "amd" loads it
 where there is none, and AMD Redstone. Nothing of either is part of this repository (fsr4_netz.py, redstone.py). After an update Setup makes the
-Redstone files again from what is there, without a question and without a download.
+Redstone files again from what is there, without a question and without a download. Those of "neural" it tests again on another chip and after an
+update of macOS. If the test fails, the graphics chip goes on with all of it. Without "neural" nothing is written for the Neural Engine.
 
 Nothing else is downloaded without your yes: one list names what, from where and how big, and asks once. Programs of Apple and others
 are not part of this repository; they come from their makers or from your own installations. Apple's toolkit only you can download;
@@ -118,6 +120,7 @@ FSR4_NEIN = 'FSR 4 does not work here: '                             # damit beg
 FSR4_MESSEN = REPO/'tools/macos/fsr4/tune.sh'                         # misst, welche unserer Wege durch FSR 4 auf diesem Chip schneller sind, etwa 5 Sekunden
 FSR4_WEGE = 'fsr4-ways.json'                                          # das Ergebnis, neben unserem Programm. Der Starter liest es (kern/messlauf.py)
 REDSTONE_PROBE_S = 300                                               # die Probe von Redstone baut ein kleines Programm, uebersetzt einmal alle Rechenschritte und rechnet ein paar Bilder
+NEURAL_PROBE_S = 120                                                 # und die der Neural Engine: 9 s auf einem M5 Pro. Auf sie wartet ein Start des Spiels (tools/starter/kern/lauf.py, neural_bereiten)
 AMD_PLATZ_GB = 0.5                                                   # so viel braucht "amd" zwischendurch, danach bleiben rund 40 MB
 
 
@@ -454,8 +457,8 @@ def arm64ec_pruefen(exe, llvm):
 # Dateien fuer unser Programm, die Setup hier aus kleinen Dateien des Originals macht: (Modul, Name, was ohne sie ist, dasselbe als Trost, was denen
 # von einer frueheren Fassung fehlt). Der Schluessel steht so auch in einrichten.json, mit der Antwort
 KLEIN = {'fixes': (korrekturen, 'fixes for water and fog', 'coloured specks can show at the edges of water', 'The game runs without them, as before.', ''),
-         'notes': (notizen, 'title notes for Series X', 'the game uses its own upscaler with Series X, not FSR 4 or MetalFX, every frame takes 1 to 2 ms longer, and there are no first person and no other button symbols',
-                   'With Series X the game uses its own upscaler, as before.', ', without first person and other button symbols')}
+         'notes': (notizen, 'title notes for Series X', 'the game uses its own upscaler with Series X, not FSR 4 or MetalFX, every frame takes 1 to 2 ms longer, there are no first person and no other button symbols, and in a car W is gas only after G',
+                   'With Series X the game uses its own upscaler, as before.', ', but in a car W is gas only after G')}
 PRIVAT = {'titel': ('title', 'title notes'), 'ersatz': ('replacements', 'ray tracing programs'), 'fsr4': ('fsr4', 'FSR 4 runtime')}      # Feld in pfade.json: (Schalter, Name)
 
 
@@ -774,7 +777,7 @@ class Mac:
         notiz = self.notizen()
         dazu('notes', 'Title notes for Series X', 'ok' if notiz in ('eigene', 'gebaut') else 'optional', {
             'eigene': 'Your own are used.', 'gebaut': 'There, from the original WinMac %s.' % notizen.MARKE, 'alt': 'Setup makes them again for this version.',
-            'fehlt': 'Setup can get them from seven files (%s) the author of the original publishes. Without them the game uses its own upscaler with Series X, not FSR 4 or MetalFX, every frame takes 1 to 2 ms longer, and there are no first person and no other button symbols.' % (
+            'fehlt': 'Setup can get them from nine files (%s) the author of the original publishes. Without them the game uses its own upscaler with Series X, not FSR 4 or MetalFX, every frame takes 1 to 2 ms longer, there are no first person and no other button symbols, in a car W is gas only after G, and the triggers of a DualSense stay as they are.' % (
                 groesse(sum(b for _, b, _ in notizen.quellen())))}[notiz])
         da = [name for feld, (_, name) in PRIVAT.items() if feld in self.privat and (feld != 'ersatz' or strahlen in ('eigene', 'halb'))]
         da += ['fixes for water and fog']*(fixes in ('eigene', 'kaputt'))
@@ -1178,6 +1181,8 @@ class Setup:
             return False
         fsr = 'fsr4' in fehlt and versuche('FSR 4', lambda: self.fsr4_holen(dort), not dort)
         rot = 'redstone' in fehlt and versuche('AMD Redstone', lambda: self.redstone_holen(hier), not hier)
+        if rot:
+            self.neural_erneuern()
         if not netz and not fehler:
             stuecke.weg(self.geladen)
         ganz = fassung_ganz(self.heim/'fassungen'/str(self.m.pfade.get('fassung')))
@@ -1296,6 +1301,66 @@ class Setup:
             self.r.sag('note', 'AMD Redstone has to be made again for this version, and the right SPIRV-Cross for that is missing. Get it with "Get AMD Redstone" or ./Start.command amd. Until then MetalFX makes the pictures in between.', id='redstone')
         except (Abbruch, redstone.Fehler, OSError, ValueError) as e:
             self.r.sag('note', 'AMD Redstone is not ready, everything else is. %s Until then MetalFX makes the pictures in between.' % (als_satz(e).rstrip('.')+'.'), id='redstone')
+
+    def neural_proben(self, groesse):
+        """Schreiben, wo etwas fehlt oder nicht mehr passt, von macOS neu uebersetzen lassen und proben: alles in neural.sh, das auch von Hand geht. Was dabei
+        herauskommt, steht danach im Ordner, auch ein Nein: Von selbst wird es erst wieder versucht, wenn sich etwas geaendert hat."""
+        ziel, log, g = self.m.redstone, self.heim/'protokolle/neural-test.log', self.m.geraet()['geraet']
+        log.unlink(missing_ok=True)
+
+        def antwort():
+            try:
+                return redstone.antwort(log.read_text(encoding='utf-8', errors='replace'))
+            except OSError:
+                return {}
+
+        def tun():
+            grund = None
+            try:
+                self.rufe(['/bin/sh', redstone.NEURAL_PROBE, ziel, '--size', groesse, '--seconds', 5, '--again', '--json'], self.umgebung(), 'neural-test', NEURAL_PROBE_S)
+            except Abbruch as e:
+                grund = e
+            d, o = antwort(), redstone.neural_ort(ziel, groesse)
+            gut = not grund and d.get('ok') is True
+            if (o/redstone.MARKE).is_file():
+                redstone.eintragen(o, dict({n: d[n] for n in ('ms', 'paced', 'off', 'mb') if n in d}, ok=gut, chip=g.get('chip'), macos=g.get('macos'), build=g.get('build'), **({} if gut else {'why': str(d.get('why') or grund or 'no result')[:300]})))
+            if not gut:
+                raise Abbruch('AMD Redstone\'s networks do not run on the Neural Engine of this Mac: %s' % d['why'] if d.get('why') else str(grund or 'The test on the Neural Engine gave no result. See %s' % log), log)
+        self.schritt('neural-test', 'Testing AMD Redstone on the Neural Engine, for pictures of %s' % groesse.replace('x', ' × '), tun)
+
+    def neural_erneuern(self):
+        """Wo jemand die Neural Engine will, wird sie nach einem Update von HybridMac oder macOS und auf einem anderen Mac noch einmal geprobt. Wer sie nicht will oder im Fenster wieder
+        ausgeschaltet hat, merkt davon nichts: Wieder eingeschaltet, probt sie der Starter vor dem naechsten Start. Geht es nicht, laeuft alles weiter, nur auf der Grafikkarte."""
+        ziel = self.m.redstone
+        groessen = redstone.neural_groessen(ziel)
+        gewaehlt = lies_json(self.heim/'auswahl.json', {})
+        if not groessen or isinstance(gewaehlt, dict) and gewaehlt.get('redstone_neural') == 'off' or not redstone.NEURAL_PROBE.is_file() or not redstone.bereit(ziel):
+            return
+        g = self.m.geraet()['geraet']
+        for x in groessen:
+            try:
+                if redstone.neural_stand(ziel, x, g) == 'offen':
+                    self.neural_proben(x)
+            except BrokenPipeError:
+                raise
+            except (Abbruch, redstone.Fehler, OSError, ValueError) as e:
+                self.r.sag('note', '%s The graphics chip goes on computing them.' % (als_satz(e).rstrip('.')+'.'), id='neural')
+
+    def neural_holen(self, was):
+        """Der Befehl "neural": fuer eine Ausgabe dazu, oder "off", und alles davon ist wieder weg. Fragt nichts und laedt nichts."""
+        ziel = self.m.redstone
+        if was == 'off':
+            shutil.rmtree(ziel/redstone.NEURAL_ORDNER, ignore_errors=True)
+            return 'Nothing is kept for the Neural Engine any more. The graphics chip computes AMD Redstone.'
+        if not re.fullmatch(r'\d{3,5}x\d{3,5}', was or ''):
+            raise Abbruch('Which size do the pictures have? For example: neural 2560x1440. "neural off" removes it.')
+        if not redstone.bereit(ziel):
+            raise Abbruch('AMD Redstone has to be ready first: ./Start.command amd')
+        if redstone.neural_stand(ziel, was, self.m.geraet()['geraet']) != 'gut':
+            self.neural_proben(was)
+        d = redstone.lesen(redstone.neural_ort(ziel, was))['tested']
+        return "AMD Redstone's networks run on the Neural Engine of this Mac%s." % (', %.1f ms for a picture of %s, in time for up to %d real frames a second' % (
+            d['paced'], was.replace('x', ' × '), redstone.neural_bis(d['paced'])) if d.get('paced') else '')
 
     # -- Vorbedingungen und Downloads (jeder mit Frage) --
     def geeignet(self):
@@ -2067,6 +2132,7 @@ class Setup:
         if k == baum_kennung():                                       # Auf dem Weg zurueck gehoeren wartende Programme zur anderen Fassung
             self.strahlen_einsetzen()
             self.redstone_erneuern()
+            self.neural_erneuern()
         return shader_neu
 
     def privates(self):
@@ -2319,15 +2385,19 @@ def tun(a, r, wahl):
             dann, noetig = s.nachher()
             if a.id and not hatte:                                    # kam mit: Diese Grafikkarte hat es noch nicht gerechnet
                 s.redstone_erneuern()
+                s.neural_erneuern()
         if a.id:
             s.rest_der_shader()
         r.sag('done', '%s %s' % (satz, dann) if a.id else satz, found=[eigenes.TEILE[x] for x in eigenes.teile(s.heim/'nur-lokal')], setup=noetig)
         return
-    if a.tun in ('run', 'build', 'bauen', 'fsr4', 'amd'):
+    if a.tun in ('run', 'build', 'bauen', 'fsr4', 'amd', 'neural'):
         s.geeignet()
     with allein(s.m, 20 if r.fenster else 0):
-        if a.tun in ('run', 'build', 'bauen', 'fsr4', 'amd'):
+        if a.tun in ('run', 'build', 'bauen', 'fsr4', 'amd', 'neural'):
             s.reste_weg()
+        if a.tun == 'neural':
+            r.sag('done', s.neural_holen(a.id), setup=False)
+            return
         if a.tun in ('fsr4', 'amd'):
             satz, noetig = s.fsr4_einbauen(a.id) if a.tun == 'fsr4' else s.amd_holen(a.again)
             r.sag('done', satz, setup=noetig)
@@ -2355,9 +2425,9 @@ def tun(a, r, wahl):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('tun', choices=['check', 'run', 'build', 'bauen', 'versions', 'fassungen', 'switch', 'umschalten', 'remove', 'private', 'fsr4', 'amd', 'downloads'],
-                    metavar='check|run|build|versions|switch|remove|private|fsr4|amd|downloads')
-    ap.add_argument('id', nargs='?', metavar='ID|PATH')
+    ap.add_argument('tun', choices=['check', 'run', 'build', 'bauen', 'versions', 'fassungen', 'switch', 'umschalten', 'remove', 'private', 'fsr4', 'amd', 'neural', 'downloads'],
+                    metavar='check|run|build|versions|switch|remove|private|fsr4|amd|neural|downloads')
+    ap.add_argument('id', nargs='?', metavar='ID|PATH|SIZE')
     ap.add_argument('--json', action='store_true', help='one JSON object per line')
     ap.add_argument('--again', action='store_true', help='with "amd": both anew, even if they are there')
     orte = ('gptk', 'crossover', 'private', 'fsr4', 'title', 'replacements')

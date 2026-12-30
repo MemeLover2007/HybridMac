@@ -3,23 +3,44 @@
 """Nach dem Spiel: Bildrate, was das Protokoll über die gewählten Optionen beweist, und der Blick auf die Karte nach einem
 Hänger. Eine Einstellung zu verlangen beweist nicht, dass sie gewirkt hat; deshalb wird hier nachgesehen."""
 import collections
+import contextlib
 import heapq
 import mmap
 import re
 import statistics
 import time
 
-from . import haengt, optionen as o, rohlog, wache
+from . import haengt, karte_voll, optionen as o, rohlog, wache
+from .orte import HOLEN, NOTIZEN
 
 FARBE = re.compile(rb'\x1b\[[0-9;]*m')
 # Nur was gut endete (die 1): Was die Karte verlor, war nie zu sehen (protokoll.py). g: Zwischenbilder (Frame generation), nie Teil der Bildrate
-FERTIG = re.compile(rb'(?m)^(?:GPUCLOCK p (\d+) \d+ \d+ (\d+) \d+ 1$|GPUCLOCK (g) \d+ \d+ \d+ \d+ \d+ 1$|'+b'|'.join(map(re.escape, rohlog.LUECKEN))+rb')')
+# GPUFRAME: ein Bild aus der Mitte einer langen Sitzung, das schon waehrend des Spiels gerechnet wurde (mitte.py)
+FERTIG = re.compile(rb'(?m)^(?:GPUCLOCK p (\d+) \d+ \d+ (\d+) \d+ 1$|GPUCLOCK (g) \d+ \d+ \d+ \d+ \d+ 1$|GPUFRAME (\d+) (\d+) \d+ \d+ \d+ (\d+) (\d+) \d+$|'+b'|'.join(map(re.escape, rohlog.LUECKEN))+rb')')
 ERZEUGT = re.compile(rb'(?m)^GPUCLOCK g ')
 JEDER = re.compile(rb'(?m)^GPUCLOCK \w (\d+) \d+ [1-9]')          # jeder Auftrag, der auf der Karte lief, mit seinem Bild
 KEIN_HDR = re.compile(rb'(?m)^winmac_metal: HDR: off, (.+)$')
 REDSTONE = b'winmac_metal: first Redstone '       # so beginnt die Zeile der Bruecke, wenn das erste Zwischenbild von AMDs Verfahren fertig ist
+# Ob AMDs Netze auf der Neural Engine rechneten, und warum nicht (mehr): Sie sagt es beim Oeffnen, und wenn die Grafikkarte es wieder uebernimmt (redstone-glue.h, redstone-turn.h)
+NEURAL = b', both networks on the Neural Engine)'
+GEFRAGT = b"winmac_metal: AMD Redstone's networks for "       # diese Zeile schreibt sie immer, wenn der Schalter an ist. Fehlt sie, hat schon der Start gesagt, warum (lauf.py, neural_bereiten)
+KEIN_NEURAL = re.compile(rb'(?m)^winmac_metal: (?:AMD Redstone\'s networks for \d+x\d+ stay on the graphics chip|AMD Redstone computes on the graphics chip again, for good): (.+)$')
 KEINES = re.compile(rb'(?m)^winmac_metal: frame generation makes no frame: (.+)$')
-AUFTRAG = re.compile(rb'(?m)^GPUCLOCK (?:(\w) \d+ \d+ (\d+) (\d+) \d+ 1|mfx \d+ \d+ (\d+) (\d+) \d+)$')       # mfx: MetalFX' Hochrechnen, Arbeit der Karte, aber fuer JEDER kein Auftrag
+STATT = re.compile(rb'(?m)^winmac_metal: frame generation by MetalFX in place of AMD Redstone: (.+)$')      # fg-instead.h
+# Warum ein anderes Bildformat als 16:9 nicht ging (resolution.rs, left_out). Dann laeuft alles in 16:9 weiter, in den Groessen derselben Stufe
+FORMAT_WEG = re.compile(rb'(?m)^picture shape  left out, the picture is 16:9[^:\n]*: (.+) \(WINMAC_\w+\)\s*$')
+# Wie MetalFX hochrechnete: im Auftrag des Bildes oder in einem eigenen daneben (WINMAC_METALFX_DIRECT). Die Worte dazu sind die der Option "Experimental faster MetalFX"
+WEG = re.compile(rb'(?m)^winmac_metal: MetalFX temporal scaler created [^\n]* way=(inside|beside)\)$')
+WEGE = {b'inside': 'inside each frame', b'beside': 'beside each frame'}
+# Welchen Hochrechner jemand unter F10 waehlte: Beim Start steht es in der Zeile der gemerkten Einstellungen, danach in jeder des Menues (settings.rs, menu.rs). Die beiden hier
+# rechnen ohne FSR 4 und ohne MetalFX "temporal". Die letzte Zeile schreibt die Bruecke nur, waehrend eines von diesen hochrechnet (cloud_picture)
+GEWAEHLT = re.compile(rb'(?m)^settings       (?:menu: upscaler .+? -> (.+?), at once; |[^\n]+?\.ini: \d+ of \d+ options set: (?:[^\n]*, )?upscaler=(\w+))')
+ANDERE = {b'spatial': 'MetalFX spatial', b'bilinear': 'bilinear'}
+ZEITLICH = b"winmac_metal: WINMAC_CLOUD_MOTION: the clouds' own motion went to the upscaler in "
+# Wie die Bruecke das fertige Bild zeigt (picture_follow). Bis zur Welt und beim Laden sind Balken richtig, denn die Bilder dafuer hat das Spiel nur in 16:9: Diese Zeilen enden mit
+# "until the world comes" oder "while the title loads" und zaehlen nicht
+GEZEIGT = re.compile(rb'(?m)^winmac_metal: picture shape: picture \d+x\d+, interface \d+x\d+, shown in (\d+:\d+)$')
+AUFTRAG = re.compile(rb'(?m)^GPU(?:CLOCK (?:(\w) \d+ \d+ (\d+) (\d+) \d+ 1|mfx \d+ \d+ (\d+) (\d+) \d+)|FRAME \d+ (\d+) \d+ (\d+) \d+ \d+ \d+ (\d+))$')       # mfx: MetalFX' Hochrechnen, Arbeit der Karte, aber fuer JEDER kein Auftrag
 FENSTER, VORRAT = 10*10**9, 256
 HEISS = 2       # so sagt macOS, dass es den Mac bremst (thermal in ram.tsv: 0 alles gut, 1 warm)
 
@@ -36,6 +57,10 @@ def bildrate(protokoll, ab=wache.GELADEN):
             for x in FERTIG.finditer(m):
                 if x[3]:
                     dazu += 1
+                elif x[4]:      # die letzten drei vor der Mitte stehen schon einzeln da
+                    if not stellen or int(x[5]) > stellen[-1][0]:
+                        stellen.append((int(x[5]), int(x[6]) >= wache.WELT, int(x[7])))
+                        dazu = 0
                 else:           # (fertig, in der Welt?, Zwischenbilder davor), fertig 0 = hier fehlt ein Stueck
                     stellen.append((int(x[2] or 0), menge[int(x[1] or 0)] >= wache.WELT, dazu))
                     dazu = 0
@@ -54,14 +79,20 @@ def auftraege(protokoll):
         if not h.seek(0, 2):
             return
         with mmap.mmap(h.fileno(), 0, access=mmap.ACCESS_READ) as m:
-            vorrat = []
+            vorrat, bis = [], 0
             for x in AUFTRAG.finditer(m):
-                a = int(x[2] or x[4]), int(x[3] or x[5]), x[1] == b'p'
-                if a[1] > a[0] > 0:
-                    if len(vorrat) < VORRAT:
-                        heapq.heappush(vorrat, a)
-                    else:
-                        yield heapq.heappushpop(vorrat, a)
+                if x[6]:        # Ein Bild aus der Mitte: wie lange die Karte daran rechnete, am Stueck bis zu seinem Ende, und seine Ausgabe
+                    ende = int(x[6])
+                    liste = [(ende-int(x[7]), ende, False), (int(x[8]), ende, True)]*(ende > bis)
+                else:
+                    liste = [(int(x[2] or x[4]), int(x[3] or x[5]), x[1] == b'p')]
+                    bis = max(bis, liste[0][1]*liste[0][2])
+                for a in liste:
+                    if a[1] > a[0] > 0:
+                        if len(vorrat) < VORRAT:
+                            heapq.heappush(vorrat, a)
+                        else:
+                            yield heapq.heappushpop(vorrat, a)
             yield from sorted(vorrat)
 
 
@@ -123,25 +154,42 @@ def belege(protokoll, wahl):
             konsole = re.search(rb'(?m)^console        (.+)$', m)
             if konsole:
                 ja['console'] = konsole[1].strip().endswith(b'Series S' if wahl['console'] == 's' else b'Series X')
+            if not o.normal(wahl):
+                weg = FORMAT_WEG.search(m)
+                ja['aspect'] = not weg and da(b'\npicture shape %s on: ' % wahl['aspect'].encode()) and GEZEIGT.findall(m)[-1:] != [b'16:9']        # wer die Welt nie sah, hat keine solche Zeile
+                if weg:         # ab hier zaehlt, was stattdessen laeuft
+                    wahl = dict(wahl, inner=o.innen_stufe(wahl), aspect=o.NORMAL)
+                    mehr.update(format_weg=weg[1].decode('utf-8', 'replace')[:200], ausgabe=o.ausgabe(wahl), skaliert=o.ausgabe(wahl, o.skaliert_auf(wahl)))
             aus = re.search(rb"(?m)^resolution     on: the title's output is (\d+)x(\d+)", m)
-            ja['output'] = bool(aus) and tuple(map(int, aus.groups())) == o.AUSGABE[o.skaliert_auf(wahl)]
+            ja['output'] = bool(aus) and tuple(map(int, aus.groups())) == o.ausgabe(wahl, o.skaliert_auf(wahl))
             fsr = re.search(rb'first FSR 4 frame encoded[^\n]*? (\d+)x(\d+) -> (\d+)x(\d+)', m)
             mfx = re.search(rb'MetalFX temporal scaler created (\d+)x(\d+) -> (\d+)x(\d+)', m)
-            mehr['skalierer'] = 'FSR 4' if fsr else 'MetalFX' if mfx else 'game'
+            # Es zaehlt der letzte. Rechnete nach der letzten Wahl doch wieder ein anderer, fehlt dem Protokoll die Zeile, mit der jemand zurueckging
+            letzte = collections.deque(GEWAEHLT.finditer(m), 1)
+            anderer = ANDERE.get(letzte[0][1] or letzte[0][2]) if letzte and m.find(ZEITLICH, letzte[0].end()) < 0 else None
+            mehr['skalierer'] = anderer or ('FSR 4' if fsr else 'MetalFX' if mfx else 'game')
+            # Wechselt der Weg mitten im Spiel, legt die Bruecke einen neuen an und sagt es wieder. Mit FSR 4 traegt er nur dessen Angaben und rechnet nicht
+            mehr['skalierer_weg'] = '' if fsr or anderer else ', then '.join(WEGE[w] for w in dict.fromkeys(WEG.findall(m)))
             ja['fsr4'] = bool(fsr) == (wahl['fsr4'] == 'on')
+            if wahl.get('metalfx_direct') == 'on' and mfx and not fsr:       # der letzte Weg zaehlt: Nach Aussetzern geht die Bruecke auf den anderen zurueck, und macOS kann ihn verweigern
+                ja['metalfx_direct'] = WEG.findall(m)[-1:] == [b'inside']
             bild = fsr or mfx
             if bild:
                 b, h_ = int(bild[1]), int(bild[2])
                 mehr['innen'] = [b, h_]
-                gewollt = min(o.KLEINSTES_BILD, o.INNEN.get(wahl['inner'], o.KLEINSTES_BILD))      # darunter nur, wenn jemand es so gewaehlt hat
+                gewollt = min(o.kleinstes(wahl), o.format_von(wahl).innen.get(wahl['inner'], o.kleinstes(wahl)))      # darunter nur, wenn jemand es so gewaehlt hat
                 mehr['zu_klein'] = b < gewollt[0] or h_ < gewollt[1]
-                ja['inner'] = not mehr['zu_klein'] if wahl['inner'] == 'game' else wahl['inner'] == '%dx%d' % (b, h_)
+                ja['inner'] = not mehr['zu_klein'] if wahl['inner'] == 'game' else o.groesse(wahl)[1] == (b, h_)
             if wahl['frame_rate'] != '30' and (o.echte_bilder(wahl) or 99) > 30:        # die Grenze steigt erst, wenn die Welt da ist (frame.rs)
                 ja['frame_rate'] = da(b'frame interval raised')
             if wahl['frame_generation'] != 'off':       # aus gewaehlt und mit F10 angeschaltet ist kein Fehler
                 ja['frame_generation'] = bool(ERZEUGT.search(m)) and (wahl['frame_generation'] == 'on' or da(REDSTONE))      # 'on' ist MetalFX
-                keines = KEINES.search(m)
-                mehr['keine_zwischenbilder'] = keines[1].decode('utf-8', 'replace').strip()[:200] if keines and not ja['frame_generation'] else ''
+                grund = lambda zeile: zeile[1].decode('utf-8', 'replace').strip()[:200] if zeile else ''
+                mehr['keine_zwischenbilder'] = '' if ja['frame_generation'] else grund(KEINES.search(m))
+                mehr['statt_redstone'] = grund(STATT.search(m)) if wahl['frame_generation'] == 'redstone' and ERZEUGT.search(m) else ''
+                if (wahl['frame_generation'], wahl.get('redstone_neural')) == ('redstone', 'on') and da(REDSTONE) and da(GEFRAGT):
+                    mehr['kein_neural'] = (KEIN_NEURAL.findall(m) or [b''])[-1].decode('utf-8', 'replace').strip()[:200]
+                    ja['redstone_neural'] = da(NEURAL) and not mehr['kein_neural']
                 if wahl.get('frame_rate_shown', 'max') != 'max':
                     ja['frame_rate_shown'] = da(b'real and made pictures together have a limit')
             if wahl.get('anti_lag') == 'on' and (da(b'winmac_metal: anti-lag on:') or da(b'\nGPUCLOCK p 300 ')):      # die erste Zeile kommt 5 s nach dem ersten Bild
@@ -178,10 +226,37 @@ def belege(protokoll, wahl):
             mehr['titel'] = not da(b'no [series_x_temporal] in a title profile')
             mehr['paket_offen'] = da(b'DXIL pack opened')
             mehr['fehler_karte'] = bool(wache.KARTE.search(m))
+            mehr['karte_voll'] = da(karte_voll.ZEILE)
             mehr['fallen'] = len(re.findall(rb'the title goes on \(WINMAC_TRAP_RETURNS\)', m))
             mehr['absturz_programm'] = bool(re.search(rb'panicked at|OPT-FALLBACK', m))
             mehr['bytes'] = len(m)
     return ja, mehr
+
+
+def format_satz(wahl, grund):
+    """Warum das Bild in dieser Sitzung 16:9 blieb, in einfachen Worten, und dahinter, was das Programm dazu sagte. `grund`: die Worte aus shape.rs, resolution.rs und hooks.rs"""
+    if 'in a title profile' in grund:
+        warum = 'It needs the %s, and they are not there.%s' % (NOTIZEN, HOLEN)
+    elif re.search(r"the title('s)? |of the title|not the build", grund):
+        warum = 'HybridMac does not know this version of the game well enough to change the shape of its picture.'
+    elif re.search(r'is one of|at one of|there is no shape|does not go behind', grund):         # das Programm kennt andere Groessen als dieser Starter
+        warum = 'The parts of HybridMac are not from the same version. Run Setup once.'
+    else:
+        warum = 'HybridMac could not change it.'
+    return 'The picture stayed 16:9 instead of %s. %s The log says: %s' % (o.format_von(wahl).name, warum, grund)
+
+
+def fotos(ordner, seit):
+    """Die Bilder aus dem Fotomodus, die seit `seit` dazukamen, das neueste zuletzt. Gezaehlt wird, was im Ordner liegt, denn nur das findet jemand dort. War das Spiel zu, bevor eines
+    ganz geschrieben war (tools/metal/bridge/photo-file.h), kommt der Rest davon hier weg."""
+    da = []
+    for p in ordner.glob('*HybridMac *') if ordner else ():
+        with contextlib.suppress(OSError):
+            if p.name.startswith('.HybridMac ') and p.name.endswith('.png.part'):
+                p.unlink()
+            elif p.name.startswith('HybridMac ') and p.suffix == '.png' and p.stat().st_mtime >= seit:
+                da.append((p.stat().st_mtime, p))
+    return [p for _, p in sorted(da)]
 
 
 def letzte_zeilen(protokoll, menge=6):

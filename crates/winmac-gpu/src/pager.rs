@@ -75,11 +75,11 @@
 //! that is never handed to GPU work and never resident: ordinary memory,
 //! not wired.
 //!
-//! Not here: pieces, ray-tracing structures' ends and
-//! texture events at a release (this
-//! line reads buffers in place and learns of a texture's end from the
-//! title's release of its resource), and the automatic budget for small
-//! cards.
+//! Not here: pieces and texture events at a release for textures the title
+//! fills (this line reads buffers in place and learns of such a texture's
+//! end from the title's release of its resource), and the automatic budget
+//! for small cards. Ray-tracing structures (`crate::metal::rt::released`)
+//! and textures the GPU writes (`crate::metal::ended`) end with their block.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering::Relaxed};
@@ -1209,6 +1209,8 @@ impl State {
         // The Metal ray-tracing structures named in the block end (`WINMAC_METAL_RT_FREE`).
         // Use exact `committed` length (never Buddy's rounded `PAGE << b.order`).
         crate::metal::rt::released(address, b.committed as usize * PAGE);
+        // And what the GPU wrote into textures there (`WINMAC_METAL_TARGET_EVICT`).
+        crate::metal::texture::memory_ended(address, b.committed as usize * PAGE);
         Some(b)
     }
 

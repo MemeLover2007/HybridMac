@@ -4,6 +4,7 @@
 fuer spirv-cross.   /usr/bin/python3 -I -B tools/macos/redstone/pruefen/test_redstone.py
 REDSTONE_DLL=/pfad/amd_fidelityfx_framegeneration_vk.dll nimmt die echte Datei dazu (nur gelesen; REDSTONE_SPIRV_CROSS nennt ein anderes spirv-cross)."""
 from array import array
+from collections import namedtuple
 import hashlib
 import json
 import os
@@ -38,8 +39,17 @@ BANKS = {'weights-m5.bin': '8942233bf0936d333ebbadfb3a30aa2dae083fbf5a7b34e01f2e
 # die an 26 Einstellungen gegen das verglichen ist, was AMDs eigenes Programm verlangt.
 KNOWN = {(1920, 1080): ('57f40cef24459900eff36390bde2da3457d6d0450971149dc1d46b4f13fffab3', {0: [32, 20], 18: [8, 5], 54: [4, 80], 83: [8, 160], 112: [8, 160], 149: [8, 160], 150: [189, 1], 151: [30, 17], 152: [60, 34], 190: [240, 135], 388: [80, 45], 391: [80, 45], 392: [80, 45]}),
          (2560, 1440): ('5a1e5e238dc7c092debf729bd089b6b269310e3dc12293499b244c4d56bad1a1', {0: [40, 24], 18: [10, 6], 54: [5, 96], 83: [10, 192], 112: [10, 192], 149: [10, 192], 150: [227, 1], 151: [40, 23], 152: [80, 45], 190: [320, 180], 388: [107, 60], 391: [107, 60], 392: [107, 60]}),
-         (3840, 2160): ('147b202c44945f34ff6d78d61ca1a40e6187c9885956e0ec2b6adca13d4eb69f', {0: [60, 36], 18: [15, 9], 54: [8, 144], 83: [15, 288], 112: [15, 288], 149: [15, 288], 150: [49, 1], 151: [60, 34], 152: [120, 68], 190: [480, 270], 388: [160, 90], 391: [160, 90], 392: [160, 90]})}
-RENDERED = ((960, 544), (992, 560), (1120, 624), (1280, 720), (1472, 828), (1664, 936), (1920, 1080), (2560, 1440))
+         (3840, 2160): ('147b202c44945f34ff6d78d61ca1a40e6187c9885956e0ec2b6adca13d4eb69f', {0: [60, 36], 18: [15, 9], 54: [8, 144], 83: [15, 288], 112: [15, 288], 149: [15, 288], 150: [49, 1], 151: [60, 34], 152: [120, 68], 190: [480, 270], 388: [160, 90], 391: [160, 90], 392: [160, 90]}),
+         (1920, 1200): ('c35a9f449e31cec0f18e6835f95bd4dcb1f0690a51382246198328ac5f18ecb9', {0: [32, 20], 18: [8, 5], 54: [4, 80], 83: [8, 160], 112: [8, 160], 149: [8, 160], 150: [189, 1], 151: [30, 19], 152: [60, 38], 190: [240, 150], 388: [80, 50], 391: [80, 50], 392: [80, 50]}),
+         (2560, 1600): ('26774badfcfb309af57131064b428d5b559c9d13adaf48f36be9c69edbd87914', {0: [40, 28], 18: [10, 7], 54: [5, 112], 83: [10, 224], 112: [10, 224], 149: [10, 224], 150: [261, 1], 151: [40, 25], 152: [80, 50], 190: [320, 200], 388: [107, 67], 391: [107, 67], 392: [107, 67]}),
+         (3456, 2160): ('9c5100d5b34d21e916a0d0a21b13b0cf085e8a20fc63d46cefebc94e4f9dd1fd', {0: [56, 36], 18: [14, 9], 54: [7, 144], 83: [14, 288], 112: [14, 288], 149: [14, 288], 150: [337, 1], 151: [54, 34], 152: [108, 68], 190: [432, 270], 388: [144, 90], 391: [144, 90], 392: [144, 90]}),
+         (2560, 1080): ('ffb922c992d3686bde5cf3988ee1416ae54796113d5e0e0af6c84ff66e8d84e0', {0: [40, 20], 18: [10, 5], 54: [5, 80], 83: [10, 160], 112: [10, 160], 149: [10, 160], 150: [193, 1], 151: [40, 17], 152: [80, 34], 190: [320, 135], 388: [107, 45], 391: [107, 45], 392: [107, 45]}),
+         (3440, 1440): ('2c03b36e566616452389181e2dbb9910c8d687ad968725c359123ebf8effe14f', {0: [56, 24], 18: [14, 6], 54: [7, 96], 83: [14, 192], 112: [14, 192], 149: [14, 192], 150: [235, 1], 151: [54, 23], 152: [108, 45], 190: [430, 180], 388: [144, 60], 391: [144, 60], 392: [144, 60]}),
+         (3840, 1600): ('10d7fe2ee23c53769d79701338b4f8f75647ee09c747d4e4b157fc0f899b0beb', {0: [60, 28], 18: [15, 7], 54: [8, 112], 83: [15, 224], 112: [15, 224], 149: [15, 224], 150: [45, 1], 151: [60, 25], 152: [120, 50], 190: [480, 200], 388: [160, 67], 391: [160, 67], 392: [160, 67]})}
+# Jede Form des Bildes, so wie winmac.exe sie kennt: ({was das Spiel ausgibt}, {worin es rechnet})
+SHAPES = [({tuple(map(int, x)) for x in re.findall(r'\boutput\((\d+), (\d+), \d+, \d+\)', part)}, {tuple(map(int, x)) for x in re.findall(r'\((\d+), (\d+)\)', part.split('renders: &[')[1].split(']')[0])})
+          for part in (HERE.parents[2]/'crates/winmac-loader/src/shape.rs').read_text(encoding='utf-8').split('#[cfg(test)]')[0].split('name: "')[1:]]
+RENDERED = tuple(sorted(set().union(*(inner for _, inner in SHAPES))))
 METAL = shutil.which('xcrun') and not subprocess.run(['xcrun', '-f', 'metal'], stdout=subprocess.PIPE, stderr=subprocess.PIPE).returncode
 
 
@@ -262,6 +272,136 @@ class Sizes(unittest.TestCase):
                     self.assertLessEqual(end, layout.SCRATCH, (display, at))
 
 
+# ---- Wer liest was -----------------------------------------------------------------------------------------------------------------------------------------
+# Jeder Schritt des Netzes mit den Feldern, die er im Arbeitspuffer liest und schreibt. Diese Tafel ist an jeder Ausgabe mit dem verglichen, was unsere Kerne, auf dem Prozessor
+# gerechnet, Wort fuer Wort lesen und schreiben.
+Use = namedtuple('Use', 'field start length by edge beside below', defaults=(0, None, (), False, 0, 0))
+# start, length: welche Bytes eines Punkts; by: wer sie geschrieben haben muss; edge: auch die Nullen ringsum; beside, below: so viele Punkte rechts
+# daneben und Zeilen darunter schreibt er noch mit
+
+
+def traffic(display):
+    """[(Schritt, was er liest, was er schreibt, welche Raender er leert)]"""
+    (x, y), (u, v) = layout.first(display), layout.second(display)
+
+    def one(each, surface, channels, base):
+        return layout.field((each*x, each*y), surface, channels, base)
+
+    def two(each, surface, channels, base):
+        return layout.field((each*u, each*v), surface, channels, base)
+
+    def over(width, points):
+        return -width % points
+    picture, looks = one(32, layout.PICTURES, 16, 0), (0, 8, 16)
+    pair = [one(16, layout.S128, 32, at) for at in (5032080, 7442832)]
+    moved = [one(32, layout.MOTION, 4, at) for at in (8493328, 6237456, 5032080, 6150320)]
+    guess = {52: one(8, layout.S64, 16, 5774736), 81: one(16, layout.S128, 16, 5032080), 110: one(32, layout.Surface(32, 15424, 0), 16, 14665904),
+             147: one(32, layout.Surface(32, 15424, 0), 16, 9484592)}
+    out = {0: ([], [Use(picture)]),
+           18: ([Use(picture, by=looks)], [Use(one(8, layout.A64, 16, 5032080))]),
+           54: ([Use(picture, by=looks), Use(guess[52], 0, 28, (52,))], [Use(one(16, layout.A128, 32, 6082576), beside=over(16*x, 32)), Use(moved[0])]),
+           83: ([Use(picture, by=looks), Use(moved[0], by=(54,)), Use(guess[81], 0, 28, (81,))], [Use(one(32, layout.A256, 32, 9611568)), Use(moved[1])]),
+           112: ([Use(picture, by=looks), Use(moved[1], by=(83,)), Use(guess[110], 0, 28, (110,))], [Use(one(32, layout.A256, 32, 19138864)), Use(moved[2])]),
+           149: ([Use(moved[2], by=(112,)), Use(guess[147], 0, 8, (147,))], [Use(moved[3])]),
+           151: ([Use(moved[3], by=(149,))], [])}
+    for at, part in ((0, 0), (8, 4)):                                 # dieselben vier Schichten fuer jedes der beiden Bilder; 6 Kanaele kommen zu den Bildern
+        out.update({at+2: ([Use(picture, part, 32, looks)], [Use(pair[0])]), at+4: ([Use(pair[0], by=(at+2,), edge=True)], [Use(pair[1])]),
+                    at+6: ([Use(pair[1], by=(at+4,), edge=True)], [Use(pair[0])]), at+8: ([Use(pair[0], by=(at+6,))], [Use(picture, 12+3*part, 12)])})
+    before = 18
+    for l in sorted(layout.LAYERS):
+        lift = l.step in layout.LIFTS
+        source = one(l.each if l.taps == 9 else l.each//2 if l.up else 2*l.each, l.into, l.inputs, l.source)
+        target = guess[l.step] if lift else one(l.each, l.out, l.outputs, l.target)
+        if not lift and l.step in (57, 86, 115):
+            before = {57: 54, 86: 83, 115: 112}[l.step]
+        out[l.step] = ([Use(source, by=(before,), edge=l.taps == 9)], [Use(target)])
+        before = before if lift else l.step
+    wide = [two(4, layout.F16_480, 32, at) for at in (25027392, 12585984)]
+    small = {at: two(2, layout.F8_240, 48, at) for at in (0, 6292992, 8555136)}
+    tiny = {at: two(1, layout.F8_120, 64, at) for at in (6292992, 8555136)}
+    shares = layout.field((4*u, 4*v), layout.Surface(12, 11544, 0), 6, 0)
+    out.update({152: ([], [Use(two(4, layout.WARPED, 24, 0), beside=min(over(4*u, 8), 960-4*u), below=min(over(4*v, 8), 540-4*v))]),      # er hoert erst bei 960x540 auf
+                154: ([Use(two(4, layout.WARPED, 24, 0), by=(152,), edge=True)], [Use(wide[0], beside=over(4*u, 32))]),
+                156: ([Use(wide[0], by=(154,))], [Use(small[0])]), 166: ([Use(small[0], by=(164,))], [Use(tiny[6292992])]),
+                176: ([Use(small[0], by=(164,)), Use(tiny[6292992], by=(174,), edge=True)], [Use(small[8555136])]),
+                186: ([Use(small[6292992], by=(184,))], [Use(wide[1])]), 188: ([Use(wide[1], by=(186,), edge=True)], [Use(shares, beside=over(4*u, 32))]),
+                190: ([Use(shares, by=(188,))], [])})
+    before = 156
+    for at, half, source, target, _ in net_text.SMALLS:
+        fields = small if half == 3 else tiny
+        out[at] = ([Use(fields[source], by=({168: 166, 178: 176}.get(at, before),), edge=True)], [Use(fields[target])])
+        before = at
+    clears = dict(layout.borders(display))
+    clears[150] = [moved[3]]
+    return [(at,)+out.get(at, ([], []))+(clears.get(at, []),) for at in sorted(set(out) | set(clears))]
+
+
+class Room(unittest.TestCase):
+    """Der Arbeitspuffer Wort fuer Wort: Jedes merkt sich, welcher Schritt es zuletzt geschrieben hat. So zeigt sich, ob an einer Ausgabe ein Feld zu gross ist, ein anderes trifft
+    oder ob neben ihm etwas anderes steht als die Nullen, die ein 3x3 dort braucht."""
+    NOTHING, ZERO = 255, 254
+
+    def problem(self, display):
+        """Der erste Fehler, '' = alles passt"""
+        who = bytearray([self.NOTHING])*(layout.SCRATCH//4)
+
+        def rows(f, left, right, top, bottom, start=0, length=None):
+            """Anfang und Laenge jeder Zeile dieses Ausschnitts in Worten; 0, 0 ist der erste Punkt innen"""
+            whole = length in (None, f.pixel)
+            for p in range(f.planes):
+                for y in range(top, bottom):
+                    at = f.base+p*f.plane+(y+1)*f.row+(left+1)*f.pixel
+                    if whole:
+                        yield at//4, (right-left)*f.pixel//4
+                    else:
+                        for x in range(right-left):
+                            yield (at+x*f.pixel+start)//4, length//4
+        for at, reads, writes, clears in traffic(display):
+            for f in {use.field for use in reads+writes} | set(clears):
+                end = f.base+(f.planes-1)*f.plane+(f.height+2)*f.row
+                if (f.width+2)*f.pixel > f.row or f.plane and (f.height+2)*f.row > f.plane or end > layout.SCRATCH:
+                    return 'step %d: a field of %dx%d points at %d has no room' % (at, f.width, f.height, f.base)
+            for use in reads:
+                f = use.field
+                for a, n in rows(f, 0, f.width, 0, f.height, use.start, use.length):
+                    if set(who[a:a+n])-set(use.by):
+                        return 'step %d reads %s from %d, where %s wrote' % (at, sorted(set(who[a:a+n])), f.base, use.by)
+                for part in ((-1, f.width+1, -1, 0), (-1, f.width+1, f.height, f.height+1), (-1, 0, 0, f.height), (f.width, f.width+1, 0, f.height)) if use.edge else ():
+                    for a, n in rows(f, *part):
+                        if set(who[a:a+n]) != {self.ZERO}:
+                            return 'step %d finds %s around the field at %d' % (at, sorted(set(who[a:a+n])), f.base)
+            for f in clears:
+                for part in ((-1, f.width+1, -1, 0), (-1, f.width+1, f.height, f.height+1), (-1, 0, 0, f.height), (f.width, f.width+1, 0, f.height)):
+                    for a, n in rows(f, *part):
+                        who[a:a+n] = bytes([self.ZERO])*n
+            for use in writes:
+                f = use.field
+                for a, n in rows(f, 0, f.width+use.beside, 0, f.height+use.below, use.start, use.length):
+                    who[a:a+n] = bytes([at])*n
+        return ''
+
+    def test_every_shape(self):
+        """Redstone kennt jede Ausgabe, die das Spiel in irgendeiner Form hat, und keine andere: Sonst kaemen die Zwischenbilder dort still von MetalFX."""
+        self.assertEqual([len(x) for pair in SHAPES for x in pair], [3, 8, 3, 7, 3, 7])
+        self.assertEqual(set().union(*(outer for outer, _ in SHAPES)), set(layout.DISPLAYS))
+
+    def test_room(self):
+        for display in layout.DISPLAYS:
+            self.assertEqual(self.problem(display), '', display)
+        for display in ((3840, 2400), (5120, 2160), (4096, 2160)):    # AMD hat dafuer ein zweites Netz mit groesseren Feldern. Dieses hier reicht bis 3840x2160.
+            self.assertIn('has no room', self.problem(display), display)
+
+    def test_a_row_is_full(self):
+        """186 rechnet 32 Punkte auf einmal. Wo eine Zeile damit nicht aufgeht, muss er daneben Nullen schreiben: Das naechste 3x3 liest sie."""
+        line = re.search(r'#define ROWS_REACH_OVER (.*)', net_text.COMMON)[1].replace('/', '//')
+        for display in layout.DISPLAYS+tuple((n, 1440) for n in range(3200, 3329, 16)):       # auch jeder Rest, den eine Breite haben kann
+            step = next(s for s in plan.network('simd', {k: 0 for k in ('edge', 'residual', 'decoder', 'model')}, display) if s['at'] == '186')
+            self.assertEqual(eval(line.replace('RS_W', str(display[0]))), 32*step['groups'][0] > 4*layout.second(display)[0], display)
+        self.assertEqual([d for d in layout.DISPLAYS if layout.second(d)[0] % 8], [(3440, 1440)])
+        for text in (net_text.m5(), net_text.simd()):
+            self.assertIn('#if ROWS_REACH_OVER\n        a = inside(a, g.x * 16, 2 * SMALL_ACROSS, lane);\n#endif\n        store_half(', text)
+
+
 class Plan(unittest.TestCase):
     def test_plan(self):
         """Der Plan nennt nur, was es gibt: Programme, Bilder, Puffer, Konstanten."""
@@ -274,11 +414,16 @@ class Plan(unittest.TestCase):
         self.assertEqual(whole, json.loads(json.dumps(whole)))
         self.assertEqual(list(whole['displays']), ['%dx%d' % d for d in layout.DISPLAYS])
         self.assertEqual([size for size, p in whole['displays'].items() if 'clean' in p], ['1920x1080'])
-        for p in whole['displays'].values():
-            self.one_size(p, texts, kernels)
+        def around(f):
+            """Die Punkte rings um das Feld, einzeln gezaehlt: eine Zeile darueber und darunter, links einer, rechts bis zu 33, soweit die Zeile reicht"""
+            right = min(f.width+33, f.row//f.pixel-1)
+            return sum(not (0 <= x < f.width and 0 <= y < f.height) for y in range(-1, f.height+1) for x in range(-1, right))
+        for size, p in whole['displays'].items():
+            display = tuple(map(int, size.split('x')))
+            self.one_size(p, texts, kernels, {at: sum(-(-around(f)//32) for f in fields) for at, fields in layout.borders(display).items()})
         self.assertNotIn('ulong,', texts['picture-32'])
 
-    def one_size(self, p, texts, kernels):
+    def one_size(self, p, texts, kernels, rims):
         outside = {'color', 'color_before', 'depth', 'depth_before_full', 'motion', 'output'}
         self.assertEqual(set(p['ways']), {'m5', 'simd', 'simd32'})
         for way, w in p['ways'].items():
@@ -289,7 +434,11 @@ class Plan(unittest.TestCase):
                     self.assertIn(s['kernel'], kernels[s['source']])
                 self.assertIn(s['when'], ('always', 'history', 'first'))
                 self.assertEqual(sum(k in s for k in ('groups', 'grid', 'indirect')), 1)
-                self.assertTrue(all(0 < n < 1000 for n in s['threads']+s.get('groups', [])+s.get('grid', [])), s)
+                self.assertTrue(0 < s['threads'][0]*s['threads'][1]*s['threads'][2] <= 1024, s)
+                if s['kernel'].startswith('rs_border'):             # ein Faden je Punkt am Rand, so viele wie hier abgezaehlt
+                    self.assertEqual((s['threads'], s['groups']), ([32, 1, 1], [rims[int(s['at'])], 1, 1]), s)
+                else:
+                    self.assertTrue(all(0 < n < 1000 for n in s.get('groups', [])+s.get('grid', [])), s)
                 for kind, _, name, *at in s['bind']:
                     known = {'texture': outside | set(p['textures']), 'buffer': {'weights', 'camera'} | set(p['buffers']), 'const': set(p['constants']),
                              'frame': set(p['frame']), 'sampler': {'nearest', 'color'}}[kind]
@@ -344,7 +493,9 @@ class Convert(unittest.TestCase):
     def test_made_by(self):
         code, out = run('--made-by')
         self.assertEqual((code, out.strip()), (0, convert.made_by()))
-        self.assertEqual(sorted(convert.PARTS), sorted(p.name for p in HERE.glob('*.py')))
+        # Was die Neural Engine braucht, bestimmt noch nichts in dem Ordner. Stuende es in PARTS, muesste jeder Mac ihn umsonst noch einmal machen.
+        neural = ['coreml.py', 'neural.py', 'neural_text.py']
+        self.assertEqual(sorted(list(convert.PARTS)+neural), sorted(p.name for p in HERE.glob('*.py')))
 
     def test_wrong_file(self):
         (self.folder/'a.dll').write_bytes(b'MZ')

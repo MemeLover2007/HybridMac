@@ -14,7 +14,10 @@ struct HybridMac: App {
             MainWindow().look().environment(starter)
                 .frame(minWidth: min(Fit.least.width, Self.first.width), idealWidth: Self.first.width,
                        minHeight: min(Fit.least.height, Self.first.height) - Look.titleBar, idealHeight: Self.first.height - Look.titleBar)
-                .onAppear { (closing.installer, closing.starter) = (starter.installer, starter) }
+                .onAppear {
+                    (closing.installer, closing.starter) = (starter.installer, starter)
+                    starter.hub.begin()
+                }
         }
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentMinSize)
@@ -22,6 +25,7 @@ struct HybridMac: App {
             CommandGroup(replacing: .newItem) {
                 Button("Choose Game…", action: starter.chooseGame).keyboardShortcut("o").disabled(starter.busy || starter.installer.page != .none)
                 Button("Import Save…", action: starter.importSave).disabled(starter.busy || starter.installer.page != .none || starter.status?.saves == nil)
+                Button("Change Keys…", action: starter.changeKeys).disabled(starter.installer.page != .none || starter.keyChange?.blocked != "")
                 Button("Choose Private Folder…", action: starter.choosePrivateFolder).disabled(starter.busy || starter.installer.page != .none)
             }
             CommandGroup(before: .toolbar) {        // in the menu View

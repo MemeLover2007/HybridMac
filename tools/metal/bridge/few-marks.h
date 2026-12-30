@@ -2,12 +2,12 @@
 //
 // Marks at every pass say it to the pass, but there are some hundred in a picture and they cost time, so they come on only when an order was lost (marks-after-error.h). Most sessions that hang lose one
 // order and end with it, and the one thing nobody knew afterwards was the place. These marks are few: one ahead of and one behind each pass that traces rays, for that is where nearly all the hangs of an
-// M4 were, and besides them one at every eighth pass, which is none in a small order and about four in a large one. The upscaling by MetalFX needs none: it is an order of its own.
+// M4 were, and besides them one at every eighth pass, which is none in a small order and about four in a large one. An upscaler that works inside the order has one on each side, too: FSR 4, and MetalFX where it is not an order of its own (mfx-direct.h).
 //
 // WINMAC_M4_FEW_MARKS=1, 0 (off) without it: what they cost has to be measured in the game first. While every pass has marks anyway, these are left out.
 // The GPU writes a mark when all work ahead of it is done, and what comes behind does not wait for it. So a mark that is missing says that a pass ahead of it had not ended.
 enum { FM_ORDERS = 64, FM_MOST = 16, FM_EVERY = 8, FM_FIRST = 8, FM_KNOWN = 256 };
-struct fm_mark { uint16_t behind; uint8_t rays, scaled; };      // how many passes of the order are ahead of it; whether the last of them traces rays; whether FSR 4 came behind them, too
+struct fm_mark { uint16_t behind; uint8_t rays, scaled; };      // how many passes of the order are ahead of it; whether the last of them traces rays; whether an upscaler came behind them, too (1: FSR 4, 2: MetalFX)
 struct fm_order { uint32_t n; struct fm_mark mark[FM_MOST]; };
 static struct fm_order fm_open, fm_orders[FM_ORDERS];           // the order that is being made (submit_lock held), and the last ones by their place in m4_cb_bb
 static id fm_heap;                                              // FM_MOST marks for each of these places
@@ -79,7 +79,7 @@ static void fm_close(int place) { if (fm_on()) { fm_orders[place] = fm_open; fm_
 static int fm_place(char *s, size_t n, const struct pl_list *l, const struct fm_order *o, int from, int to)     // from the mark `from` (-1: the begin of the order) to the mark `to` (o->n: its end)
 {
     const uint32_t a = from < 0 ? 0 : o->mark[from].behind, b = to < (int)o->n ? o->mark[to].behind : l->all;
-    if (to < (int)o->n && o->mark[to].scaled) return snprintf(s, n, "the upscaling by FSR 4 behind pass %u of %u", b, l->all);
+    if (to < (int)o->n && o->mark[to].scaled) return snprintf(s, n, "the upscaling by %s behind pass %u of %u", o->mark[to].scaled == 2 ? "MetalFX" : "FSR 4", b, l->all);
     if (a >= b) return snprintf(s, n, "what came behind pass %u of %u", a, l->all);
     if (b > a + 1) return snprintf(s, n, "one of the passes %u to %u of %u", a + 1, b, l->all);
     const struct pl_pass *const p = a < l->n && a < PL_MOST ? &l->pass[a] : NULL;
@@ -124,8 +124,8 @@ static void fm_say(int place, u64 submission, const char *queue, double from_s, 
     int k = 0;
     const double zero = same ? from : last >= 0 ? (double)t[0] : 0;
     for (int i = 0; i < n; i++) {
-        k += snprintf(s + k, sizeof s - (size_t)k, "%s %u%s%s", i ? "," : "", o->mark[i].behind, o->mark[i].rays ? "R" : "", o->mark[i].scaled ? "F" : "");
+        k += snprintf(s + k, sizeof s - (size_t)k, "%s %u%s%s", i ? "," : "", o->mark[i].behind, o->mark[i].rays ? "R" : "", o->mark[i].scaled == 2 ? "X" : o->mark[i].scaled ? "F" : "");
         k += m4_marke_da(t[i]) ? snprintf(s + k, sizeof s - (size_t)k, " %.3f", ((double)t[i] - zero) / 24e3) : snprintf(s + k, sizeof s - (size_t)k, " -");
     }
-    hf_sag("[winmac-hang]   behind how many passes each mark is, and its ms from %s (R: behind a pass with rays, F: behind FSR 4, -: not written):%s\n", same ? "the begin of the order" : "the first mark", s);
+    hf_sag("[winmac-hang]   behind how many passes each mark is, and its ms from %s (R: behind a pass with rays, F: behind FSR 4, X: behind MetalFX, -: not written):%s\n", same ? "the begin of the order" : "the first mark", s);
 }

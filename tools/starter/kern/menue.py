@@ -7,6 +7,8 @@ import re
 
 ANFANG = b'settings       menu: '
 ZEILE = re.compile(re.escape(ANFANG)+rb'(\w+) (.+?) -> (.+?), at once; ')
+ICH = b'first person   '        # F7 oder der Griff am Controller, am Menue vorbei (first_person.rs, toggle). Beim Start steht noch etwas dahinter
+TASTE = re.compile(re.escape(ICH)+rb'(on|off)\s*$')
 GLEICH = 30.        # s: was so bald danach geschieht, kann daran liegen
 MENGE = 4
 
@@ -21,6 +23,9 @@ class Menue:
         if m:
             was, vorher, jetzt = (x.decode('utf-8', 'replace').replace("default (launcher's)", 'default') for x in m.groups())
             self.wechsel.append(dict(s=s, option=was.replace('_', ' '), old=vorher, new=jetzt))
+        m = TASTE.match(z)
+        if m:
+            self.wechsel.append(dict(s=s, option='first person', old='off' if m[1] == b'on' else 'on', new=m[1].decode(), key=True))
 
     def eben(self, s):
         """Der letzte Wechsel, wenn er gerade erst war, sonst ''. `s` wie oben"""
@@ -28,7 +33,7 @@ class Menue:
         if not w or None in (s, w['s']) or not 0 <= s-w['s'] <= GLEICH:
             return ''
         her = s-w['s']
-        return '%s after %s %s -> %s in the menu' % ('%.0f s' % her if her >= 1 else 'less than 1 s', w['option'], w['old'], w['new'])
+        return '%s after %s %s -> %s%s' % ('%.0f s' % her if her >= 1 else 'less than 1 s', w['option'], w['old'], w['new'], ' in the menu'*(not w.get('key')))
 
 
 def text(wechsel):

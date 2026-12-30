@@ -1,8 +1,9 @@
-//! The button pictures as drawings of our own: a PlayStation controller's signs, and key caps.
+//! The button pictures as drawings of our own: the signs of the other controllers, and key caps.
 //!
 //! A drawing is a few strokes and rounded blobs. What they cover together is traced once into closed outlines, so nothing
 //! overlaps in the movie and no font is needed. Lengths are in parts of the disc of a face button, around its middle, y down.
 
+use super::sign::{Button, Family};
 use super::Control;
 use super::shape::{Outline, Spot};
 
@@ -89,11 +90,17 @@ impl Ink {
     }
 
     /// The outlines of what is covered, as fill number `fill`: `size` twips to one, around `middle`.
-    pub(super) fn outlines<'a>(&'a self, fill: usize, size: f64, middle: Point) -> Vec<Outline> {
+    #[cfg(test)]
+    pub(super) fn outlines(&self, fill: usize, size: f64, middle: Point) -> Vec<Outline> {
+        self.traced().outlines(fill, size, middle)
+    }
+
+    /// The outlines of what is covered, in parts of a disc. This is what takes time.
+    pub(super) fn traced<'a>(&'a self) -> Trace {
         let Some(reach) = self.add.iter().map(Part::reach).reduce(|a, b| {
             [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
         }) else {
-            return Vec::new();
+            return Trace::default();
         };
         let (left, top) = (reach[0] - 1.5 * STEP, reach[1] - 1.5 * STEP);
         let across = ((reach[2] - left) / STEP) as usize + 3;
@@ -163,8 +170,22 @@ impl Ink {
                 points.push(crossing(at));
                 at = std::mem::replace(&mut next[at], NONE);
             }
-            let mut corners: Vec<Spot> = simpler(&points)
-                .into_iter()
+            outlines.push(simpler(&points));
+        }
+        Trace(outlines)
+    }
+}
+
+/// Closed outlines in parts of a disc, around its middle.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Trace(Vec<Vec<Point>>);
+
+impl Trace {
+    pub(super) fn outlines(&self, fill: usize, size: f64, middle: Point) -> Vec<Outline> {
+        let mut outlines = Vec::new();
+        for points in &self.0 {
+            let mut corners: Vec<Spot> = points
+                .iter()
                 .map(|p| ((middle[0] + p[0] * size).round() as i32, (middle[1] + p[1] * size).round() as i32))
                 .collect();
             corners.dedup();
@@ -214,11 +235,20 @@ fn joined(parts: &[&[Point]]) -> Vec<Point> {
     parts.concat()
 }
 
+/// The capital letter, where that is one letter: a key with \u{df} on it is not one with S.
+pub(super) fn upper(sign: char) -> char {
+    let mut capital = sign.to_uppercase();
+    match (capital.next(), capital.next()) {
+        (Some(capital), None) => capital,
+        _ => sign,
+    }
+}
+
 /// A letter one high: how wide it is, and its strokes.
 fn letter(sign: char) -> Option<(f64, Vec<Vec<Point>>)> {
     let bowl = |x: f64, y: f64, rx: f64, ry: f64| arc([x, y], [rx, ry], -90.0, 90.0);
     let ring = |x: f64, y: f64, rx: f64, ry: f64| arc([x, y], [rx, ry], 0.0, 360.0);
-    Some(match sign.to_ascii_uppercase() {
+    Some(match upper(sign) {
         'A' => (0.74, vec![vec![[0.0, 1.0], [0.37, 0.0], [0.74, 1.0]], vec![[0.13, 0.68], [0.61, 0.68]]]),
         'B' => (
             0.62,
@@ -288,6 +318,84 @@ fn letter(sign: char) -> Option<(f64, Vec<Vec<Point>>)> {
         ';' => (0.1, vec![vec![[0.1, 0.45], [0.1, 0.45]], vec![[0.1, 0.9], [0.0, 1.1]]]),
         '\'' => (0.0, vec![vec![[0.0, 0.0], [0.0, 0.26]]]),
         '`' => (0.14, vec![vec![[0.0, 0.0], [0.14, 0.2]]]),
+        '*' => (
+            0.44,
+            vec![vec![[0.22, 0.2], [0.22, 0.7]], vec![[0.0, 0.32], [0.44, 0.58]], vec![[0.44, 0.32], [0.0, 0.58]]],
+        ),
+        '<' => (0.5, vec![vec![[0.5, 0.16], [0.0, 0.52], [0.5, 0.88]]]),
+        '>' => (0.5, vec![vec![[0.0, 0.16], [0.5, 0.52], [0.0, 0.88]]]),
+        ':' => (0.0, vec![vec![[0.0, 0.3], [0.0, 0.3]], vec![[0.0, 0.85], [0.0, 0.85]]]),
+        '_' => (0.56, vec![vec![[0.0, 1.0], [0.56, 1.0]]]),
+        '|' => (0.0, vec![vec![[0.0, -0.05], [0.0, 1.05]]]),
+        '!' => (0.0, vec![vec![[0.0, 0.0], [0.0, 0.64]], vec![[0.0, 1.0], [0.0, 1.0]]]),
+        '?' => (
+            0.54,
+            vec![joined(&[&arc([0.27, 0.27], [0.27, 0.27], -170.0, 60.0), &[[0.27, 0.6], [0.27, 0.68]]]), vec![[0.27, 1.0], [0.27, 1.0]]],
+        ),
+        '"' => (0.24, vec![vec![[0.0, 0.0], [0.0, 0.26]], vec![[0.24, 0.0], [0.24, 0.26]]]),
+        '(' => (0.2, vec![arc([0.42, 0.5], [0.42, 0.62], 240.0, 120.0)]),
+        ')' => (0.2, vec![arc([-0.22, 0.5], [0.42, 0.62], -60.0, 60.0)]),
+        '$' => (
+            0.6,
+            vec![
+                joined(&[
+                    &arc([0.3, 0.3], [0.27, 0.2], -25.0, -270.0),
+                    &arc([0.3, 0.7], [0.29, 0.2], -90.0, 155.0),
+                ]),
+                vec![[0.3, -0.05], [0.3, 1.05]],
+            ],
+        ),
+        '&' => (
+            0.74,
+            vec![vec![
+                [0.74, 1.0], [0.16, 0.34], [0.14, 0.16], [0.28, 0.0], [0.44, 0.06], [0.48, 0.2], [0.38, 0.36], [0.1, 0.58], [0.0, 0.76], [0.1, 0.94],
+                [0.28, 1.0], [0.48, 0.92], [0.7, 0.54],
+            ]],
+        ),
+        '\u{a7}' => (
+            0.5,
+            vec![
+                arc([0.25, 0.17], [0.22, 0.17], -20.0, -250.0),
+                arc([0.25, 0.5], [0.25, 0.19], 0.0, 360.0),
+                arc([0.25, 0.83], [0.22, 0.17], -70.0, 160.0),
+            ],
+        ),
+        '\u{b2}' => (0.38, vec![joined(&[&arc([0.19, 0.17], [0.18, 0.17], -165.0, 28.0), &[[0.0, 0.58], [0.38, 0.58]]])]),
+        '\u{ab}' => (0.56, vec![vec![[0.26, 0.24], [0.0, 0.52], [0.26, 0.8]], vec![[0.56, 0.24], [0.3, 0.52], [0.56, 0.8]]]),
+        '\u{ba}' | '\u{b0}' => (0.36, vec![ring(0.18, 0.18, 0.18, 0.18)]),
+        '~' => (0.6, vec![vec![[0.0, 0.6], [0.1, 0.46], [0.22, 0.44], [0.38, 0.58], [0.5, 0.56], [0.6, 0.42]]]),
+        '^' => (0.44, vec![vec![[0.0, 0.34], [0.22, 0.0], [0.44, 0.34]]]),
+        '\u{b4}' => (0.16, vec![vec![[0.16, 0.0], [0.0, 0.22]]]),
+        '\u{a8}' => (0.34, vec![vec![[0.0, 0.08], [0.0, 0.08]], vec![[0.34, 0.08], [0.34, 0.08]]]),
+        '\u{df}' => (
+            0.6,
+            vec![joined(&[
+                &[[0.0, 1.0], [0.0, 0.27]],
+                &arc([0.27, 0.25], [0.27, 0.25], 180.0, 360.0 + 60.0),
+                &arc([0.31, 0.74], [0.29, 0.26], -90.0, 120.0),
+            ])],
+        ),
+        '\u{c6}' => (
+            0.98,
+            vec![vec![[0.0, 1.0], [0.44, 0.0], [0.98, 0.0]], vec![[0.5, 0.0], [0.5, 1.0], [0.98, 1.0]], vec![[0.5, 0.49], [0.9, 0.49]], vec![[0.15, 0.68], [0.5, 0.68]]],
+        ),
+        // Cyrillic letters that lie on a key with a sign: the others are on keys with a Latin one.
+        '\u{425}' => return letter('X'),
+        '\u{42a}' => (0.7, vec![joined(&[&[[0.0, 0.0], [0.16, 0.0], [0.16, 0.46]], &bowl(0.42, 0.73, 0.27, 0.27), &[[0.16, 1.0], [0.16, 0.46]]])]),
+        '\u{416}' => (
+            0.94,
+            vec![
+                vec![[0.47, 0.0], [0.47, 1.0]],
+                vec![[0.02, 0.0], [0.47, 0.54], [0.92, 0.0]],
+                vec![[0.0, 1.0], [0.34, 0.4]],
+                vec![[0.94, 1.0], [0.6, 0.4]],
+            ],
+        ),
+        '\u{42d}' => (0.68, vec![arc([0.3, 0.5], [0.38, 0.5], -135.0, 135.0), vec![[0.22, 0.5], [0.66, 0.5]]]),
+        '\u{411}' => (0.62, vec![joined(&[&[[0.54, 0.0], [0.0, 0.0], [0.0, 0.46]], &bowl(0.34, 0.73, 0.27, 0.27), &[[0.0, 1.0], [0.0, 0.46]]])]),
+        '\u{42e}' => (1.0, vec![vec![[0.0, 0.0], [0.0, 1.0]], vec![[0.0, 0.5], [0.28, 0.5]], ring(0.64, 0.5, 0.36, 0.5)]),
+        '\u{404}' => (0.68, vec![arc([0.38, 0.5], [0.38, 0.5], -45.0, -315.0), vec![[0.02, 0.5], [0.46, 0.5]]]),
+        '\u{490}' => (0.54, vec![vec![[0.54, -0.12], [0.54, 0.0], [0.0, 0.0], [0.0, 1.0]]]),
         '#' => (
             0.64,
             vec![
@@ -297,8 +405,88 @@ fn letter(sign: char) -> Option<(f64, Vec<Vec<Point>>)> {
                 vec![[0.0, 0.67], [0.62, 0.67]],
             ],
         ),
-        _ => return None,
+        other => return accented(other),
     })
+}
+
+/// A letter with a mark: the letter gets lower, and the mark stands over it, under it or on it.
+fn accented(sign: char) -> Option<(f64, Vec<Vec<Point>>)> {
+    let (plain, mark) = MARKED.iter().find_map(|(mark, pairs)| {
+        let mut pairs = pairs.chars();
+        while let (Some(with), Some(plain)) = (pairs.next(), pairs.next()) {
+            if with == sign {
+                return Some((plain, *mark));
+            }
+        }
+        None
+    })?;
+    let (width, mut strokes) = letter(plain)?;
+    let middle = width / 2.0;
+    let over = !matches!(mark, Mark::Stroke | Mark::Bar | Mark::Below | Mark::Tail);
+    let (top, high) = if over { (0.3, 0.7) } else if mark == Mark::Stroke || mark == Mark::Bar { (0.0, 1.0) } else { (0.0, 0.82) };
+    for p in strokes.iter_mut().flatten() {
+        p[1] = top + p[1] * high;
+    }
+    let dot = |x: f64| vec![[middle + x, 0.05], [middle + x, 0.05]];
+    match mark {
+        Mark::Acute => strokes.push(vec![[middle + 0.12, -0.03], [middle - 0.06, 0.13]]),
+        Mark::Grave => strokes.push(vec![[middle - 0.12, -0.03], [middle + 0.06, 0.13]]),
+        Mark::Double => strokes.extend([-0.12, 0.12].map(|x| vec![[middle + x + 0.08, -0.03], [middle + x - 0.04, 0.13]])),
+        Mark::Roof => strokes.push(vec![[middle - 0.17, 0.13], [middle, -0.03], [middle + 0.17, 0.13]]),
+        Mark::Hook => strokes.push(vec![[middle - 0.17, -0.03], [middle, 0.13], [middle + 0.17, -0.03]]),
+        Mark::Bow => strokes.push(arc([middle, -0.05], [0.17, 0.16], 170.0, 10.0)),
+        Mark::Dots => strokes.extend([dot(-0.17), dot(0.17)]),
+        Mark::Dot => strokes.push(dot(0.0)),
+        Mark::Ring => strokes.push(arc([middle, 0.07], [0.12, 0.12], 0.0, 360.0)),
+        Mark::Wave => strokes.push(vec![[middle - 0.2, 0.12], [middle - 0.1, 0.0], [middle + 0.08, 0.1], [middle + 0.2, -0.02]]),
+        Mark::Below => strokes.push(vec![[middle + 0.02, 0.92], [middle + 0.1, 1.02], [middle - 0.06, 1.12]]),
+        Mark::Tail => strokes.push(vec![[width - 0.02, 0.84], [width - 0.12, 1.02], [width + 0.02, 1.1]]),
+        Mark::Stroke => strokes.push(vec![[middle + 0.34, -0.06], [middle - 0.34, 1.06]]),
+        Mark::Bar => strokes.push(vec![[-0.14, 0.5], [0.24, 0.5]]),
+    }
+    Some((width, strokes))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mark {
+    Acute,
+    Grave,
+    Double,
+    Roof,
+    Hook,
+    Bow,
+    Dots,
+    Dot,
+    Ring,
+    Wave,
+    Below,
+    Tail,
+    Stroke,
+    Bar,
+}
+
+/// The letters that keyboards have on a key of their own besides A to Z, each before the one it is made of.
+const MARKED: [(Mark, &str); 14] = [
+    (Mark::Acute, "\u{c1}A\u{c9}E\u{cd}I\u{d3}O\u{da}U\u{dd}Y\u{106}C\u{143}N\u{15a}S\u{179}Z"),
+    (Mark::Grave, "\u{c0}A\u{c8}E\u{cc}I\u{d2}O\u{d9}U"),
+    (Mark::Double, "\u{150}O\u{170}U"),
+    (Mark::Roof, "\u{c2}A\u{ca}E\u{ce}I\u{d4}O\u{db}U"),
+    (Mark::Hook, "\u{10c}C\u{10e}D\u{11a}E\u{147}N\u{158}R\u{160}S\u{164}T\u{17d}Z\u{13d}L"),
+    (Mark::Bow, "\u{102}A\u{11e}G\u{40e}Y"),
+    (Mark::Dots, "\u{c4}A\u{cb}E\u{cf}I\u{d6}O\u{dc}U\u{401}E\u{407}I"),
+    (Mark::Dot, "\u{130}I\u{17b}Z\u{116}E"),
+    (Mark::Ring, "\u{c5}A\u{16e}U"),
+    (Mark::Wave, "\u{c3}A\u{d1}N\u{d5}O"),
+    (Mark::Below, "\u{c7}C\u{15e}S\u{218}S\u{21a}T\u{162}T"),
+    (Mark::Tail, "\u{104}A\u{118}E\u{12e}I\u{172}U"),
+    (Mark::Stroke, "\u{d8}O"),
+    (Mark::Bar, "\u{110}D\u{141}L"),
+];
+
+/// Every single sign that a cap can have, for [`super::sign::all`].
+pub(super) fn written() -> impl Iterator<Item = char> {
+    const OTHERS: &str = "-=[]\\;'`,./<>+*#:_|!?\"()$&\u{a7}\u{b2}\u{ab}\u{ba}\u{b0}~^\u{b4}\u{a8}\u{df}\u{c6}\u{425}\u{42a}\u{416}\u{42d}\u{411}\u{42e}\u{404}\u{490}";
+    ('A'..='Z').chain('0'..='9').chain(OTHERS.chars()).chain(MARKED.iter().flat_map(|(_, pairs)| pairs.chars().step_by(2)))
 }
 
 fn stroke(points: &[Point], half: f64) -> impl Iterator<Item = Part> + '_ {
@@ -388,7 +576,7 @@ pub(super) fn playstation(control: Control, wide: f64) -> Option<Picture> {
             let pill = Part::Line([0.0, 0.14], [0.0, 0.28], 0.2);
             Some(Picture { base: Some(Ink::of(vec![line(-0.44), line(-0.305), line(-0.17), pill])), ..Picture::default() })
         }
-        Control::Other => None,
+        Control::Up | Control::Down | Control::Left | Control::Right | Control::Other => None,
     }
 }
 
@@ -437,6 +625,9 @@ pub(super) fn key(name: &str, wide: f64) -> Option<Picture> {
         "left mouse" => return Some(mouse(-1.0)),
         "right mouse" => return Some(mouse(1.0)),
         "middle mouse" => return Some(mouse(0.0)),
+        "m4" | "m5" => return mouse_with(&word[1..], None),
+        "wheel up" => return mouse_with("", Some(-1.0)),
+        "wheel down" => return mouse_with("", Some(1.0)),
         _ => {
             let short = match word.as_str() {
                 "escape" => "Esc",
@@ -448,6 +639,12 @@ pub(super) fn key(name: &str, wide: f64) -> Option<Picture> {
             let (room, heavy) = match short.chars().count() {
                 1 => ([0.6, 0.6], 0.18),
                 2 => ([0.66, 0.5], 0.18),
+                // "Num7" and the like are said in two lines: in one they are too small to read.
+                _ if short.len() > 3 && short.to_ascii_lowercase().starts_with("num") => {
+                    let mut parts = text("Num", [0.7, 0.24], [0.0, -0.21], 0.2)?;
+                    parts.extend(text(&short[3..], [0.5, 0.36], [0.0, 0.12], 0.2)?);
+                    return Some(Picture { base: Some(cap(half)), sign: Ink::of(parts), edge: lip(half) });
+                }
                 count => {
                     half = (wide / 2.0).clamp(TALL, if count > 3 { 0.65 } else { 0.56 });
                     ([2.0 * half - 0.16, 0.46], if count > 3 { 0.21 } else { 0.19 })
@@ -477,6 +674,100 @@ fn mouse(button: f64) -> Picture {
         sign: Ink::of(sign),
         edge: Ink::default(),
     }
+}
+
+/// A mouse with what is no button on its top: a number (a button at its side), or the wheel turned up (`-1.0`) or down.
+fn mouse_with(number: &str, turned: Option<f64>) -> Option<Picture> {
+    let mut picture = mouse(0.0);
+    let mut sign: Vec<Part> = match turned {
+        None => text(number, [0.4, 0.36], [0.0, 0.2], 0.2)?,
+        Some(way) => stroke(&[[-0.15, 0.19 - way * 0.085], [0.0, 0.19 + way * 0.085], [0.15, 0.19 - way * 0.085]], 0.05).collect(),
+    };
+    if turned.is_none() {
+        // The button at its side stands out a little, to the left.
+        picture.base.as_mut()?.add.push(slab([-0.35, 0.0], [0.09, 0.16], 0.06));
+        sign.extend(stroke(&[[-0.27, -0.03], [0.27, -0.03]], 0.028));
+        sign.extend(stroke(&[[0.0, -0.4], [0.0, -0.03]], 0.028));
+        picture.sign.add.clear();
+    }
+    picture.sign.add.extend(sign);
+    Some(picture)
+}
+
+/// A plain plate or disc with a word on it.
+fn plate(words: &str, base: Part, room: Point, y: f64) -> Option<Picture> {
+    Some(Picture { base: Some(Ink::of(vec![base])), sign: Ink::of(text(words, room, [0.0, y], 0.2)?), edge: Ink::default() })
+}
+
+fn round() -> Part {
+    Part::Line([0.0; 2], [0.0; 2], 0.5)
+}
+
+/// What a controller has besides the buttons that the title knows, and all of a Nintendo one's: each is drawn whole.
+pub(super) fn other(family: Family, spot: Button) -> Option<Picture> {
+    let on_disc = |sign: Vec<Part>| Some(Picture { base: Some(disc()), sign: Ink::of(sign), edge: Ink::default() });
+    match (family, spot) {
+        (_, Button::Up | Button::Down | Button::Left | Button::Right) => {
+            // A cross on a disc, and the arm that is meant filled.
+            let arm = |[x, y]: Point| Part::Line([x * 0.14, y * 0.14], [x * 0.3, y * 0.3], 0.085);
+            let ways = [(Button::Up, [0.0, -1.0]), (Button::Down, [0.0, 1.0]), (Button::Left, [-1.0, 0.0]), (Button::Right, [1.0, 0.0])];
+            let mut sign = Ink::default();
+            for (way, to) in ways {
+                sign.add.push(arm(to));
+                if way != spot {
+                    sign.cut.push(Part::Line([to[0] * 0.14, to[1] * 0.14], [to[0] * 0.3, to[1] * 0.3], 0.045));
+                }
+            }
+            Some(Picture { base: Some(disc()), sign, edge: Ink::default() })
+        }
+        // Three rays over a small upright pill: the other one has three lines (`playstation`, `Menu`).
+        (Family::PlayStation, Button::Create) => {
+            let ray = |x: f64| Part::Line([x * 0.55, -0.2], [x, -0.42], 0.042);
+            let pill = Part::Line([0.0, 0.14], [0.0, 0.28], 0.2);
+            Some(Picture { base: Some(Ink::of(vec![ray(-0.2), ray(0.0), ray(0.2), pill])), ..Picture::default() })
+        }
+        (Family::Nintendo, Button::South) => plate("B", round(), [0.5, 0.5], 0.0),
+        (Family::Nintendo, Button::East) => plate("A", round(), [0.5, 0.5], 0.0),
+        (Family::Nintendo, Button::West) => plate("Y", round(), [0.5, 0.5], 0.0),
+        (Family::Nintendo, Button::North) => plate("X", round(), [0.5, 0.5], 0.0),
+        (Family::Nintendo, Button::L1 | Button::R1) => {
+            plate(if spot == Button::L1 { "L" } else { "R" }, slab([0.0; 2], [0.5, 0.36], 0.17), [0.8, 0.46], 0.0)
+        }
+        (Family::Nintendo, Button::L2 | Button::R2) => {
+            plate(if spot == Button::L2 { "ZL" } else { "ZR" }, slab([0.0; 2], [0.5, 0.46], 0.2), [0.8, 0.46], 0.0)
+        }
+        (Family::Nintendo, Button::Create) => on_disc(stroke(&[[-0.22, 0.0], [0.22, 0.0]], 0.06).collect()),
+        (Family::Nintendo, Button::Options) => {
+            on_disc(stroke(&[[-0.22, 0.0], [0.22, 0.0]], 0.06).chain(stroke(&[[0.0, -0.22], [0.0, 0.22]], 0.06)).collect())
+        }
+        // The button for a picture of the screen: a dot in a square, or an arrow out of a tray.
+        (Family::Nintendo, Button::Share) => {
+            let mut sign: Vec<Part> = stroke(&[[-0.24, -0.24], [0.24, -0.24], [0.24, 0.24], [-0.24, 0.24], [-0.24, -0.24]], 0.045).collect();
+            sign.push(Part::Line([0.0; 2], [0.0; 2], 0.11));
+            on_disc(sign)
+        }
+        (_, Button::Share) => {
+            let mut sign: Vec<Part> = stroke(&[[-0.14, -0.14], [0.0, -0.28], [0.14, -0.14]], 0.045).collect();
+            sign.extend(stroke(&[[0.0, -0.26], [0.0, 0.08]], 0.045));
+            sign.extend(stroke(&[[-0.24, 0.0], [-0.24, 0.24], [0.24, 0.24], [0.24, 0.0]], 0.045));
+            on_disc(sign)
+        }
+        (_, Button::Paddle1 | Button::Paddle2 | Button::Paddle3 | Button::Paddle4) => {
+            let words = match spot {
+                Button::Paddle1 => "P1",
+                Button::Paddle2 => "P2",
+                Button::Paddle3 => "P3",
+                _ => "P4",
+            };
+            plate(words, slab([0.0; 2], [0.5, 0.36], 0.17), [0.8, 0.46], 0.0)
+        }
+        _ => None,
+    }
+}
+
+/// For a button of the game that is on nothing at all.
+pub(super) fn nothing() -> Option<Picture> {
+    plate("none", slab([0.0; 2], [0.5, 0.3], 0.13), [0.8, 0.3], 0.0)
 }
 
 fn cap(half: f64) -> Ink {

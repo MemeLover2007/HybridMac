@@ -168,6 +168,7 @@ static void nh_look(u64 submission) API_AVAILABLE(macos(26.0))
     m4_queue = q;
     nh_closed = 0;
     m4_fence = fence[0]; m4_fence_comp = fence[1]; m4_fence_r[0] = fence[2]; m4_fence_r[1] = fence[3]; m4_ind_fence = fence[4]; m4_fence_as = fence[5];
+    mfx_queue_new();                                                                     // MetalFX's scaler has some of its own
     m4_queue_dirty = 0;
     // What the old one was told to wait for went with it. The new one waits for all of it itself; what is there already costs nothing.
     m4_need_wait_m3 = m4_handoff_val != 0;

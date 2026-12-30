@@ -424,7 +424,9 @@ static os_unfair_lock m4_pool_lock = OS_UNFAIR_LOCK_INIT;
 static int m4_pool_n;
 static id m4_pool_alloc[64], m4_pool_cb[64];
 static u64 m4_ring_trim_ns(void) { return 0; }
-static void m4_pool_trim(u64 after) { (void)after; }
+static void m4_pool_trim(u64 after, int now) { (void)after; (void)now; }
+static _Atomic int tm_now;              // tight-memory.h, checked by tight-memory.sh
+static u64 tm_every(u64 usual) { return usual; }
 OBJC
     cat "$root/tools/metal/bridge/handoff-gate.h"
     echo 'static _Atomic int stands; static int wk_stands(u64 now) { (void)now; return atomic_load(&stands); }       // as wake.h says it'

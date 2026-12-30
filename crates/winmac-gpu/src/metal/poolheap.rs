@@ -545,11 +545,11 @@ fn args_for(desc: &ResourceDesc) -> Option<(TextureArgs, bool)> {
     ))
 }
 
-/// Where the texture of `args` for the target at `memory` is placed: the
-/// heap, the byte offset, the placed Metal texture byte size (with the room
+/// Where the texture of `args` for the target at `memory` is placed, with the room behind it that DXGI format `dxgi` gets
+/// (`super::room::decides`): the heap, the byte offset, the placed Metal texture byte size (with the room
 /// behind it, if it has any), and which
 /// placement of the pool the place is of ([`stale`]). `None`: memory of its own.
-pub(crate) fn place(memory: usize, args: &TextureArgs) -> Option<(Arc<PoolHeap>, u64, u64, u64)> {
+pub(crate) fn place(memory: usize, args: &TextureArgs, dxgi: u32) -> Option<(Arc<PoolHeap>, u64, u64, u64)> {
     let range = range_of(memory)?;
     if !share() {
         return None;
@@ -595,7 +595,7 @@ pub(crate) fn place(memory: usize, args: &TextureArgs) -> Option<(Arc<PoolHeap>,
     };
     // What it takes is the room behind it too: a write that misses it is as much a use of the heap there as one that
     // does not (`pool_heap_span`).
-    let tex_size = tex_size.saturating_add(super::room::behind(m, args, tex_size));
+    let tex_size = tex_size.saturating_add(super::room::behind(m, args, dxgi, tex_size));
     let fits = shape(args) == place.shape
         && tex_size <= place.size
         && place.offset.is_multiple_of(align);
@@ -640,10 +640,11 @@ fn lay_out(
         }
         let Some((size, align)) = m.heap_texture_size(&args) else { continue };
         // With its room (`super::room`) it is one piece to the packing: what shares no page with it lies behind both.
-        let behind = super::room::behind(m, &args, size);
+        let dxgi = super::room::decides(address, &member.desc, &args);
+        let behind = super::room::behind(m, &args, dxgi, size);
         spans.push((address, member.end));
         sized.push((size.saturating_add(behind), align));
-        rooms.push((behind, member.desc.format));
+        rooms.push((behind, dxgi));
         shapes.push(shape(&args));
     }
     // One the title gave no pages has no memory of the pool's.
@@ -1173,21 +1174,21 @@ mod tests {
         for (i, &d) in descs.iter().enumerate() {
             member(i + 1, BASE + i * EACH, BASE + (i + 1) * EACH, d);
         }
-        let on = super::super::room::on();
+        let on = |d: &ResourceDesc| super::super::room::gives(d.format);
         let mut spans = Vec::new();
         for (i, d) in descs.iter().enumerate() {
             let (args, true) = args_for(d).expect("a Metal format") else { panic!("no target") };
             let (own, _) = m.heap_texture_size(&args).expect("a size");
-            let (heap, offset, size, _) = place(BASE + i * EACH, &args).expect("a place in the pool");
+            let (heap, offset, size, _) = place(BASE + i * EACH, &args, d.format).expect("a place in the pool");
             // The render target of 8 bits is written by shaders too, unless `WINMAC_METAL_RT_COMPRESS` leaves that out.
             let small = matches!(d.format, 54 | 57 | 60..=62) && args.usage & 2 != 0;
             assert!(small || !(d.format != 28 && d.flags & 4 != 0), "{:?}", kinds[i]);
-            let least = match (on && small, d.format) {
+            let least = match (on(d) && small, d.format) {
                 (false, _) => own,
                 (true, 60..=62) => 5 * own,
                 (true, _) => 3 * own,
             };
-            assert!(size >= least && (size == own || on && small), "{:?}: {size} bytes laid out, {own} its own", kinds[i]);
+            assert!(size >= least && (size == own || on(d) && small), "{:?}: {size} bytes laid out, {own} its own", kinds[i]);
             assert!(offset + size <= heap.size, "{:?}: past the end of the heap", kinds[i]);
             let made = m.placed_texture(heap.handle(), offset, &args).expect("Metal places it");
             super::super::memory::bury(made.handle);
@@ -1207,9 +1208,9 @@ mod tests {
             let t = super::super::texture::for_handle(d, 0).expect("a texture");
             let (args, _) = args_for(d).expect("a Metal format");
             let (own, _) = m.heap_texture_size(&args).expect("a size");
-            let behind = super::super::room::behind(m, &args, own);
+            let behind = super::super::room::behind(m, &args, d.format, own);
             assert_eq!(t.room_apart(), (behind != 0).then_some(behind), "{kind:?}");
-            assert_eq!(behind != 0, on && d.format != 28 && args.usage & 2 != 0, "{kind:?}");
+            assert_eq!(behind != 0, on(d) && d.format != 28 && args.usage & 2 != 0, "{kind:?}");
         }
         println!("{}", super::super::room::now());
     }

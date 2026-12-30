@@ -189,6 +189,40 @@ fn floor_share() -> f32 {
     *SET.get_or_init(|| set::floor(var("WINMAC_AMBIENT_FLOOR").as_deref()))
 }
 
+/// The open sky's light outdoors, as a share of the sky dome's
+/// (`WINMAC_AMBIENT_OPEN`, `set::open`; 0: none, and none without the
+/// native Metal passes, which alone have it).
+fn open_share() -> f32 {
+    static SET: OnceLock<f32> = OnceLock::new();
+    *SET.get_or_init(|| if crate::metal::on() { set::open(var("WINMAC_AMBIENT_OPEN").as_deref()) } else { 0.0 })
+}
+
+/// The near plane and the vertical field of view in degrees the title last
+/// told its upscaler (an `f32` each; 0: none yet), and whether it has said
+/// since the last keeping that the camera cut.
+static CAMERA: AtomicU64 = AtomicU64::new(0);
+static CUT: AtomicBool = AtomicBool::new(false);
+
+/// The title told its upscaler how its camera sees, and with `cut` that this
+/// picture does not follow from the last one.
+pub(crate) fn camera(near: f32, fov_deg: f32, cut: bool) {
+    CAMERA.store((u64::from(near.to_bits()) << 32) | u64::from(fov_deg.to_bits()), Ordering::Relaxed);
+    if cut {
+        CUT.store(true, Ordering::Relaxed);
+    }
+}
+
+/// What [`camera`] was last told.
+fn told() -> Option<[f32; 2]> {
+    let both = CAMERA.load(Ordering::Relaxed);
+    (both != 0).then(|| [f32::from_bits((both >> 32) as u32), f32::from_bits(both as u32)])
+}
+
+/// The vertical field of view of [`camera`].
+pub(crate) fn field_of_view() -> Option<f32> {
+    told().map(|[_, fov]| fov)
+}
+
 /// The probe: how many frame lines each of its steps lasts
 /// (`WINMAC_AMBIENT_PROBE`, `set::probe`; `None`: no probe).
 fn probe() -> Option<u32> {
@@ -220,7 +254,7 @@ pub(crate) fn announce() {
     if let Some(share) = share() {
         tracing::info!(
             "{}",
-            set::start_line(share, shade(), left(), air_bound(), settle(), reflect_part(), mix(), floor_share())
+            set::start_line(share, shade(), left(), air_bound(), settle(), reflect_part(), mix(), floor_share(), open_share())
         );
         if reflect_floor() > 0.0 {
             tracing::info!(
@@ -644,6 +678,9 @@ fn settings(share: f32) -> set::Pass {
         floor: [0.0; 3],
         sky_size: [0, 0],
         reflect_least: reflect_floor(),
+        open: open_share(),
+        metres: set::metres(shade, told()),
+        cut: false,
     }
 }
 
@@ -980,6 +1017,7 @@ pub(crate) fn metal_keep(
         sky,
         floor,
         sky_size,
+        cut: CUT.swap(false, Ordering::Relaxed),
         ..settings(share)
     };
     let bytes = constants_bytes(&given);
@@ -1300,6 +1338,9 @@ mod tests {
         floor: [0.0; 3],
         sky_size: [0, 0],
         reflect_least: 0.0,
+        open: 0.0,
+        metres: [1.0; 2],
+        cut: false,
     };
 
     /// The sky dome of the GPU tests: 16x8, a bright blue half (with texels

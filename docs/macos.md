@@ -80,6 +80,20 @@ Letters are the places of a US keyboard, by scan code: a French Z is W here, a G
 
 Click the window to capture the mouse for the camera; F8 or Option+Esc gives the cursor back. So does a change to another app, until the window has the focus again; keys held at that moment are let go. The left and right buttons are the right and left triggers, each a full press.
 
+The title knows no mouse, only a stick, and turns its camera by how far the stick is pushed: near the middle hardly at all, all the way out about 140 degrees
+a second to the side and 0.6 times that up and down. Measured on foot, with the title's own settings as they come, at 8 to 25 frames per second, so roughly. In
+between it goes with the third power of the way. `gameinput_look.rs` goes the way back: from how fast the hand moves to the place of the stick where the camera
+turns that fast. So a point of the mouse is about 0.10 degrees at 1x, for a slow hand and a quick one, to the side and up and down. What the hand asks for above
+the title's own limit, and before its camera has got to that speed, comes right after: for a quarter of a second at most on foot, 0.3 seconds with a weapon and
+half a second on the map. On foot a hand that turns round leaves that behind, with a weapon and on the map the way back is taken from it. In a car it is the
+same curve. While the player aims with a weapon the camera comes nearer and has another one: with a pistol 21 degrees a second at three quarters of the way and 93
+all the way out, up and down 0.39 times that, and it needs almost half a second to get there. The layer takes that curve when the left trigger is held on foot and
+the field of view that the title tells its upscaler with every picture has become narrow enough, and a point of the mouse then stays the same way over the picture.
+That ends where the camera is twice as near as without aiming, as through a rifle's scope: the mouse gets no slower there. Where nothing tells a field of view (the
+title's own FidelityFX upscales), the curve is the one on foot. A scope, other seats and another camera speed in the title's settings were not measured. The stick
+of a controller is not touched by any of this.
+`WINMAC_MOUSE_CURVE=0` is the mouse as before.
+
 | Key | Pad input |
 |---|---|
 | W / A / S / D | Left stick (Left Alt, which is the left Command key of a Mac keyboard, walks) |
@@ -98,15 +112,38 @@ Click the window to capture the mouse for the camera; F8 or Option+Esc gives the
 | Left button / right button | Right trigger / left trigger |
 | O / U | Right trigger / left trigger, without a mouse |
 
-G switches the driving keys on and off: W is the right trigger (gas), S the left one (brake), E the left stick click (horn), the left mouse button the right shoulder (shooting from a car) and the right one nothing. F, which gets out, ends them, and so does a pad. A notice at the top of the picture says which keys are on. The title gives no sign of its own that the player sits in a car, so nothing switches them on by itself.
+At the wheel the driving keys take over: W is the right trigger (gas), S the left one (brake), E the left stick click (horn), the left mouse button the right shoulder (shooting from a car) and the right one nothing. The title only knows a pad and says nothing of the seat to the outside, so the layer looks where the title itself keeps the answer (`crates/winmac-hle/src/seat.rs`), at every reading of the pad: from the player's figure to the vehicle, from there to who sits at its wheel. The places are a title profile's (`[seat]`; Setup's title notes have it). At the wheel of anything that does not fly the driving keys are on after 100 ms, and everywhere else, on the map and in the title's menus the walking keys are. No single look changes that. A gap in the looks up to 250 ms on foot, 600 ms beside a driver and 2 s without an answer passes, and a pause leaves things as they were; but from the first look on that finds the player on foot W, S and the left mouse button do nothing, because gas is a shot there. F, which gets out, ends the gas at once, and it is back after three seconds if the player still sits there. The log has a line with `seat:` for every change and for every gap.
+
+G and F5 switch by hand, and that counts until the player sits somewhere else. The first G within five seconds after the keys went on by themselves only says which are on: it may be habit. Without `[seat]`, or with `WINMAC_SEAT=0`, G is the only switch, and F or a pad ends the driving keys. A notice at the top of the picture says which keys are on when G is pressed, and once at the wheel.
+
+On the title's map Tab and Q change the page, and Space and Enter set a destination. The mouse moves the crosshair, about as far as the pointer would go over the
+screen, a left click sets the destination and the wheel zooms. This is on where `[seat]` of a title profile says whether the map is open. With `WINMAC_MAP_MOUSE=1`
+([tuning.md](tuning.md)) it is on without that too, and then the draws of the frames after V, M, Esc or P tell of the map (`gameinput_map.rs`); W and S move the
+crosshair there also where G has put the driving keys on. With `0` the mouse is the right stick on the map as elsewhere.
 
 The title puts its actions on other buttons in its control scheme "Classic". With `control_scheme = classic` (F10, Controls page) Shift is A, Space X, Left Ctrl and C the left stick click and R B, so each key still does the same.
 
 The game's own hints can show these keys in place of the Xbox buttons (`WINMAC_PROMPTS=keyboard`, **Button symbols** in the window), or PlayStation's
-symbols (`playstation`). `apps/winmac/src/prompts.rs` gives the game a redrawn copy of the one movie it draws them from, and `crates/winmac-game/src/prompts`
-draws it. Both need the section `[prompts]` of the title notes. The look, the control scheme and the letters
-of the Mac's keyboard are taken when the game loads that movie and stay for the run. A key is only drawn if it presses its button on foot and with the driving
+symbols (`playstation`), or Nintendo's (`nintendo`). `apps/winmac/src/prompts.rs` gives the game a redrawn copy of the one movie it draws them from, and `crates/winmac-game/src/prompts`
+draws it. Both need the section `[prompts]` of the title notes, and `[prompts_live]` for symbols that change while they are on the screen. They always show what counts now:
+the player's own keys and buttons, the control scheme, and with `WINMAC_PROMPTS_FOLLOW=1` the device that was used last. The interface loads that movie once for
+each of its parts and keeps it, so each symbol of the copy asks a few times a second which sign it should show (`crates/winmac-game/src/prompts/script.rs`), and
+the layer answers. Where that is not possible, what the game loads from then on is right. A key is only drawn if it presses its button on foot and with the driving
 keys: with `classic` X and the left stick click have none.
+
+**Keys of one's own** (`WINMAC_KEY_BINDINGS`, [tuning.md](tuning.md)). Every action of this layout can be put on other keys and mouse buttons, on foot and at the
+wheel apart. The table above stays as it is: `gameinput_bindings.rs` turns what is held down into the keys that the table has for the same action, and only then
+the table is asked. So Classic, the driving keys that go on by themselves and G go on working, and without such keys nothing is turned into anything. The keys
+are named by their places on a US keyboard: `A` to `Z`, `0` to `9`, `Minus Equal BracketLeft BracketRight Backslash Semicolon Quote Backquote Comma Period Slash
+IntlBackslash`, `Space Enter Tab Backspace Escape CapsLock`, `LeftShift RightShift LeftControl RightControl LeftAlt RightAlt` (the two Alt keys are a Mac's Command
+keys), `ArrowUp ArrowDown ArrowLeft ArrowRight`, `Insert Delete Home End PageUp PageDown`, `F1` to `F6`, `F11` to `F19`, `Num0` to `Num9`, `NumAdd NumSubtract
+NumMultiply NumDivide NumDecimal`, and for the mouse `MouseLeft MouseRight MouseMiddle Mouse4 Mouse5 WheelUp WheelDown`. The number pad's Enter is Enter, and a
+Mac's Option keys never get here. Backquote and IntlBackslash are the keys beside the 1 and beside the left Shift; which is which goes by the scan code.
+F7 to F10 are the layer's own. Escape, Enter and Backspace always remain pause, confirm and back. The file may give a key to two actions, then it does both.
+What is held while the keys change goes up at once and is nothing until it has been let go. A key still held from getting in, or from a menu, does not get out
+again when the driving keys go on. On the title's map the mouse stays what it is, and scripted keys
+keep the old table. With such keys the game's hints name the one that counts now, on foot or at the wheel (`prompt_keys`), and a direction of the pad has one too where
+its arrow key is not it any more.
 
 ### Legacy layout (`WINMAC_KEYMAP=legacy`, or no `WINMAC_KEYMAP`)
 
@@ -136,6 +173,8 @@ Scripted key presses (`WINMAC_KEYS`) always use this table.
 
 HybridMac's launcher does not need Wine for controllers. It sets `WINMAC_CONTROLLER=dualsense` and `WINMAC_NATIVE_PADS=any`, and `tools/macos/dualsense.m` reads every controller that Apple's GameController framework has a gamepad's profile for: a DualSense first, then the one that is used. When that one goes and nobody has used any of the others yet, the title is told, and gets the first of them that somebody uses. A, B, X and Y go by their place, Options and Share of a DualShock 4 are Menu and View, and its touchpad is View too. Rumble goes through CoreHaptics where the framework offers it; the triggers of an Xbox controller do not rumble. Only a DualSense was tried with the title. DualShock 4, Xbox and unknown controllers were tried as stand-ins (`tools/macos/tests/dualsense.sh`), not as real devices.
 
+The triggers of a DualSense do something only while something happens. The title works out what they are to do, resistance and vibration, and drops it where it has the controller in hand: an Xbox controller cannot do it. With `[pad_effects]` in a title profile WinMac takes it from there (`apps/winmac/src/pad_effects.rs`, `gameinput_triggers.rs`). The title says an effect once, when it begins, and says so once when it is over; in between it counts. On foot without a weapon both triggers are free. A car that stands has the lightest pressure on the whole way of both: that would be there all the time without anything happening, so it is left out. At the wheel, where the title says nothing of the gas, R2 has a gentle stop on its way while it is pulled, which the title does not have. That needs `[seat]` as well, which knows who is at the wheel. No trigger stays hard: in a pause, on the map and in the settings menu both are free, and the bridge ends after a quarter of a second what it is not told again, and at once when another controller comes, the app goes to the background or the game ends. macOS keeps what a trigger does outside of the program that said it, so after a crash nobody would take it back: the launcher does, after every end of the game (`tools/starter/kern/loslassen.py`), in a process of its own that nothing waits for. As it comes everything is as strong as the title says: a DualSense has eight strengths, and the title counts in the same ones. `starter.py controller set dualsense.resist.left 40` makes L2 weaker, `dualsense.trigger off` ends all of it, and `dualsense.rumble off` ends the rumble. Without `[pad_effects]` or without a DualSense nothing is different from before.
+
 What macOS knows is up to macOS. In the property lists of 27.2 its drivers name, among others, these controllers of Sony and Microsoft by product ID. That is read, not tried:
 
 | Controller | Product IDs | Where |
@@ -147,6 +186,41 @@ What macOS knows is up to macOS. In the property lists of 27.2 its drivers name,
 | Xbox 360, One S, Elite V2 and Series X with a cable | `028e`, `02ea`, `0b00`, `0b12` | `XboxGamepad.dext`, a driver for USB |
 
 An Xbox One controller that has another product ID on its cable is in none of these lists.
+
+**Settings of one's own** (`WINMAC_PAD_SETTINGS`, [tuning.md](tuning.md)) are for a kind of controller: `dualsense`, `dualshock4`, `xbox`, `nintendo` or `other`. What a controller is says macOS (`ds_kind_of` in
+`tools/macos/dualsense.m`), and on the way through Wine its product ID. `gameinput_padmap.rs` puts them between a controller's reading and everything that is done with it for the title. The buttons
+of the controller go by their place: `South East West North L1 R1 L2 R2 L3 R3 Up Down Left Right Create Options Touchpad Share Paddle1 Paddle2 Paddle3 Paddle4`, where `Create` is the small one on the left (View, Share,
+minus) and `Options` the one on the right (Menu, plus). Each can be one of the title's: `A B X Y LB RB LT RT LS RS Up Down Left Right View Menu`, or none.
+
+| Line | What it says |
+|---|---|
+| `dualsense.both.R1=RT` | What the button does everywhere. Nothing behind the `=`: nothing |
+| `dualsense.foot.R1=RB`, `dualsense.car.R1=LS` | The same only on foot, or only at the wheel, by the same answer that switches the driving keys. In the title's menus and on its map `both` counts |
+| `xbox.vibration=60`, `dualsense.buzz=0` | How much of the title's rumble arrives, in percent, in the handles and in the triggers |
+| `dualsense.resist.left=20`, `dualsense.resist.right=20` | How strongly the triggers of a DualSense push back, in percent |
+| `dualsense.light=#0040FF` | The light of a DualSense or a DualShock 4; `off`, or `auto` for the launcher's |
+| `xbox.swap=1`, `xbox.invert=1` | The sticks change places; the camera goes up where it went down |
+| `xbox.dead.left=0.1`, `xbox.dead.right=0` | A dead zone for this stick alone, up to 0.4, in place of `WINMAC_STICK_DEADZONE` |
+| `xbox.rest=0.02,0,0,-0.01`, `xbox.reach=0.95,1` | Where the axes rest (left x and y, right x and y), and how far each stick goes |
+
+In Terminal, where `both` may be left out:
+
+```sh
+./Start.command controller                                    # what each button does; a * marks what somebody changed
+./Start.command controller set dualsense.R1 RT                # R1 is now RT: shoot on foot, gas in a car
+./Start.command controller set dualsense.car.Touchpad LS      # only in a car: the horn on the touchpad
+./Start.command controller set xbox.vibration 50              # half as much rumble
+./Start.command controller reset dualsense.R1                 # as it comes again; with a kind alone all of it, with nothing everything
+```
+
+A trigger that does what a button does is down from half of its way on and up again below 0.4, and a button on a trigger pulls it all the way. A button that is held keeps what it does until it is let go, also when the settings change or
+the player gets into a car meanwhile. The settings menu (F10) and the chord for first person go by the buttons themselves, so nobody can lock themselves out. As they come the touchpad is View, and Share and the paddles do nothing; while one of these
+does something, macOS is asked not to take a picture with Share. The legend in the picture (`WINMAC_INPUT_GUIDE`) stays away while one of its eight buttons is somewhere else. Share, the paddles and Nintendo's controllers were tried as stand-ins only.
+
+Steam turns a controller into a mouse and keys for the desktop while it runs beside a game that is not its own. The title would then get the left stick twice, as
+the stick and as arrow keys, which are the D-pad here. So an arrow key that goes down while the left stick points its way does not count until it is let go
+(`gameinput_echo.rs`, `WINMAC_PAD_ECHO`), and while `dualsense.m` reads the controller the bridge leaves out what a process named Steam makes, by the number of
+the process in the event. A player reported a left stick that works as the D-pad; that Steam does it there is my guess and was not tried with Steam.
 
 The rest of this section is about the way through Wine and XInput, which the launcher calls "Controller (backup)".
 
@@ -320,6 +394,8 @@ A Metal 4 queue has one code, that of a timeout, for an order that hung, for one
 
 The same recovery covers GPU page faults (`gpuEvent-wine` reports with `MMU interrupt`, signature 675, as opposed to lockups with signature 579): in one run the queue was replaced 8 times in 1 min 44 s, each new queue ran work, and the picture kept updating. The warning names both causes.
 
+Behind an order that ended with a page fault the log says what lay at the address, one to three seconds later. Metal does not tell it, but macOS writes it into its report. It is a buffer that is there, so macOS had taken its memory away; or one that was let go, with the submission that came next, so something still used it; or no buffer of its own, and how far away the nearest one ahead of it ends. Pictures, heaps and structures for ray tracing have no address that Metal tells, so nothing more can be said about those (`tools/metal/bridge/fault-address.h`). Whether the address in the report and those of Metal are of the same kind, only a page fault on a real chip can show.
+
 ### Deferred UAV-to-SRV transitions
 
 On D3DMetal 4.0 beta 3, a test writing and then reading a 3D texture returned some zero texels when both command lists and the consumer's transition prelude were submitted in one native call. `WINMAC_GPU_SPLIT_UAV_SRV_PRELUDE=1` starts a separate native queue call at a deferred UAV-to-SRV prelude when earlier work is already in the batch. The calls use the same queue and share one final fence wait. Each native call still has a completion mark, so an incomplete earlier call reaches the queue recovery above. `WINMAC_GPU_TIMING=1` already submits each list separately and takes precedence.
@@ -343,6 +419,25 @@ With the native Metal backend nothing hangs: Metal makes no pipeline of such a p
 On Series S the title presents two planes: plane 0 is a 1920x1080 overlay and plane 1 the 3840x2160 picture. The window shows the plane whose first resource has the most pixels, and `WINMAC_PRESENT_PLANE=<n>` picks another one. With `WINMAC_PRESENT_COMPOSITE=1` the other plane is also blended over the shown one by a compute pass (`winmac-gpu/src/composite.rs`), scaled to it and using its alpha as straight alpha. Both are off by default; the launcher sets `WINMAC_PRESENT_PLANE=0` and `WINMAC_PRESENT_COMPOSITE=1` for the Series S profile, so the world's plane is shown with the subtitles drawn over it.
 
 The Series X profile is made for a 3840x2160 output, and there the title draws its interface into the picture itself, laid out for that size. With a smaller `WINMAC_OUTPUT` the menus and the map came out larger than laid out, and parts of the settings lay over each other. With `WINMAC_HUD_1080P=1`, which the launcher sets for Series X, the title shows its interface on a second plane of 3840x2160 there too, and the bridge lays that plane over the picture after the upscale. The title has a yes or no and a size for this in its settings. `winmac-loader/src/resolution.rs` reads from the title's own code where they are, and the log says `the title's settings now ask for it` once they are set. A plane as small as the output does not do: the title does not lay its interface out for the size of the plane. With `WINMAC_OUTPUT=3840x2160` there is nothing to correct, and the title draws its interface into the picture as it does on its own. Nobody has looked at that in the title yet.
+
+### Another shape than 16:9
+
+Every size the title knows is 16:9, so a MacBook shows a bar above the picture and one below. `WINMAC_PICTURE_ASPECT=16x10` or `21x9` has the title make its picture in that shape. The app sets it for whoever has chosen one of them, and without the variable every byte written into the title and every line drawn is as before. The sizes stand in one table, `winmac-loader/src/shape.rs`:
+
+| Shape | `WINMAC_OUTPUT` | Interface's plane | `WINMAC_RENDER_AT` |
+| --- | --- | --- | --- |
+| `16x10` | 1920x1200, 2560x1600, 3456x2160 | 3840x2400 | 960x600, 992x620, 1120x700, 1280x800, 1472x920, 1664x1040, 1920x1200 |
+| `21x9` | 2560x1080, 3440x1440, 3840x1600 | 5120x2160, 5160x2160, 5184x2160 | 1296x544, 1344x560, 1488x624, 1712x720, 1984x828, 2240x936, 2560x1080 |
+
+Both have to be set, and the output has to be less than three times as wide and as high as the size rendered at. A Series X also needs `WINMAC_HUD_1080P=1` and `WINMAC_SERIES_X_TEMPORAL=1`; a Series S gets its interface's plane and the memory of a Series X for its render targets with it. The upscaler has to be the temporal one.
+
+The title gives up a size that is not in its list of display modes, so the new one takes the place of the two largest there. The list is found by what is in it. The title sets its cameras by its output and lays its interface out in the shape of the plane, so neither is touched. That was seen in one run on 29 December 2026, as a Series X at 1920x1200 from 1280x800: the world had its right proportions, with the same view up and down as in 16:9 and a tenth less from side to side. 16:10 does not show more above and below: it fills the screen by drawing everything a ninth larger. The other sizes, a Series S and 21:9 have not been looked at in the title yet.
+
+If anything does not fit, nothing in the title is changed, and it gets the 16:9 sizes of the same step instead. This is said in one line, `picture shape  left out, the picture is 16:9, <output> from <size>: <why>`. That the title's settings do not hold the plane where its code says shows only once it runs. It then gets its own display modes back and the 16:9 output, with the same line. It gets them back before it starts if the size it is rendered at could not be set after all. When it goes, the log has `picture shape 16x10 on` or `picture shape 21x9 on`.
+
+The maker's logo and the pictures while the title starts are made for 16:9, and the title stretches them over all of its picture; in 16:10 they came out a ninth too high. So until the first picture of the world comes, the first one that is scaled up, the bridge shows everything in 16:9 with bars, where they are right again. Should the title never have one scaled up, `winmac.exe` tells the bridge once sixty pictures in a row had as many draws as only the world has. The few words of the interface over them are a little flat in 16:10 and narrow in 21:9 for that time. When the title loads again later, its pictures are shown like that once more. The bridge sees no difference between them and the menu or the map, which have the right shape and scale nothing up either; `winmac.exe` does, for a picture while loading has a handful of draws and the menu about eighty.
+
+The bridge goes by the picture that comes and not by the variable, so a 16:9 picture is shown in 16:9 also when a shape was asked for. On a screen of another shape there are bars at two sides, as always. Marks in pictures made in between are looked for in as many rows as the plane has.
 
 `WINMAC_PRESENT_MAX=1280x720` caps the host presentation pass and DXGI swap chain at 720p. Smaller pictures keep their size. The cap preserves the aspect ratio and applies after the title's rendering and upscaling.
 
@@ -444,12 +539,15 @@ It assumes that what is not on screen sends out what is on screen. It has no occ
 | `WINMAC_AMBIENT=estimate` or `estimate:<share>` | Turns the estimate on, with that share of it (1). A share that is not a number above 0 counts as 1. |
 | `WINMAC_AMBIENT_SETTLE=<ms>[,<jump>[,<fresh s>]]` | How the slow mean settles: by a time constant in milliseconds, a change by more than `jump` times at once (unset: `250,3`). `0`: 0.04 of the way a frame, which is about 8 s at 3 frames a second. |
 | `WINMAC_AMBIENT_FLOOR=<share>` | The least any texel gets, as a share of the constant stand-in's light (0.3; the launcher sets 0.1). With the sky followed that is `share * gain * mean^power + least`: the sky's part cut to the share, the least level (the night's) whole; `WINMAC_AMBIENT_SKY`, `_LEVEL` and `_TINT` say what that light is. 0: no floor. 1: never darker than the constant stand-in. |
+| `WINMAC_AMBIENT_OPEN=<share>` | The light the open sky gives what the sun does not reach outdoors, as a share of the sky dome's mean (0.55; 0: none, the estimate as it was). Native Metal only (below). |
 | `WINMAC_AMBIENT_LEFT=<multiple>` | How much of what the title's resolve left counts: up to that many times the estimate's luminance, and the larger of the two is written. Unset or 0: the estimate replaces it. With it, `fresh` seconds after a jump the leftover counts for no more than the estimate. |
 | `WINMAC_AMBIENT_AIR=<multiple>` | Bounds what the air scatters by that multiple of the light around, right after the program that adds the lamps' light to it. Unset or 0: the title's own. Without rays the air of a room is lit by the sky's light. |
 | `WINMAC_AMBIENT_SHADE=s,r,n,t` | The shading in creases, as above. |
 | `WINMAC_AMBIENT_MIX=<mean part>,<turn>,<least>,<most>` | How a texel's light is put together: the part of it that is the slow mean of the whole picture (0.2), how strongly its normal turns it toward where the light comes from (1.2), and the least and most it may be as multiples of the mean around it (0.2 and 2.5). The sky's cells lie far away along the view, so a surface that faces the camera has the sky behind it: a larger mean part or a smaller turn gives it more of the sky. |
 | `WINMAC_AMBIENT_REFLECT=<part>` | The most a reflection may hold, as a part of the light around the point seen there (0.5). 0 leaves reflections alone. |
 | `WINMAC_AMBIENT_PROBE=<n>` | Leaves the estimate's passes out in turn, each step for `n` frame lines, to measure what each costs on the GPU (below). |
+
+What the estimate spreads in a street's shade is the shade itself, so with a low sun that settles at the floor, a tenth of what the sky gives there, and it swings with every turn that brings the sky into the picture. `WINMAC_AMBIENT_OPEN` adds what the sky dome says, whichever way the camera looks. How much of that a place gets comes from the depth image and is kept from frame to frame. Sky that goes on to the top of the picture says the place is open, and only that does: walls that go up are a street's or a hall's. A ceiling that goes on to the top says it is not open, and so do low walls close by that go past as the camera turns, once nothing far away has been in the picture for a few seconds. A picture of the ground says nothing, and what is right at the eye (the car one sits in) does not count, unless it is most of the picture (a lift). Around each of the 160x90 points, what stands in the picture shuts off its part of the sky, and a texel turned to the side or down sees less of it. A texel gets no more than that light and no less than without it. Tunnels, nights and rooms stay as they are, but a room is brighter until it is known for one: right after a door, after a look out of a large window, for some seconds with the camera held far down, and in a hall entered that way until its ceiling has been in the picture once. The camera's pitch follows from the normals of floors and walls, its near plane and field of view from what the title tells its upscaler. It adds no dispatch, and nothing is read back on the CPU.
 
 `WINMAC_AMBIENT_SKY`, `_LEVEL`, `_TINT` and `_FILE` belong to the constant stand-in; with the estimate they only say what the floor is a share of. `WINMAC_AMBIENT_LEFT` is no floor: it bounds what the title's resolve left by a multiple of the estimate, so where the estimate is next to nothing it keeps next to nothing.
 
@@ -500,7 +598,7 @@ Each switch is read from the environment when the title starts. "Default" is the
 | `WINMAC_METAL_COMMIT_LOG=1` | Diagnostics, with `WINMAC_METAL_HITCH_MS`: a line for every commit of the residency set, every submission (its kernel and GPU times) and every bridge call of 5 ms or more, in one clock. It is how the 100 to 240 ms stalls above were traced to macOS's GPU driver freeing 8 to 12 GiB of wired memory in a submission's prepare step and wiring it again (above about 9 GiB wired; `sysctl iogpu.disable_wired_collector=1` does not stop it). |
 | `WINMAC_METAL_ZERO_SCAN=1` | Diagnostics: once, late in a run, how much of the title memory wired for the GPU was never written (pages that are all zero), with a map by 32 MiB of each large range (2.2 of 7.6 GiB in a scripted scene). With `WINMAC_METAL_HITCH_MS` the frame summary also gets what is wrapped now, by kind. |
 
-The launcher's other native Metal memory defaults (`WINMAC_MIPS_ON_CARD`, `WINMAC_METAL_ALIAS_SHARE`, `WINMAC_PAGER_ARENA`, `WINMAC_METAL_TARGET_EVICT`, `WINMAC_METAL_SHADOW_SLABS` and others) are described line by line in `tools/macos/play-main-mac.sh`; residency on 16 GB Macs is measured in [metal/RESIDENCY_16GB.md](metal/RESIDENCY_16GB.md).
+The launcher's other native Metal memory defaults (`WINMAC_MIPS_ON_CARD`, `WINMAC_METAL_ALIAS_SHARE`, `WINMAC_PAGER_ARENA`, `WINMAC_METAL_TARGET_EVICT`, `WINMAC_METAL_TIGHT`, `WINMAC_METAL_VIEW_AGE`, `WINMAC_METAL_SHADOW_SLABS` and others) are described line by line in `tools/macos/play-main-mac.sh`; residency on 16 GB Macs is measured in [metal/RESIDENCY_16GB.md](metal/RESIDENCY_16GB.md).
 
 ### Native Metal: frame time and diagnostics
 
@@ -521,13 +619,14 @@ The launcher's other native Metal memory defaults (`WINMAC_MIPS_ON_CARD`, `WINMA
 | `WINMAC_METAL_TARGET_FORMATS=0` | Only to look for a fault; on unless set to `0`. The title draws into a colour target with a pipeline it made for another format, for example when it copies a picture. Whoever reads the target reads it in the target's format, but Metal stores the pixel as the pipeline's format says, without an error, and the picture has wrong colours. So such a pipeline is made a second time, once for each set of targets, and a line in the log names both (`metal: a pipeline made again for the colour formats`, as `MTLPixelFormat` numbers). A pipeline that fits its targets is used as before. With `0` every draw goes with the pipeline the title made. |
 | `WINMAC_UAV_SIZE_LEVEL0=<hash>[,<hash>]` | Makes a size query on a writable image ask for level 0 in the listed programs (16-digit shader hashes, as the log prints them). Default: the title profile's `[shaders]` (the shadow min/max program, which otherwise writes one flat value and gives sun shadows 16x16-tile edges). `=1` does it in every program, which also gave speckles on skin, so the list is the one to use. |
 | `WINMAC_CODE_FIXES=<file>` | Off without a file. Corrects single programs before they are translated: stretches of console code give way to other words, and image loads count only where the program's own record says so. Every number in the file is checked. A file with one mistake is not used at all, and the log says so in one line. A corrected program has a cache key of its own, so the others keep their translations. This repository has no such file: Setup makes one for the title's water and fog on each Mac ([asset policy](asset-policy.md)). `tools/macos/winmac.sh` takes a macOS path for it. |
-| `WINMAC_METAL_BOUNDS_FOR=<hash>,...` | From an M5 on the shaders are converted without bounds checks. A few programs of the title read past the end of what they were given and count on the 0 the console gives there; these keep the checks. Unset: the 17 known ones (particle effects, the light of the irradiance cache, the blur of a makeup, see `crates/winmac-gpu/src/pipeline/keep_bounds.rs`). `0` or `off`: none. Else the 16-digit hashes named here, in their place. M1 to M4 have the checks in every program anyway, unless "M3/M4 Experimental Shader Speedup" is on. Logged at start. |
+| `WINMAC_METAL_BOUNDS_FOR=<hash>,...` | From an M5 on the shaders are converted without bounds checks. A few programs of the title read past the end of what they were given and count on the 0 the console gives there; these keep the checks. Unset: the 22 known ones (particle effects, the light of the irradiance cache, the probes on the screen, the blur of a makeup, see `crates/winmac-gpu/src/pipeline/keep_bounds.rs`). `0` or `off`: none. Else the 16-digit hashes named here, in their place. M1 to M4 have the checks in every program anyway, unless "M3/M4 Experimental Shader Speedup" is on. Logged at start. |
 | `WINMAC_NO_DEPTH_WRITE=<hash>,...` | Graphics pipelines whose pixel shader hash is listed (16 hex digits, comma-separated) get no depth write; the depth test, its function and the stencil stay as the title set them. Each changed pipeline is logged once (`pipeline gets no depth write`, with its pixel and vertex shader and old write mask). Default: none; a title profile can name some in `[shaders]`. Until 28 December 2026 the letterbox bar fill was named here by default. In dark rooms that let the light of the sky into the picture as a white glare. |
 | `WINMAC_EXPOSURE_REALTIME=1` | Launcher: on. The auto-exposure (the exposure program: the title profile's `[shaders] exposure`) steps by the time between the last two presents (clamped to 1/60 to 1 s) instead of the title's timer step, which the title clamps to 1/15 s; at low frame rates that made the eye adapt 5 to 13 times too slowly, so the white after some cuts lasted 11 to 13 s. Only that program's translation changes (its own shader cache entry); the title's timers, rate limits and speed stay as they are. A number of seconds instead of `1` (`0.5`) uses that step every frame, for replays and tests. Logged at start (`WINMAC_EXPOSURE_REALTIME=1: ...`). |
 | `WINMAC_ALPHA_LIGHT=0` or `<scale>` | Off by default; launcher: `0` (rays off only). The ray-traced alpha light volume (32x16x64 R11G11B10_FLOAT, which lights the fog, glass, hair and particles) is cleared (`0`) or multiplied by the scale (`0.25`) by a small compute pass right after each dispatch of the alpha light's spatial filter, the program that writes it last in a frame. Without built acceleration structures every alpha ray misses and takes the sky probe, so indoors the fog carries open-sky light as a bright veil. The volume is found at the program's table place (1, 24). Alpha surfaces lose that ambient light (all of it with `0`). `1` and `off` change nothing. Logged at start and at the first pass (`WINMAC_ALPHA_LIGHT: first pass ...`). |
 | `WINMAC_RAY_SKIP=activate,shadow` | Off by default; launcher: `activate,shadow` (`rays.sh` sets `0`). In frames where the title's acceleration-structure builder is held back (every frame unless `WINMAC_BVH_BUILDER=1` lets it run), leaves out the dispatches of ray passes that read structures that were never built: the screen probes' ray activation (pink and orange noise indoors and glowing hair in tile blocks without it) and the local lights' shadow rays (white radial rays and tile flashes). Their pipelines are still made. `resolve`, `activate` and `shadow` name single parts and combine with commas; `1` is `resolve,activate`; `0`, `off` or unset leave nothing out. Logged at start and with each frame line (dispatches left out per frame). |
 | `WINMAC_PRESENT_PLANE=<n>`, `WINMAC_PRESENT_COMPOSITE=1`, `WINMAC_PRESENT_MAX=<W>x<H>` | See "Presented planes". |
 | `WINMAC_RENDER_AT=<W>x<H>` | Off unless set. The size the title renders at as a Series S, or as a Series X with `WINMAC_SERIES_X_TEMPORAL=1`: 960x544, 992x560, 1120x624, 1280x720, 1472x828, 1664x936, 1920x1080 or 2560x1440, as far as it goes with `WINMAC_OUTPUT` (see [tuning.md](tuning.md)). Only short runs so far, of the first three none. |
+| `WINMAC_PICTURE_ASPECT=16x10\|21x9` | Off unless set. **Aspect ratio** in the app sets it for every shape but 16:9. The title makes its picture in another shape than 16:9, with `WINMAC_OUTPUT` and `WINMAC_RENDER_AT` out of that shape's sizes: see "Another shape than 16:9". |
 | `WINMAC_FRAME_HZ=40`, `=60`, `=max` | Off unless set. The most frames a second in the loaded world, in place of the 30 the title asks for. Menus keep the title's interval, and with `WINMAC_WRAP_COLD_REAP=1` so does about the first minute in the world. Only short runs so far, with `max` and standing still. |
 | `WINMAC_FRAME_HZ_SHOWN=<n>` | Off unless set. With frame generation: the most pictures a second, real and made ones together, so the title draws half of them. See [tuning.md](tuning.md). One short run with 40 so far. |
 | `WINMAC_ANTI_LAG=1` | Off unless set. The title looks at the controller as late as it can without the graphics chip having to wait for the picture. `2` only measures, `3` does both in turn, ten seconds each. F10 turns it on and off as well; what was chosen there holds at the next start, unless `WINMAC_ANTI_LAG_EXPLICIT=1` is set (HybridMac's window sets it, and takes over what was chosen under F10 as its own choice). `WINMAC_ANTI_LAG_TIMES=1` writes a line for every picture. See [tuning.md](tuning.md). |

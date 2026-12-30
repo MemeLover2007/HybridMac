@@ -447,9 +447,11 @@ pub fn run(
         }
     }
     // The title's output size, one of its display modes, and the interface on a plane of its own over one below 3840x2160
-    // (winmac_loader::resolution); off unless asked for.
-    if let Ok(asked) = std::env::var(winmac_loader::resolution::SWITCH) {
-        let series_s = matches!(console, Console::SeriesS);
+    // (winmac_loader::resolution); off unless asked for. Or both in another shape than 16:9 (winmac_loader::shape), a trial.
+    let series_s = matches!(console, Console::SeriesS);
+    if !picture_shape(image.base() as u64, image.info(), title_hash.as_str(), series_s)
+        && let Ok(asked) = std::env::var(winmac_loader::resolution::SWITCH)
+    {
         match crate::tables::resolution(None) {
             Ok((table, origin)) => match winmac_loader::resolution::wanted(&asked, &table) {
                 Ok((w, h)) => {
@@ -592,11 +594,19 @@ pub fn run(
         }
     }
     crate::hooks::render_mode(image.base(), title_hash.as_str());
+    // A picture in another shape than 16:9 goes only with the size it is rendered at. If there is none, this does nothing.
+    if !crate::hooks::render_size_set() {
+        winmac_loader::resolution::give_shape_up("the size it is rendered at could not be set");
+    }
     // `WINMAC_CROWD_DENSITY`, `WINMAC_TRAFFIC_DENSITY`, `WINMAC_DRAW_SCALE`: nothing is placed with none set.
     crate::hooks::population(image.base());
     crate::hooks::draw_scale(image.base());
     // First person (F7, the menu, `WINMAC_FIRST_PERSON`), where the title profile knows the title's choice of camera.
     crate::hooks::first_person(image.base());
+    // The driving keys by themselves (`WINMAC_SEAT`), where the title profile knows how to see who sits at the wheel.
+    crate::hooks::seat(image.base(), image.info());
+    // What the title wants the triggers of a DualSense to do (`WINMAC_DUALSENSE_TRIGGERS`), where the title profile knows the way to it.
+    crate::pad_effects::install(image.base(), image.info());
     // The game's own button symbols, drawn as PlayStation's or as keys (`WINMAC_PROMPTS`), where the title profile knows the way to them.
     crate::prompts::install(image.base(), image.info());
     winmac_loader::report_crashes();
@@ -636,6 +646,61 @@ pub fn run(
         .map_err(|_| anyhow::anyhow!("title main thread panicked"))??;
     println!("title exited with {code}");
     Ok(code)
+}
+
+/// `WINMAC_PICTURE_ASPECT` (`winmac_loader::shape::SWITCH`): gives the title in the image mapped at `base` a picture in another
+/// shape than 16:9. `false`: it has none, for want of the switch, or for the reason a line gives. Nothing in the title was
+/// changed then, and `WINMAC_OUTPUT` and `WINMAC_RENDER_AT` say the 16:9 sizes of the same step from here on, so everything
+/// that reads them goes on as if those had been asked for. The bridge shows the picture that comes in its own shape.
+#[cfg(windows)]
+fn picture_shape(base: u64, info: &winmac_pe::ImageInfo, hash: &str, series_s: bool) -> bool {
+    use winmac_loader::resolution::{HUD_1080P_SWITCH, SWITCH, hud_1080p_wanted, left_out, patch_shape};
+    use winmac_loader::shape;
+    const RENDER_AT: &str = "WINMAC_RENDER_AT";
+    let set = |name: &str| std::env::var(name).ok();
+    let (output, render) = (set(SWITCH), set(RENDER_AT));
+    let placed = shape::wanted(set(shape::SWITCH).as_deref(), output.as_deref(), render.as_deref()).and_then(|picture| {
+        let Some(picture) = picture else { return Ok(None) };
+        if !series_s && !hud_1080p_wanted() {
+            return Err(format!("as a Series X it needs {HUD_1080P_SWITCH}=1"));
+        }
+        crate::hooks::sets_render_size(base as usize, hash, series_s)?;
+        let (table, origin) = crate::tables::resolution(None)?;
+        Ok(Some((picture, patch_shape(base, info, picture, series_s, &table)?, table.modes.len(), origin)))
+    });
+    match placed {
+        Ok(None) => false,
+        Ok(Some((picture, placed, modes, origin))) => {
+            let ((w, h), [plane_w, plane_h], (render_w, render_h)) = (picture.output.size, picture.output.plane, picture.render);
+            println!("resolution     on: the title's output is {w}x{h} ({SWITCH}, {origin})");
+            println!(
+                "{} on: {w}x{h} from {render_w}x{render_h}, {} of the title's {modes} display modes are that size now, and its \
+                 interface gets a plane of {plane_w}x{plane_h} (both {} MiB) ({})",
+                picture.shape.said,
+                placed.modes,
+                placed.planes,
+                shape::SWITCH
+            );
+            if let Some((own, now)) = placed.heap {
+                println!("render heap    on: the title has {now} MiB for its render targets as a Series S instead of {own}");
+            }
+            true
+        }
+        Err(why) => {
+            let size = |value: Option<String>| value.as_deref().and_then(shape::size);
+            let own = size(output).map(|output| shape::own(output, size(render)));
+            let render = own.and_then(|(_, render)| render);
+            let output = own.map(|(output, _)| output);
+            for (name, size) in [(SWITCH, output), (RENDER_AT, render)] {
+                if let Some((w, h)) = size {
+                    // SAFETY: on Windows the environment may be written while other threads read it.
+                    unsafe { std::env::set_var(name, format!("{w}x{h}")) };
+                }
+            }
+            println!("{}: {why} ({})", left_out(output, render), shape::SWITCH);
+            false
+        }
+    }
 }
 
 /// Sets the title's output size in the image mapped at `base` and, where asked for and useful, has the title show its

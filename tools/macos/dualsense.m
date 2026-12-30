@@ -20,12 +20,17 @@
 //    again on the main queue at every connect, and twice a second while the answer is no: a notification that never
 //    came must not silence the controller for good. One of another kind than a DualSense is at rest also until somebody
 //    uses it: what macOS takes for a gamepad may be a throttle, with an axis at its end (ds_note).
-// 5. Strictly typed 4-opcode ABI (88-byte wm_dualsense_args):
+// 5. Strictly typed 5-opcode ABI (88-byte wm_dualsense_args):
 //      op 0 = poll latest snapshot; flags bit 0: any controller with a gamepad's profile will do, from then on, and
-//             none is read once nobody has asked for DS_IDLE_MS; bit 1: the same for good, asked for or not
+//             none is read once nobody has asked for DS_IDLE_MS; bit 1: the same for good, asked for or not; bit 3:
+//             whoever presses Share or a paddle uses that controller. Back come in flags from bit 8 on what it is
+//             (DS_KIND_*), and in buttons from bit 32 on the buttons that the title's pad has no place for (DS_MORE_*)
 //      op 1 = set 4-motor rumble (low, high, left trigger, right trigger in 0..1)
 //      op 2 = shutdown (stops haptics/triggers and the timer, in bounded time; final)
 //      op 3 = lightbar RGB (flags bit 0) / baseline adaptive-trigger resistance (flags bit 1)
+//      op 4 = what L2 (connected) and R2 (buttons) of a DualSense do, one word each (ds_word), 0 for nothing. It counts
+//             for DS_SAID_MS: who wants it for longer says it again. So no trigger stays hard when nobody says anything
+//             any more, and with another controller, in the background and at the end it is over at once.
 //    Zero UB pointer type-punning; unknown opcodes cleanly return ok = 0.
 // 6. No detours in the title, no CoreAudio volume daemon, no raw IOHID USB-audio hacks.
 
@@ -74,12 +79,14 @@ enum {
     DS_OP_RUMBLE   = 1,
     DS_OP_SHUTDOWN = 2,
     DS_OP_CONFIG   = 3,
+    DS_OP_TRIGGERS = 4,
 };
 
 enum {
     DS_POLL_ANY   = 1u << 0,    // of op 0
     DS_POLL_EVERY = 1u << 1,
     DS_POLL_NOW   = 1u << 2,
+    DS_POLL_MORE  = 1u << 3,
     DS_CFG_LIGHT  = 1u << 0,    // of op 3
     DS_CFG_RESIST = 1u << 1,
 };
@@ -102,7 +109,21 @@ enum {
     DS_BTN_RIGHT_STICK    = 1u << 13,
 };
 
+// More of a controller's buttons (crates/winmac-hle/src/modules/gameinput_padmap.rs, Extra). View is one of the first two,
+// or both; the others do nothing unless somebody has given them something to do.
+#define DS_MORE_CREATE   (1ull << 32)
+#define DS_MORE_TOUCHPAD (1ull << 33)
+#define DS_MORE_SHARE    (1ull << 34)
+#define DS_MORE_PADDLE_1 (1ull << 35)       // and three more after it
+enum { DS_EXTRAS = 5 };                     // Share and the four paddles
+
+// What a controller is (gameinput_padmap.rs, Kind).
+enum { DS_KIND_DUALSENSE = 1, DS_KIND_DUALSHOCK4, DS_KIND_XBOX, DS_KIND_NINTENDO, DS_KIND_OTHER };
+
 // Times in milliseconds.
+#ifndef DS_EVENT
+#define DS_EVENT 30000          // ms, the longest a haptic event may be. A test has a shorter one
+#endif
 enum {
     DS_LOOK_MS     = 1000,  // from one look at the list to the next
     DS_LOOK_FAST   = 100,   // the same while things settle
@@ -117,6 +138,8 @@ enum {
     DS_REMAKE_MS   = 1000,  // from one try to get rumble out of the system to the next
     DS_HUNG_MS     = 2000,  // no answer about rumble or light for this long: say so once
     DS_SHUTDOWN_MS = 500,   // the longest wait at shutdown
+    DS_SAID_MS     = 250,   // what the triggers do is over when nobody has said it again for this long
+    DS_ANEW_MS     = DS_EVENT - DS_EVENT / 6,   // a rumble that has gone on for this long with a player that does not loop begins anew
 };
 
 // One reading of a controller.
@@ -130,11 +153,14 @@ typedef struct {
     float low, high, lt, rt;        // rumble
     float resist_lt, resist_rt;
     float r, g, b;
+    u64   says_lt, says_rt;         // op 4's words
 } wm_ds_wishes;
 
 @interface WinMacDSHapticChannel : NSObject
 @property (nonatomic, strong) CHHapticEngine *engine;
-@property (nonatomic, strong) id<CHHapticAdvancedPatternPlayer> player;
+@property (nonatomic, strong) id<CHHapticPatternPlayer> player;
+@property (nonatomic, assign) BOOL loops;       // it goes on by itself (ds_plain)
+@property (nonatomic, assign) uint64_t since_ms;        // when it began
 @property (nonatomic, assign) float lastLevel;
 @property (nonatomic, assign) BOOL started;
 @property (nonatomic, assign) BOOL playing;
@@ -159,6 +185,9 @@ typedef struct {
     uint64_t      known_ms;     // of another kind than a DualSense: when it was first read; 0: not yet
     wm_ds_reading from;         // the reading that last counted as used, at first where it rests
     BOOL          stale;        // `last` is from before it was let go: one that is gone says the same for good
+    GCExtendedGamepad       *asked;             // the profile that was asked for Share and the paddles
+    GCControllerButtonInput *extras[DS_EXTRAS]; // nil: it has none
+    int                      more;              // ds_more, as Share has heard of it
 }
 @end
 
@@ -176,12 +205,15 @@ typedef struct {
     BOOL                   ready;       // there are engines, and they have not refused
     BOOL                   split;
     uint64_t               made_ms;     // when they were last asked for
-    int                    lt_mode;     // -1=unknown, 0=off, 1=vib, 2=resist
+    int                    lt_mode;     // -1=unknown, 0=off, 1=vib, 2=resist, 3=op 4's word
     int                    rt_mode;
     float                  lt_val;
     float                  rt_val;
+    u64                    lt_word;
+    u64                    rt_word;
     // Guarded by ds_lock.
     uint64_t               busy_ms;     // since when it passes a wish on; 0: it does not
+    uint64_t               anew_ms;     // when a player that does not loop has to begin anew; 0: none plays
     BOOL                   closed;
     BOOL                   told;
 }
@@ -198,6 +230,8 @@ static _Atomic int    ds_app_active = 1;
 static _Atomic int    ds_focus_asked = 0;
 static _Atomic u64    ds_any_ms = 0;            // when any controller was last asked for (DS_POLL_ANY); 0: never
 static _Atomic int    ds_every = 0;             // any controller will do, for good (DS_POLL_EVERY); neither: a DualSense alone
+static _Atomic int    ds_more = 0;              // Share and the paddles do something (DS_POLL_MORE)
+static _Atomic int    ds_plain = 0;             // the system refused a player that loops: the simple one from then on
 static BOOL           ds_initialized = NO;
 
 // The active pad, including the existing grace period for Bluetooth <-> USB.
@@ -210,9 +244,11 @@ int wm_guide_dualsense(void)
 
 // Shared state guarded by ds_lock (Wine threads, ds_queue and the queue of the connection).
 static uint64_t      ds_connected = 0;
+static uint32_t      ds_kind = 0;               // what is read, or was at last
 static wm_ds_reading ds_latest;
 static uint32_t      ds_seq = 0;
 static wm_ds_wishes  ds_wishes;
+static uint64_t      ds_said_ms = 0;            // when op 4 last said something of the triggers
 static BOOL          ds_motors_dirty = NO;
 static BOOL          ds_light_set = NO;
 static BOOL          ds_light_dirty = NO;
@@ -260,7 +296,7 @@ static inline BOOL ds_is_stopped(void)
 static void ds_haptic_teardown(WinMacDSHapticChannel *ch)
 {
     CHHapticEngine *closing_engine = ch.engine;
-    id<CHHapticAdvancedPatternPlayer> closing_player = ch.player;
+    id<CHHapticPatternPlayer> closing_player = ch.player;
     ch.engine = nil;
     ch.player = nil;
     ch.started = NO;
@@ -284,8 +320,9 @@ static void ds_haptic_teardown(WinMacDSHapticChannel *ch)
     }
 }
 
-static BOOL ds_haptic_setup(WinMacDSHapticChannel *ch, GCController *c, dispatch_queue_t queue,
-                            GCHapticsLocality locality, float sharpness)
+// An engine and its player. `loops`: one that goes on until it is stopped.
+static BOOL ds_haptic_make(WinMacDSHapticChannel *ch, GCController *c, dispatch_queue_t queue,
+                           GCHapticsLocality locality, float sharpness, BOOL loops)
 {
     ds_haptic_teardown(ch);
     CHHapticEngine *engine = [c.haptics createEngineWithLocality:locality];
@@ -294,9 +331,12 @@ static BOOL ds_haptic_setup(WinMacDSHapticChannel *ch, GCController *c, dispatch
     engine.autoShutdownEnabled = NO;
 
     __weak WinMacDSHapticChannel *weak_ch = ch;
+    __weak CHHapticEngine *weak_engine = engine;
     void (^stopped)(BOOL) = ^(BOOL lost) {
         dispatch_async(queue, ^{
             WinMacDSHapticChannel *strong_ch = weak_ch;
+            CHHapticEngine *of = weak_engine;
+            if (!of || strong_ch.engine != of) return;      // of one that was refused, or that has been replaced
             strong_ch.started = NO;
             strong_ch.playing = NO;
             if (lost) strong_ch.lost = YES;
@@ -313,17 +353,41 @@ static BOOL ds_haptic_setup(WinMacDSHapticChannel *ch, GCController *c, dispatch
         initWithEventType:CHHapticEventTypeHapticContinuous
                parameters:@[intensity, sharp]
              relativeTime:0.0
-                 duration:30.0];
+                 duration:DS_EVENT / 1000.0];
     NSError *err = nil;
     CHHapticPattern *pat = [[CHHapticPattern alloc] initWithEvents:@[ev] parameters:@[] error:&err];
     if (!pat) return NO;
-    id<CHHapticAdvancedPatternPlayer> player = [engine createAdvancedPlayerWithPattern:pat error:&err];
+    id<CHHapticPatternPlayer> player;
+    if (loops) {
+        id<CHHapticAdvancedPatternPlayer> advanced = [engine createAdvancedPlayerWithPattern:pat error:&err];
+        advanced.loopEnabled = YES;
+        player = advanced;
+    } else {
+        player = [engine createPlayerWithPattern:pat error:&err];
+    }
     if (!player) return NO;
-    player.loopEnabled = YES;
 
     ch.engine = engine;
     ch.player = player;
+    ch.loops = loops;
     return YES;
+}
+
+// macOS 27.2.1 gives no controller a player that loops: its controller service does not know the class the events come
+// in (AVHapticEvent), throws the message away, and the engine is of no use after that. The simple player sends them another
+// way, and that arrives. So it is asked for where the other one was refused, on an engine of its own.
+static BOOL ds_haptic_setup(WinMacDSHapticChannel *ch, GCController *c, dispatch_queue_t queue,
+                            GCHapticsLocality locality, float sharpness)
+{
+    if (!atomic_load(&ds_plain)) {
+        if (ds_haptic_make(ch, c, queue, locality, sharpness, YES)) return YES;
+        if (!ds_haptic_make(ch, c, queue, locality, sharpness, NO)) return NO;
+        if (!atomic_exchange(&ds_plain, 1)) {
+            fprintf(stderr, "winmac_metal: native controller rumble: this macOS refuses a player that loops, so a simple one plays\n");
+        }
+        return YES;
+    }
+    return ds_haptic_make(ch, c, queue, locality, sharpness, NO);
 }
 
 // NO when the engine or its player refuses.
@@ -346,12 +410,18 @@ static BOOL ds_haptic_apply(WinMacDSHapticChannel *ch, float level)
         ch.started = YES;
         ch.playing = NO;
     }
+    // A simple player ends with its event.
+    if (ch.playing && !ch.loops && ds_clock_ms() >= ch.since_ms + DS_ANEW_MS) {
+        [ch.player stopAtTime:CHHapticTimeImmediate error:&err];
+        ch.playing = NO;
+    }
     if (!ch.playing) {
         if (![ch.player startAtTime:CHHapticTimeImmediate error:&err]) {
             ch.started = NO;
             return NO;
         }
         ch.playing = YES;
+        ch.since_ms = ds_clock_ms();
         ch.lastLevel = -1.0f;
     }
     if (fabsf(level - ch.lastLevel) > 0.01f) {
@@ -366,8 +436,52 @@ static BOOL ds_haptic_apply(WinMacDSHapticChannel *ch, float level)
     return YES;
 }
 
-static void ds_trigger_apply(GCDualSenseAdaptiveTrigger *trig, float vib, float resist,
-                             int *last_mode, float *last_val)
+// Op 4's word for one trigger, as gameinput_triggers.rs (Effect::word) makes it:
+//   bits 0-3    1: a stop that gives way, 4: resistance, 5: vibration
+//   bits 4-15   of 1: in which tenth of the way it begins and in which it ends, from 0, and how strong (eighths)
+//   bits 16-23  of 5: how fast (of 255)
+//   bits 24-63  of 4 and 5: how strong in each tenth of the way (eighths), the first one lowest
+enum { DS_DOES_POINT = 1, DS_DOES_PUSH = 4, DS_DOES_BUZZ = 5, DS_ZONES = GCDualSenseAdaptiveTriggerDiscretePositionCount };
+
+static inline unsigned ds_four(u64 word, int at) { return (unsigned)(word >> at & 15); }
+
+// The word without what does not belong to it, and 0 for one that says nothing or makes no sense.
+static u64 ds_word(u64 word)
+{
+    const u64 zones = word >> 24 << 24, speed = word & 0xFF0000;
+    switch (ds_four(word, 0)) {
+    case DS_DOES_POINT: return ds_four(word, 4) < ds_four(word, 8) && ds_four(word, 8) < DS_ZONES && ds_four(word, 12) ? word & 0xFFFF : 0;
+    case DS_DOES_PUSH:  return zones ? zones | DS_DOES_PUSH : 0;
+    case DS_DOES_BUZZ:  return zones && speed ? zones | speed | DS_DOES_BUZZ : 0;
+    default:            return 0;
+    }
+}
+
+// The controller knows eight strengths, and macOS takes them as eighths. Of a stop's ends it takes ninths: with n / 9 the
+// tenth of the way that is meant is the one that comes out, with n / 10 it would be the one before from the sixth on.
+static void ds_word_apply(GCDualSenseAdaptiveTrigger *trig, u64 word)
+{
+    GCDualSenseAdaptiveTriggerPositionalResistiveStrengths push;
+    GCDualSenseAdaptiveTriggerPositionalAmplitudes buzz;
+    for (int i = 0; i < DS_ZONES; i++) push.values[i] = buzz.values[i] = (float)ds_four(word, 24 + 4 * i) / 8.0f;
+    switch (ds_four(word, 0)) {
+    case DS_DOES_POINT:
+        [trig setModeWeaponWithStartPosition:(float)ds_four(word, 4) / (DS_ZONES - 1)
+                                 endPosition:(float)ds_four(word, 8) / (DS_ZONES - 1)
+                           resistiveStrength:(float)ds_four(word, 12) / 8.0f];
+        break;
+    case DS_DOES_PUSH:
+        [trig setModeFeedbackWithResistiveStrengths:push];
+        break;
+    case DS_DOES_BUZZ:
+        [trig setModeVibrationWithAmplitudes:buzz frequency:(float)(word >> 16 & 0xFF) / 255.0f];
+        break;
+    }
+}
+
+// The title's buzz goes first, then what op 4 says, then the resistance that is always there.
+static void ds_trigger_apply(GCDualSenseAdaptiveTrigger *trig, float vib, u64 word, float resist,
+                             int *last_mode, float *last_val, u64 *last_word)
 {
     if (!trig) return;
     if (vib > 0.01f) {
@@ -375,6 +489,12 @@ static void ds_trigger_apply(GCDualSenseAdaptiveTrigger *trig, float vib, float 
             [trig setModeVibrationWithStartPosition:0.05f amplitude:vib frequency:0.35f];
             *last_mode = 1;
             *last_val = vib;
+        }
+    } else if (word) {
+        if (*last_mode != 3 || word != *last_word) {
+            ds_word_apply(trig, word);
+            *last_mode = 3;
+            *last_word = word;
         }
     } else if (resist > 0.01f) {
         if (*last_mode != 2 || fabsf(resist - *last_val) > 0.015f) {
@@ -431,13 +551,20 @@ static void ds_haptics_apply(WinMacDSOutputs *o, const wm_ds_wishes *w)
     BOOL left = ds_haptic_apply(o->left, o->split ? w->low : fmaxf(w->low, w->high));
     BOOL right = ds_haptic_apply(o->right, o->split ? w->high : 0.0f);
     if (!left || !right) o->ready = NO;
+    uint64_t anew = 0;
+    for (WinMacDSHapticChannel *ch in @[o->left, o->right]) {
+        if (ch.playing && !ch.loops && (!anew || ch.since_ms + DS_ANEW_MS < anew)) anew = ch.since_ms + DS_ANEW_MS;
+    }
+    os_unfair_lock_lock(&ds_lock);
+    o->anew_ms = anew;
+    os_unfair_lock_unlock(&ds_lock);
 }
 
 static void ds_triggers_apply(WinMacDSOutputs *o, const wm_ds_wishes *w)
 {
     GCDualSenseGamepad *gp = ds_own_profile(o->controller);
-    ds_trigger_apply(gp.leftTrigger, w->lt, w->resist_lt, &o->lt_mode, &o->lt_val);
-    ds_trigger_apply(gp.rightTrigger, w->rt, w->resist_rt, &o->rt_mode, &o->rt_val);
+    ds_trigger_apply(gp.leftTrigger, w->lt, w->says_lt, w->resist_lt, &o->lt_mode, &o->lt_val, &o->lt_word);
+    ds_trigger_apply(gp.rightTrigger, w->rt, w->says_rt, w->resist_rt, &o->rt_mode, &o->rt_val, &o->rt_word);
 }
 
 // An exception out of the frameworks costs the request, not the process.
@@ -467,7 +594,10 @@ static void ds_outputs_run(WinMacDSOutputs *o)
         o->busy_ms = motors || light ? ds_clock_ms() : 0;
         os_unfair_lock_unlock(&ds_lock);
         if (!motors && !light) return;
-        if (!active) w.low = w.high = w.lt = w.rt = w.resist_lt = w.resist_rt = 0.0f;
+        if (!active) {
+            w.low = w.high = w.lt = w.rt = w.resist_lt = w.resist_rt = 0.0f;
+            w.says_lt = w.says_rt = 0;
+        }
         @autoreleasepool {
             // The rumble last: of the three it is the one that has been seen to fail.
             if (light) ds_try(^{
@@ -496,6 +626,10 @@ static WinMacDSOutputs *ds_outputs_open(GCController *c)
 static void ds_outputs_ask(WinMacDSOutputs *o, uint64_t now)
 {
     os_unfair_lock_lock(&ds_lock);
+    if (o->anew_ms && now >= o->anew_ms) {
+        ds_motors_dirty = YES;
+        o->anew_ms = 0;
+    }
     BOOL start = (ds_motors_dirty || ds_light_dirty) && !o->busy_ms;
     BOOL hung = o->busy_ms && now > o->busy_ms + DS_HUNG_MS && !o->told;
     if (start) o->busy_ms = now;
@@ -528,6 +662,15 @@ static void ds_outputs_close(WinMacDSOutputs *o, BOOL there, dispatch_block_t do
     });
 }
 
+// Under ds_lock: the triggers do what op 4 says from now on.
+static void ds_say(u64 left, u64 right)
+{
+    if (ds_wishes.says_lt == left && ds_wishes.says_rt == right) return;
+    ds_wishes.says_lt = left;
+    ds_wishes.says_rt = right;
+    ds_motors_dirty = YES;
+}
+
 // ---- Focus -----------------------------------------------------------------------------------------------------------
 
 static void ds_set_active(BOOL active)
@@ -557,6 +700,21 @@ static BOOL ds_is_dualsense(GCController *c)
     return ds_own_profile(c) || [c.productCategory hasPrefix:GCProductCategoryDualSense];
 }
 
+// What it is, by the name the system has for it, and by its profile where the name is a new one. The window asks the same
+// (tools/starter/app/PadHub.swift): the settings are for a kind.
+static uint32_t ds_kind_of(GCController *c)
+{
+    if (ds_is_dualsense(c)) return DS_KIND_DUALSENSE;
+    NSString *name = c.productCategory.lowercaseString ?: @"";
+    GCExtendedGamepad *gp = c.extendedGamepad;
+    if ([gp isKindOfClass:[GCDualShockGamepad class]] || [name hasPrefix:@"dualshock"]) return DS_KIND_DUALSHOCK4;
+    if ([gp isKindOfClass:[GCXboxGamepad class]] || [name hasPrefix:@"xbox"]) return DS_KIND_XBOX;
+    for (NSString *part in @[@"nintendo", @"switch", @"joy-con", @"joycon"]) {
+        if ([name containsString:part]) return DS_KIND_NINTENDO;
+    }
+    return DS_KIND_OTHER;
+}
+
 // The profile to read; nil while there is none, or while a DualSense alone will do and this is another controller.
 static GCExtendedGamepad *ds_profile(GCController *c)
 {
@@ -575,11 +733,23 @@ static GCControllerButtonInput *ds_touchpad(GCExtendedGamepad *gp)
 
 // A, B, X and Y go by their place (GCExtendedGamepad.h): on a DualShock 4 they are cross, circle, square and triangle,
 // Menu and View are Options and Share. What a controller lacks is nil and never pressed.
-static wm_ds_reading ds_read(GCExtendedGamepad *gp)
+static wm_ds_reading ds_read(WinMacDSPad *p, GCExtendedGamepad *gp)
 {
+    // Asked for by name, as every profile knows that question; what it has stays the same, so it is asked once.
+    if (p->asked != gp) {
+        p->asked = gp;
+        NSDictionary<NSString *, GCControllerButtonInput *> *all = gp.buttons;
+        NSString *names[DS_EXTRAS] = { GCInputButtonShare, GCInputXboxPaddleOne, GCInputXboxPaddleTwo, GCInputXboxPaddleThree,
+                                       GCInputXboxPaddleFour };
+        for (int i = 0; i < DS_EXTRAS; i++) p->extras[i] = all[names[i]];
+    }
     uint64_t btns = 0;
     if (gp.buttonMenu.pressed)                                  btns |= DS_BTN_MENU;
-    if (gp.buttonOptions.pressed || ds_touchpad(gp).pressed)    btns |= DS_BTN_VIEW;
+    if (gp.buttonOptions.pressed)                               btns |= DS_BTN_VIEW | DS_MORE_CREATE;
+    if (ds_touchpad(gp).pressed)                                btns |= DS_BTN_VIEW | DS_MORE_TOUCHPAD;
+    for (int i = 0; i < DS_EXTRAS; i++) {
+        if (p->extras[i].pressed)                               btns |= DS_MORE_SHARE << i;
+    }
     if (gp.buttonA.pressed)                                     btns |= DS_BTN_A;
     if (gp.buttonB.pressed)                                     btns |= DS_BTN_B;
     if (gp.buttonX.pressed)                                     btns |= DS_BTN_X;
@@ -624,9 +794,14 @@ static BOOL ds_springs_back(GCController *c)
 // that way begins. That goes for what macOS only calls a HID device. A gamepad rests at zero, so what jumps there is
 // held, by somebody whose controller was away for a moment. A gamepad that somebody has used counts like a DualSense from
 // then on: who holds the stick and the trigger does not lose the game to a knock at the controller beside.
-static void ds_note(WinMacDSPad *p, const wm_ds_reading *r, uint64_t now)
+// Share and the paddles count only where they do something.
+static void ds_note(WinMacDSPad *p, const wm_ds_reading *seen, uint64_t now)
 {
     static const wm_ds_reading zero;
+    wm_ds_reading counts = *seen;
+    const wm_ds_reading *r = &counts;
+    const BOOL more = atomic_load_explicit(&ds_more, memory_order_relaxed);
+    counts.buttons &= more ? ~(DS_MORE_CREATE | DS_MORE_TOUCHPAD) : DS_MORE_CREATE - 1;
     BOOL other = !ds_is_dualsense(p->controller);
     if (other && !p->known_ms) {
         p->known_ms = now;
@@ -742,6 +917,16 @@ static void ds_detach(const char *why, BOOL there)
     ds_outputs_close(o, there, nil);
 }
 
+// Also while it is read: a DualSense may be named as what it is only later.
+static void ds_name(void)
+{
+    if (!ds_current) return;
+    const uint32_t kind = ds_kind_of(ds_current->controller);
+    os_unfair_lock_lock(&ds_lock);
+    ds_kind = kind;
+    os_unfair_lock_unlock(&ds_lock);
+}
+
 static void ds_attach(WinMacDSPad *p)
 {
     GCController *c = p->controller;
@@ -749,6 +934,7 @@ static void ds_attach(WinMacDSPad *p)
     ds_current = p;
     ds_outputs = ds_outputs_open(c);
     ds_rests = NO;
+    ds_name();
     c.handlerQueue = ds_queue;
     // The framework keeps input from an app it takes for one in the background; whether the title gets it is decided
     // here alone (ds_app_active).
@@ -758,6 +944,7 @@ static void ds_attach(WinMacDSPad *p)
     ds_connected = 1;
     atomic_store_explicit(&ds_guide_ps, is_ps, memory_order_relaxed);
     ds_light_dirty = ds_light_set;
+    ds_say(0, 0);       // that was about the one before
     ds_motors_dirty = YES;
     ds_seq++;
     os_unfair_lock_unlock(&ds_lock);
@@ -822,6 +1009,7 @@ static void ds_listed(NSArray<GCController *> *list)
         if (p == ds_current) ds_detach("the system no longer lists it", NO);
     }
     ds_choose(now);
+    ds_name();
 }
 
 static void ds_ask_list(void)
@@ -870,7 +1058,7 @@ static BOOL ds_follow(uint64_t now)
     for (WinMacDSPad *p in ds_pads) {
         GCExtendedGamepad *gp = p == ds_current ? nil : ds_profile(p->controller);
         if (!gp) continue;
-        wm_ds_reading r = ds_read(gp);
+        wm_ds_reading r = ds_read(p, gp);
         ds_note(p, &r, now);
         BOOL used = p->used_ms == now && now >= ds_current->used_ms + DS_SWITCH_MS;
         BOOL first = ds_unused(ds_current) && !p->left_ms && !p->stale && !ds_waits(p) && ds_is_dualsense(p->controller);
@@ -906,7 +1094,7 @@ static void ds_tick(void)
         for (WinMacDSPad *p in ds_pads) {
             GCExtendedGamepad *gp = ds_waits(p) ? ds_profile(p->controller) : nil;
             if (!gp) continue;
-            wm_ds_reading r = ds_read(gp);
+            wm_ds_reading r = ds_read(p, gp);
             ds_note(p, &r, now);
         }
         ds_choose(now);     // one that can be read, or is used, only now
@@ -917,10 +1105,20 @@ static void ds_tick(void)
     GCExtendedGamepad *gp = ds_profile(ds_current->controller);
     wm_ds_reading r = {0};
     if (gp) {
-        r = ds_read(gp);
+        r = ds_read(ds_current, gp);
         ds_note(ds_current, &r, now);
     }
     if (ds_pads.count > 1 && ds_follow(now)) return;
+
+    // macOS takes a picture of the screen with Share. Not while it does something here.
+    const int more = atomic_load_explicit(&ds_more, memory_order_relaxed);
+    if (gp && ds_current->more != more) {
+        ds_current->more = more;
+        GCControllerButtonInput *share = ds_current->extras[0];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            ds_try(^{ share.preferredSystemGestureState = more ? GCSystemGestureStateDisabled : GCSystemGestureStateEnabled; });
+        });
+    }
 
     BOOL active = atomic_load_explicit(&ds_app_active, memory_order_acquire) != 0;
     if (!active || ds_current->stale || ds_unused(ds_current)) memset(&r, 0, sizeof r);
@@ -936,6 +1134,7 @@ static void ds_tick(void)
 
     os_unfair_lock_lock(&ds_lock);
     ds_latest = r;
+    if (now > ds_said_ms + DS_SAID_MS) ds_say(0, 0);
     ds_seq++;
     os_unfair_lock_unlock(&ds_lock);
     ds_outputs_ask(ds_outputs, now);
@@ -994,6 +1193,7 @@ static BOOL ds_ensure_init(void)
             (void)note;
             os_unfair_lock_lock(&ds_lock);
             ds_wishes.low = ds_wishes.high = ds_wishes.lt = ds_wishes.rt = 0.0f;
+            ds_say(0, 0);
             ds_motors_dirty = YES;
             os_unfair_lock_unlock(&ds_lock);
         }];
@@ -1053,6 +1253,15 @@ static void ds_read_now(void)
     dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_MSEC));
 }
 
+// Whether a controller is read here. For the mouse and keys that Steam makes of the same one (metal-bridge.sh).
+int wm_pad_read(void)
+{
+    os_unfair_lock_lock(&ds_lock);
+    const BOOL there = ds_connected != 0;
+    os_unfair_lock_unlock(&ds_lock);
+    return there;
+}
+
 NTSTATUS wm_dualsense_call(void *p)
 {
     wm_dualsense_args *a = (wm_dualsense_args *)p;
@@ -1076,6 +1285,7 @@ NTSTATUS wm_dualsense_call(void *p)
     case DS_OP_POLL:
         if (a->flags & DS_POLL_ANY) atomic_store_explicit(&ds_any_ms, ds_clock_ms(), memory_order_relaxed);
         if (a->flags & DS_POLL_EVERY) atomic_store_explicit(&ds_every, 1, memory_order_relaxed);
+        atomic_store_explicit(&ds_more, (a->flags & DS_POLL_MORE) != 0, memory_order_relaxed);
         if (a->flags & DS_POLL_NOW) ds_read_now();
         os_unfair_lock_lock(&ds_lock);
         a->connected     = ds_connected;
@@ -1087,6 +1297,7 @@ NTSTATUS wm_dualsense_call(void *p)
         a->right_x       = ds_latest.rx;
         a->right_y       = ds_latest.ry;
         a->seq           = ds_seq;
+        a->flags         = (a->flags & 0xFFu) | ds_kind << 8;
         os_unfair_lock_unlock(&ds_lock);
         a->ok = 1;
         return 0;
@@ -1117,6 +1328,15 @@ NTSTATUS wm_dualsense_call(void *p)
             ds_wishes.resist_rt = ds_clamp01(a->motor_rt);
             ds_motors_dirty = YES;
         }
+        a->connected = ds_connected;
+        os_unfair_lock_unlock(&ds_lock);
+        a->ok = 1;
+        return 0;
+
+    case DS_OP_TRIGGERS:
+        os_unfair_lock_lock(&ds_lock);
+        ds_say(ds_word(a->connected), ds_word(a->buttons));
+        ds_said_ms = ds_clock_ms();
         a->connected = ds_connected;
         os_unfair_lock_unlock(&ds_lock);
         a->ok = 1;

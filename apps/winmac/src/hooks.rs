@@ -5,11 +5,14 @@
 //! `winmac_game::hooks`. For the Series X profile's temporal upscaler
 //! (`WINMAC_SERIES_X_TEMPORAL`): the profile's `[series_x_temporal]` alone
 //! (`crate::tables::series_x_temporal`). For first person
-//! (`winmac_hle::first_person`): the profile's `[first_person]` alone. The
-//! detours are the loader's.
+//! (`winmac_hle::first_person`): the profile's `[first_person]` alone. For
+//! whether the title's map is open (`winmac_hle::seat`): the profile's
+//! `[seat]` alone. The detours are the loader's.
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use winmac_loader::resolution::{shape_lost, shape_placed};
+use winmac_loader::shape::{self, Picture, Size};
 
 /// `xmem_alloc_wc_256_or_break` and `xmem_free_bvh` as they were.
 static BVH_ALLOC: AtomicUsize = AtomicUsize::new(0);
@@ -265,6 +268,8 @@ enum RenderScale {
 }
 
 static RENDER_SCALE: OnceLock<RenderScale> = OnceLock::new();
+/// Whether the title renders at a size picked by hand or for its temporal upscaler ([`render_size_set`]).
+static RENDER_SET: AtomicBool = AtomicBool::new(false);
 static TITLE_SCALER: AtomicUsize = AtomicUsize::new(0);
 static SCALER_FEATURES: AtomicUsize = AtomicUsize::new(0);
 static TEMPORAL: OnceLock<crate::tables::Temporal> = OnceLock::new();
@@ -335,6 +340,7 @@ extern "system" fn scaled_size(context: usize, width: *mut i32, height: *mut i32
         return result;
     }
     let Some(&scale) = RENDER_SCALE.get() else { return result };
+    let scale = shape_lost().map_or(scale, |(output, render)| behind(output, render));
     let (w, h) = render_dimensions(scale, x, y);
     // SAFETY: the verified function writes these two output dimensions and returns the height.
     unsafe {
@@ -362,6 +368,22 @@ fn series_x_temporal_scale(output: &str, mode: &str, trial_1440: bool) -> Option
 const RENDER_SIZES: [(i32, i32); 8] =
     [(960, 544), (992, 560), (1120, 624), (1280, 720), (1472, 828), (1664, 936), (1920, 1080), (2560, 1440)];
 const RENDER_OUTPUTS: [(i32, i32); 3] = [(1920, 1080), (2560, 1440), (3840, 2160)];
+// The other shapes of the picture have a size for each of these but the last (`winmac_loader::shape`), so its table has them too.
+const _: () = {
+    let mut i = 0;
+    while i < RENDER_SIZES.len() {
+        let ((w, h), (own_w, own_h)) = (RENDER_SIZES[i], shape::OWN.renders[i]);
+        assert!(w as u32 == own_w && h as u32 == own_h);
+        i += 1;
+    }
+    let mut i = 0;
+    while i < RENDER_OUTPUTS.len() {
+        let ((w, h), (own_w, own_h)) = (RENDER_OUTPUTS[i], shape::OWN.outputs[i].size);
+        assert!(w as u32 == own_w && h as u32 == own_h);
+        i += 1;
+    }
+    assert!(RENDER_SIZES.len() == shape::OWN.renders.len() && RENDER_OUTPUTS.len() == shape::OWN.outputs.len());
+};
 
 /// What the title renders at by itself for a 1080p output, as a Series S and as a Series X.
 const OWN_SIZE: (i32, i32) = (1280, 720);
@@ -377,6 +399,40 @@ fn render_at(output: &str, asked: &str) -> Option<RenderScale> {
     let (output, render) = (named(&RENDER_OUTPUTS, output)?, named(&RENDER_SIZES, asked)?);
     let fits = output.0 < 3 * render.0 && output.1 < 3 * render.1;
     (render.0 <= output.0 && fits).then_some(RenderScale::At { output, render })
+}
+
+/// [`render_at`], or the `picture` of another shape than 16:9 that the loader has placed (`WINMAC_PICTURE_ASPECT`), which has
+/// taken its sizes from the same two switches.
+fn render_in(picture: Option<Picture>, output: &str, asked: &str) -> Option<RenderScale> {
+    picture.map_or_else(|| render_at(output, asked), |picture| Some(behind(picture.output.size, picture.render)))
+}
+
+fn behind(output: Size, render: Size) -> RenderScale {
+    let signed = |(w, h): Size| (w as i32, h as i32);
+    RenderScale::At { output: signed(output), render: signed(render) }
+}
+
+/// Whether [`render_mode`] is going to set the size the title renders at, and why not. A picture in another shape than 16:9
+/// goes only then: at its own two thirds of some of those outputs the title would leave its tiles, or come to a multiple of
+/// 64 high (`winmac_loader::shape`).
+pub fn sets_render_size(base: usize, hash: &str, series_s: bool) -> Result<(), String> {
+    if hash != RENDER_BUILD {
+        return Err("this version of the title is not known".into());
+    }
+    if !winmac_hle::modules::fidelityfx::metal_temporal_selected() {
+        return Err("it goes with FSR 4 and MetalFX temporal alone (WINMAC_FIDELITYFX_METALFX=temporal)".into());
+    }
+    let size = ("render size", &FFX_SIZE, scaled_size as *const () as usize, &RENDER_SIZE);
+    let known = if series_s {
+        group_matches(base, &[size])
+    } else {
+        if std::env::var("WINMAC_SERIES_X_TEMPORAL").as_deref() != Ok("1") {
+            return Err("as a Series X it needs WINMAC_SERIES_X_TEMPORAL=1".into());
+        }
+        let t = crate::tables::series_x_temporal(None).unwrap_or_else(|| Err("no [series_x_temporal] in a title profile".into()))?;
+        group_matches(base, &[size, ("temporal provider", &t.choose, choose_temporal as *const () as usize, &TITLE_SCALER)])
+    };
+    if known { Ok(()) } else { Err("the title's code is not the one that is known".into()) }
 }
 
 /// For the log. HybridMac's window looks for these words in the program: one without them takes no size below the title's own.
@@ -396,10 +452,16 @@ fn larger(scale: Option<RenderScale>) -> bool {
     matches!(scale, Some(RenderScale::At { render, .. }) if render > OWN_SIZE)
 }
 
+/// Whether [`render_mode`] has set the size, with every detour in its place. [`sets_render_size`] cannot tell that before: there
+/// may be no room for one near the title's code.
+pub fn render_size_set() -> bool {
+    RENDER_SET.load(Ordering::Relaxed)
+}
+
 pub fn render_mode(base: usize, hash: &str) {
     let switch = |name: &str| std::env::var(name).unwrap_or_default();
     let (output, asked) = (switch("WINMAC_OUTPUT"), switch("WINMAC_RENDER_AT"));
-    let picked = render_at(&output, &asked);
+    let picked = render_in(shape_placed(), &output, &asked);
     if picked.is_none() && !asked.trim().is_empty() {
         tracing::warn!("WINMAC_RENDER_AT={asked}: not a size for an output of {output}, left out");
     }
@@ -427,6 +489,7 @@ pub fn render_mode(base: usize, hash: &str) {
         }
         let group = [("render size", &FFX_SIZE, scaled_size as *const () as usize, &RENDER_SIZE)];
         if group_matches(base, &group) && RENDER_SCALE.set(scale).is_ok() && place_group(base, &group) {
+            RENDER_SET.store(true, Ordering::Relaxed);
             let output = output.trim();
             tracing::info!("WINMAC_RENDER_AT={asked}: requested the {asked} to {output} FidelityFX path as a Series S");
             tell_smaller(scale);
@@ -624,6 +687,77 @@ fn the_choice_of_camera_keeps_its_arguments() {
     }
 }
 
+/// The title's function that runs in every frame while its map is open, as it was, and whether it ran since somebody asked.
+#[cfg_attr(target_arch = "arm64ec", unsafe(export_name = "winmac_x64_MAP_FRAME"))]
+static MAP_FRAME: AtomicUsize = AtomicUsize::new(0);
+#[cfg_attr(target_arch = "arm64ec", unsafe(export_name = "winmac_x64_MAP_OPEN"))]
+static MAP_OPEN: AtomicBool = AtomicBool::new(false);
+
+/// In front of that function: takes a note, and changes nothing the title could see, no register and no flag.
+#[cfg(target_arch = "x86_64")]
+#[unsafe(naked)]
+extern "system" fn map_frame() {
+    core::arch::naked_asm!(
+        "mov byte ptr [rip + {open}], 1",
+        "jmp qword ptr [rip + {title}]",
+        open = sym MAP_OPEN,
+        title = sym MAP_FRAME,
+    )
+}
+
+#[cfg(target_arch = "arm64ec")]
+unsafe extern "system" {
+    #[link_name = "winmac_x64_map_frame"]
+    fn map_frame();
+}
+
+/// Whether the player sits at the wheel (`winmac_hle::seat`), so that the driving keys go on and off by themselves. The
+/// places are the title profile's (`[seat]`): without them, or with `WINMAC_SEAT=0`, G is the only switch. Call before the
+/// title runs.
+pub fn seat(base: usize, info: &winmac_pe::ImageInfo) {
+    const BY_HAND: &str = "driving keys   G switches them";
+    if std::env::var("WINMAC_SEAT").is_ok_and(|v| matches!(v.trim(), "0" | "off" | "false")) {
+        return println!("{BY_HAND} (WINMAC_SEAT)");
+    }
+    let s = match crate::tables::seat(None) {
+        Some(Ok(s)) => s,
+        Some(Err(why)) => return println!("{BY_HAND}: {why}"),
+        None => return println!("{BY_HAND}: no [seat] in a title profile"),
+    };
+    if !winmac_hle::seat::in_the_title(&s, &info.sections) {
+        return println!("{BY_HAND}: the profile's places are not in the title");
+    }
+    let entry: &'static [u8] = Box::leak(s.map.bytes.clone().into_boxed_slice());
+    let map = winmac_game::hooks::Function { rva: s.map.rva as usize, entry, rip_relative: &[] };
+    let group = [("the title's map", &map, map_frame as *const () as usize, &MAP_FRAME)];
+    if !group_matches(base, &group) {
+        return println!("{BY_HAND}: the title's code is not the one the profile names");
+    }
+    if !place_group(base, &group) {
+        return println!("{BY_HAND}: the title's map cannot be watched");
+    }
+    // SAFETY: the table and its places were just checked, and the image stays mapped for the run.
+    if unsafe { winmac_hle::seat::placed(base, s, &MAP_OPEN) } {
+        println!("driving keys   by themselves at the wheel (G switches by hand)");
+    }
+}
+
+/// The detour takes its note, and the function behind it finds every argument. A made-up title: six arguments, two of
+/// them on the stack and one a float.
+#[test]
+fn the_map_keeps_its_arguments() {
+    extern "system" fn frame(a: u64, b: f64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+        assert_eq!((a, b, c, d, e, f), (1, 2.5, 3, 4, 5, 6));
+        7
+    }
+    MAP_FRAME.store(frame as *const () as usize, Ordering::Release);
+    // SAFETY: the detour has the signature of the function behind it.
+    let call: extern "system" fn(u64, f64, u64, u64, u64, u64) -> u64 = unsafe { std::mem::transmute(map_frame as *const ()) };
+    assert!(!MAP_OPEN.load(Ordering::Acquire));
+    assert_eq!(call(1, 2.5, 3, 4, 5, 6), 7);
+    assert!(MAP_OPEN.swap(false, Ordering::AcqRel));
+}
+
 const FFX_SIZE: winmac_game::hooks::Function = winmac_game::hooks::Function {
     rva: 0x28E_F680,
     entry: &[0x41, 0x56, 0x56, 0x57, 0x53],
@@ -651,6 +785,7 @@ fn match_series_x(base: usize, scale: RenderScale) {
     }
     SCALER_FEATURES.store(base + t.features, Ordering::Release);
     if place_group(base, &group) {
+        RENDER_SET.store(true, Ordering::Relaxed);
         if matches!(scale, RenderScale::SeriesX1440Balanced) {
             tracing::info!("WINMAC_TEST_SERIES_X_1440=1: requested the 1472x828 to 2560x1440 FidelityFX path");
         } else if let RenderScale::At { output: (ow, oh), render: (w, h) } = scale {
@@ -740,6 +875,40 @@ fn a_render_size_by_hand_is_one_of_a_fixed_list() {
     assert_eq!(behind(2160), [828, 936, 1080, 1440]);
     for (output, asked) in [("1920x1080", ""), ("1920x1080", "1024x576"), ("1920x1080", "1280X720"), ("1280x720", "1280x720"), ("", "1280x720"), ("3840x2160", "3840x2160")] {
         assert!(render_at(output, asked).is_none(), "{asked} behind {output}");
+    }
+}
+
+#[test]
+fn a_picture_in_another_shape_has_its_own_render_size_and_changes_no_other() {
+    assert!(shape_placed().is_none() && shape_lost().is_none());
+    let text = |(w, h): (i32, i32)| format!("{w}x{h}");
+    let sizes = |scale: Option<RenderScale>| match scale {
+        Some(RenderScale::At { output, render }) => Some((output, render)),
+        _ => None,
+    };
+    // In 16:9 what goes is what went, and nothing goes with a size of another shape.
+    for render in RENDER_SIZES.map(text).iter().map(String::as_str).chain(["", "1280x800", "960x600", "1712x720"]) {
+        for output in RENDER_OUTPUTS.map(text) {
+            assert_eq!(sizes(render_in(None, &output, render)), sizes(render_at(&output, render)), "{render} behind {output}");
+        }
+        for output in shape::SHAPES.iter().flat_map(|shape| shape.outputs).map(|out| out.size) {
+            assert!(render_in(None, &format!("{}x{}", output.0, output.1), render).is_none(), "{render} behind {output:?}");
+        }
+    }
+    for shape in &shape::SHAPES {
+        for output in shape.outputs {
+            for &render in shape.renders.iter().filter(|&&render| shape::goes(output.size, render)) {
+                let scale = render_in(Some(Picture { shape, output, render }), "nothing", "nothing").unwrap();
+                let ((ow, oh), (w, h)) = (output.size, render);
+                let ((ow, oh), (w, h)) = ((ow as i32, oh as i32), (w as i32, h as i32));
+                assert_eq!(render_dimensions(scale, ow, oh), (w, h));
+                assert!(takes(scale, (ow, oh), (ow * 2 / 3, oh * 2 / 3), (w, h)));
+                for (x, y) in RENDER_OUTPUTS.into_iter().chain([(1280, 720), (3840, 2400)]) {
+                    assert_eq!(render_dimensions(scale, x, y), (x, y));
+                    assert!(!takes(scale, (x, y), (x * 2 / 3, y * 2 / 3), (x, y)));
+                }
+            }
+        }
     }
 }
 

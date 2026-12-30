@@ -12,11 +12,47 @@ STROM = re.compile(rb'winmac_ton strom=(\d+) (angelegt: ([1-9]\d*) Hz.*? Takt (\
 STAND = re.compile(rb'winmac_ton zeit=(\d\d):(\d\d):(\d\d\.\d+) strom=(\d+) sek=(\d+\.\d+) .*?luecken=(\d+) leer_ms=(\d+\.\d+) .*?holen=(\d+) .*?zu_voll=(\d+) .*?wechsel=(\d+) .*?geraet=(\d+) \| gesamt sek=(\d+)(.*)')
 PAUSE = re.compile(rb'sound and picture: (the pause ends after|no voice for) (\d+\.\d+) s\b.*?(in a loading screen|the voices came back \d+\.\d+ s (?:before|after) the picture|the (?:voices are|picture is) back, [a-z ]+|$)', re.M)
 DANACH = re.compile(rb' (\d+\.\d+) s after it: picture ([+-]\d+\.\d+) s, sound ([+-]\d+\.\d+) s')
+# Je volle Minute in der Welt, ohne Pause und ohne Ladebild (sound_picture.rs): so viele Sekunden vergingen, und so weit ging die Uhr des Spiels
+MINUTE = re.compile(rb"sound and picture: (\d+\.\d+) s: .*?, the picture's clock (\d+\.\d+) s; .*, a minute of the world\s*$")
+UHR_AB_S = 120         # mit weniger sagt ein einziges Nachladen zu viel
+SCHLIEF_S = 90         # so lang ist keine Minute (453 davon: hoechstens 60,05 s): Der Mac schlief dabei, und die Uhr von Wine ging weiter (mach_continuous_time), die des Spiels nicht
 TAG, GLEICH, SO_LANGE = 86400e3, 3000, 10      # ms, ms, s: So kurz nach einem Halt des Geraets schliesst das Spiel deswegen, und so lange nach einer Pause wird verglichen
 ZEILEN, MERKEN = 40, 200
 KOPF = 'Sound output and pauses (UTC, as in game.log)'
 WARUM = dict(game='on its own', device='the Mac had just changed its sound device', stuck='the sound device had stopped taking sound')
 AUSEINANDER = .1     # s: Darunter hoert es niemand
+
+LUECKE_MS, BLOCK_MS = 16, 256/48       # ein Block des Mischers sind 256 Bilder bei 48 kHz, eine Luecke nennt audio_watch.rs ab drei davon
+GERUNDET = 2
+
+
+class Mischer:
+    """Wie der Mischer des Spiels vorankam, aus den Zeilen "audio watch" (audio_watch.rs), alle 5 s eine. Bis 2026-12-29 stand im Log, wie viele Bloecke fehlten, zusammengezaehlt
+    aus allen Zeilen. In 5 s passen 937,5 Bloecke, und er macht zwei auf einmal: Darum fehlen in jeder zweiten Zeile ein oder zwei, die in der naechsten da sind. Nach 80 Minuten
+    waren das 401 Bloecke, also 2,1 s, wo nichts fehlte. Jetzt zaehlen die Luecken, und Bloecke nur aus Zeilen, in denen mehr fehlen als das."""
+
+    def __init__(self):
+        self.zeilen, self.oft, self.laengste, self.bloecke = 0, 0, 0., 0
+
+    def zeile(self, fehlen, laengste, oft):
+        self.zeilen, self.oft, self.laengste = self.zeilen+1, self.oft+oft, max(self.laengste, laengste)
+        self.bloecke += fehlen*(fehlen > GERUNDET)
+
+    def ergebnis(self):
+        """{} ohne eine solche Zeile, denn dann weiss es niemand. `missing` braucht hier niemand, aber jede Fassung bis 2026-12-29: Ohne das Feld liesse sich dieses Log nach
+        dem Zurueckgehen dort weder mit einer Notiz versehen noch melden"""
+        return dict(gaps=self.oft, gaps_over_ms=LUECKE_MS, longest_gap_ms=self.laengste, missing_ms=round(self.bloecke*BLOCK_MS), missing=self.bloecke) if self.zeilen else {}
+
+
+def mischer_text(x):
+    """'' ohne eine solche Zeile. Ein Log von frueher sagt nur, wie lang die laengste Luecke war: Seine Summe stimmt nicht"""
+    if not x or not x['longest_gap_ms']:
+        return ''
+    if 'gaps' not in x:
+        return 'the longest gap %.1f ms' % x['longest_gap_ms']
+    return '%s over %d ms, the longest %.1f ms%s' % (
+        '%d gap%s' % (x['gaps'], 's'*(x['gaps'] != 1)) if x['gaps'] else 'no gap', x['gaps_over_ms'], x['longest_gap_ms'],
+        '. The game fell behind with its sound, %.1f s of it is missing' % (x['missing_ms']/1e3) if x['missing_ms'] >= 100 else '')
 
 
 class Tonausgabe:
@@ -24,6 +60,7 @@ class Tonausgabe:
 
     def __init__(self):
         self.was, self.strom, self.wechsel, self.leer = [], {}, 0, []
+        self.echt = self.spiel = 0.
 
     def dazu(self, at, what, **mehr):
         self.was.append(dict(at=max(at, self.was[-1]['at']) if self.was else at, what=what, **mehr))      # die Uhrzeit der Zeile davor kann aelter sein als das Ereignis davor
@@ -49,6 +86,11 @@ class Tonausgabe:
                     self.strom[nr]['halt'] = halt
             else:
                 self.dazu(jetzt, 'parked' if m[2] == b'geparkt' else 'used')
+            return
+        m = MINUTE.search(z)
+        if m:
+            if float(m[1]) < SCHLIEF_S:
+                self.echt, self.spiel = self.echt+float(m[1]), self.spiel+float(m[2])
             return
         m = PAUSE.search(z)
         if m:
@@ -80,6 +122,11 @@ class Tonausgabe:
             del self.strom[nr]
         elif neu:
             self.dazu(um, 'device', s=round(s))
+
+    def tempo(self):
+        """Wie schnell die Uhr des Spiels ging, verglichen mit der echten: {} = nicht lange genug gezaehlt. Mit jedem echten Bild geht sie hoechstens so weit, wie
+        WINMAC_TIME_STEP_MAX sagt (0,1 s, im Spiel selbst 1/15): Unter 10 Bildern je Sekunde laeuft also alles wie in Zeitlupe, vorher schon unter 15"""
+        return dict(real_s=round(self.echt), game_s=round(self.spiel), pct=round(100*self.spiel/self.echt, 1)) if self.echt >= UHR_AB_S else {}
 
     def ergebnis(self):
         """{} ohne solche Zeilen, sonst {events: was geschah, empty: wie oft der Ausgabe der Ton ausging, wie lange in ms und wie oft fuer einen Block kein Platz war, None = nicht gezaehlt}"""

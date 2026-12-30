@@ -5,9 +5,9 @@
   - eine Fehlerzeile der Karte im Protokoll,
   - 10 s lang kein fertiger Auftrag bei voller Karte (haengt.py),
   - ein Bericht von macOS über einen Fehler der Karte (gpuEvent-*).
-Dann wird das Spiel beendet, und bis zum nächsten Mac-Start startet hier nichts mehr. War "M3/M4 Experimental Shader Speedup" an, ist es
-danach aus, wenn das Spiel damit nicht einmal zehn Minuten lief oder der Mac neu starten muss (zurueck). Kommt nur kein Bild (Laden,
-Fenster verdeckt) oder ist die Lage unklar, sagt die Wache höchstens Bescheid und beendet nichts.
+Dann wird das Spiel beendet, und bis zum nächsten Mac-Start startet hier nichts mehr. War "M3/M4 Experimental Shader Speedup" oder
+"Experimental faster MetalFX" an, ist es danach aus, wenn das Spiel damit nicht einmal zehn Minuten lief oder der Mac neu starten muss
+(zurueck). Kommt nur kein Bild (Laden, Fenster verdeckt) oder ist die Lage unklar, sagt die Wache höchstens Bescheid und beendet nichts.
 Kann die Brücke selbst urteilen (WINMAC_M4_WEITER, sie sagt es am Anfang im Protokoll), ist ein Fehler allein noch kein Hänger:
 Sie sieht nach, ob die Karte danach weiterarbeitet, und sagt es oder beendet das Spiel. Neu starten muss man den Mac dann nur, wenn
 die Karte danach nicht frei wird oder vom Spiel etwas übrig bleibt (nachher.py)."""
@@ -25,7 +25,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import haengt, spiel, umgebung
+from . import haengt, mitte, optionen as o, spiel, umgebung
 
 BERICHTE = Path('/Library/Logs/DiagnosticReports')      # hier legt macOS seine Berichte über Fehler der Grafikkarte ab
 SYSENV = dict(PATH='/usr/bin:/bin:/usr/sbin:/sbin', LC_ALL='C')
@@ -49,12 +49,12 @@ GELADEN = 1500
 # Raytracing, von M1 bis M6: Von 700.000 Bildern aus 26 Logs lagen 28 dazwischen (28.12.2026).
 WELT = 7
 OHNE_BILD = 20      # gesunde Pausen dauern bis 15,4 s
-FRUEH = 600         # s nach dem Start, mit dem Laden: Hängt die Karte schon so bald, kommt man mit "M3/M4 Experimental Shader Speedup" nicht zum Spielen
+FRUEH = 600         # s nach dem Start, mit dem Laden: Hängt die Karte schon so bald, kommt man mit dem, was dann an ist (experimente), nicht zum Spielen
 FUER_APP = False    # die App bekommt jede Meldung als JSON-Zeile
 
 
 def sagen(text, art='text', **mehr):
-    """Eine Meldung für den Menschen. art: text, step, note, running, hang, end, log, error."""
+    """Eine Meldung für den Menschen. art: text, step, note, running, hang, end, log, photos, error."""
     try:
         if FUER_APP:
             print(json.dumps(dict(mehr, art=art, text=text.strip()), ensure_ascii=False), flush=True)
@@ -122,27 +122,41 @@ def merken(orte, lauf, grund, allen=True):
             pass
 
 
-def zurueck(orte, run):
-    """Lief das Spiel hier mit "M3/M4 Experimental Shader Speedup"? Dann wird es ausgeschaltet, und zurück kommt der Satz dazu, zum Anhängen. '' = nein.
-    Einmal je Lauf: Wer es danach wieder einschaltet, will es so. Gefragt wird nur nach einem Hänger bald nach dem Start (FRUEH), nach einem, der einen Neustart des Macs
-    braucht, und wenn der ganze Mac ausging. Ein Aussetzer, den das Spiel übersteht, und ein Hänger nach längerem Spiel ändern nichts: Auf einem M4 Max gab es beides
-    genauso oft ohne die Option."""
-    erledigt = run/'m5_aus'
+def experimente(run):
+    """Welche der Optionen, die erst wenige Macs kennen (optionen.EXPERIMENTE), in diesem Lauf an waren und etwas taten, nach dem, was das Spiel bekam: {Option: Titel}.
+    Die 0 nennt umgebung.py nur mit der ersten. Die 1 der zweiten hat jeder ab dem M3 von selbst, und mit FSR 4 rechnet MetalFX nicht. Die dritte steht nur da, wenn sie an ist und AMD Redstone gewaehlt."""
     try:
-        if erledigt.exists() or json.loads((run/'env.json').read_text(encoding='utf-8')).get('WINMAC_METAL_BOUNDS') != '0':     # nur damit nennt umgebung.py die 0
-            return ''
+        e = json.loads((run/'env.json').read_text(encoding='utf-8'))
+        an = dict(m5_shaders=e.get('WINMAC_METAL_BOUNDS') == '0',
+                  metalfx_direct=e.get('WINMAC_METALFX_DIRECT') == '1' and e.get('WINMAC_FSR4') == '0' and int(e.get('WINMAC_METAL_GPU_FAMILY') or 0) in o.NUR_AUF['metalfx_direct'],
+                  redstone_neural=e.get('WINMAC_REDSTONE_NEURAL') == '1')
     except (OSError, ValueError, AttributeError):
+        return {}
+    return {n: o.NACH_ID[n].titel for n in o.EXPERIMENTE if an[n]}
+
+
+def zurueck(orte, run):
+    """Lief das Spiel hier mit "M3/M4 Experimental Shader Speedup", "Experimental faster MetalFX" oder AMDs Netzen auf der Neural Engine? Dann wird es ausgeschaltet, und zurück kommt der Satz dazu, zum
+    Anhängen. '' = nein. Einmal je Lauf: Wer es danach wieder einschaltet, will es so. Gefragt wird nur nach einem Hänger bald nach dem Start (FRUEH), nach einem, der einen
+    Neustart des Macs braucht, und wenn der ganze Mac ausging. Ein Aussetzer, den das Spiel übersteht, und ein Hänger nach längerem Spiel ändern nichts: Auf einem M4 Max
+    gab es beides genauso oft ohne die erste, und die zweite schaltet die Brücke schon nach dem ersten Aussetzer damit selbst ab."""
+    erledigt, an = run/'m5_aus', experimente(run)
+    if erledigt.exists() or not an:
         return ''
-    datei, satz = orte.ordner/'auswahl.json', ' "M3/M4 Experimental Shader Speedup" was on. '
+    datei, satz, eine = orte.ordner/'auswahl.json', ' %s ' % ' and '.join('"%s"' % t for t in an.values()), len(an) == 1
+    satz += 'was on. ' if eine else 'were on. '
     try:
-        ablegen(datei, dict(json.loads(datei.read_text(encoding='utf-8')), m5_shaders='off'))
+        ablegen(datei, dict(json.loads(datei.read_text(encoding='utf-8')), **dict.fromkeys(an, 'off')))
+        versuch = orte.ordner/'trial'       # "trial neural" (umgebung.py) macht dasselbe und stuende sonst beim naechsten Start wieder an
+        if 'redstone_neural' in an and versuch.is_file() and versuch.read_text(encoding='utf-8').split()[:1] == ['neural']:
+            versuch.unlink()
         erledigt.touch()
     except (OSError, ValueError, TypeError):
-        return satz+'Please turn it off.'
-    return satz+'It is off again now.'
+        return satz+'Please turn %s off.' % ('it' if eine else 'them')
+    return satz+('It is off again now.' if eine else 'They are off again now.')
 
 
-def sichern(run, namen=('Spiel.log', 'Wache.txt', 'Monitor.log', 'ram.tsv', 'Ende.json')):
+def sichern(run, namen=('Spiel.log', mitte.NAME, 'Wache.txt', 'Monitor.log', 'ram.tsv', 'Ende.json')):
     """Protokoll wirklich auf die Platte schreiben, falls der Mac hart ausgeschaltet werden muss."""
     for name in namen:
         try:
@@ -373,7 +387,7 @@ class Wache(threading.Thread):
             self.merk('the guard failed: %r' % err)
 
     def festhalten(self):
-        """Die Merkdatei, und bald nach dem Start auch "M3/M4 Experimental Shader Speedup" aus, einmal je Lauf. Ein Fehler dabei darf das Beenden nicht aufhalten."""
+        """Die Merkdatei, und bald nach dem Start auch aus, was erst wenige Macs kennen (zurueck), einmal je Lauf. Ein Fehler dabei darf das Beenden nicht aufhalten."""
         if self.gemerkt:
             return
         self.gemerkt = True
@@ -452,12 +466,15 @@ def ausgesetzt(end):
     n = end['wache']['weiter']
     danach = (', %sright before the game ended. The chip is free again, so you can start the game again right away.' % ('the last time ' if n > 1 else '')
               if end['wache'].get('zuletzt') else ', and the game went on by itself.')
-    return 'It dropped out %s in this session%s%s%s\n\nIf this happens often, please send us the session log. It helps to find the reason.' % (
+    return 'It dropped out %s in this session%s%s%s\n\nIf this happens often, please send me the session log. It helps to find the reason.' % (
         'once' if n == 1 else '%d times' % n, danach, '' if 'benchmark' in end else ' Your progress is saved.',
         ' Since then it ran without ray tracing. The next start brings it back.' if end['wache'].get('ohne_strahlen') else '')
 
 
 FEST = 'It may keep some memory, and it only goes away when you restart your Mac. You can do that whenever it suits you.'
+# So endet das Spiel, wenn es jemand von aussen darum bittet: "Quit" in der Aktivitaetsanzeige, ein Befehl im Terminal, das Abmelden. Kein Absturz, und der Titel einer Meldung sagte
+# "Game closed by itself" (Issue 92). -9 steht nicht hier: So nimmt macOS auch jemanden aus dem Speicher, wenn der ausgeht
+VON_AUSSEN = {-1: 'SIGHUP', -2: 'SIGINT', -15: 'SIGTERM'}
 
 
 def schlusswort(run, end):
@@ -479,6 +496,10 @@ def schlusswort(run, end):
                   'end', code=code or 1)
     elif end.get('haelt_fest'):
         sagen('\nThe game was closed, but macOS still holds on to its process, which does nothing any more. '+FEST, 'end', code=1)
+        if wache.get('weiter'):
+            sagen(ausgesetzt(end), 'dropout')
+    elif code in VON_AUSSEN and not end.get('abbruch'):
+        sagen('\nThe game was quit from outside HybridMac (%s), for example in Activity Monitor.' % VON_AUSSEN[code], 'end', code=0)
         if wache.get('weiter'):
             sagen(ausgesetzt(end), 'dropout')
     elif code not in (0, None) and not end.get('abbruch'):

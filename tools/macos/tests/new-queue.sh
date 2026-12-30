@@ -76,6 +76,9 @@ static id<MTL4CommandQueue> m4_queue;
 static id<MTLFence> m4_fence, m4_fence_comp, m4_fence_r[2], m4_ind_fence, m4_fence_as;
 static MTLStages m4_queue_dirty;
 static struct { int stufe; } va_stand;
+static struct { u64 cfg_flags; } mfx_temporal_k;
+static id mfx_temporal;                             // MetalFX's scaler: with this mark it works in the orders of the main queue, with fences of its own
+enum { MFX_DIRECT_KEY = 32 };
 static __weak id<MTLResidencySet> hw_ebene;
 static int detached, queues, bad;                   // how many queues there were; how many of the next ones are closed from the start
 static int detach_on(void) { return detached; }
@@ -99,6 +102,7 @@ OBJC
     cat "$root/tools/metal/bridge/handoff-gate.h"
     sed -n '/^\/\/ ---- begin haenger_waechter/,/^\/\/ ---- end haenger_waechter/p' "$root/tools/macos/metal-bridge.sh" |
         sed '/^\/\/ ---- begin auslastung/,/^\/\/ ---- end auslastung/d'
+    sed -n '/^static void mfx_queue_new(void)/p' "$root/tools/macos/metal-bridge.sh"
     cat "$root/tools/metal/bridge/new-queue.h"
     echo 'static int wk_stands(u64 now) { (void)now; return 0; }'
     cat <<'OBJC'
@@ -277,6 +281,10 @@ int main(void)
         for (detached = 0; detached < 2; detached++) {
             begin();
             fence = (NSObject *)m4_fence;
+            NSObject *const scaler = mfx_temporal = [NSObject new];
+            mfx_temporal_k.cfg_flags = 8 | (detached ? MFX_DIRECT_KEY : 0);
+            for (int i = 0; i < 3; i++) submit();
+            assert(mfx_temporal == scaler);
             main_queue().closed = 1;
             for (int i = 0; i < 40; i++) submit();
             rest();
@@ -284,6 +292,7 @@ int main(void)
             assert(nh_made == 1 && queues == 2 && main_queue().number == 2 && !main_queue().closed && main_queue().done >= 100 && !atomic_load(&hf_abgewiesen));
             assert((NSObject *)m4_fence != fence && m4_fence_comp && m4_fence_r[0] && m4_fence_r[1] && m4_ind_fence && m4_fence_as);
             assert([main_queue().sets containsObject:@"all of it"] == !detached);
+            assert(mfx_temporal == (detached ? nil : scaler));                   // a fence holds only within one queue: the scaler that went with the old one is not used again
             through();
             // The guard says that it goes on.
             struct hf_stand s = { .basis = 1 };
@@ -563,6 +572,7 @@ static id<MTL4CommandQueue> m4_queue;
 static id<MTLFence> m4_fence, m4_fence_comp, m4_fence_r[2], m4_ind_fence, m4_fence_as;
 static MTLStages m4_queue_dirty;
 static struct { int stufe; } va_stand;
+static void mfx_queue_new(void) { }                  // MetalFX has nothing to do with the second queue
 static __weak id<MTLResidencySet> hw_ebene;
 static int detach_on(void) { return 0; }
 static _Atomic int stands;                           // the chip does

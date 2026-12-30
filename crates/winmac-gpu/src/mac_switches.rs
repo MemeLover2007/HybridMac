@@ -2590,6 +2590,8 @@ fn m5_gather_opt_from(value: Option<&str>, bounds_off: bool) -> u8 {
                 6
             }
         }
+        // As 5 with the checks on: no loads made one across blocks (`./Start.command trial single-reads`).
+        Some("6") => 6,
         _ => 0,
     }
 }
@@ -2784,6 +2786,8 @@ mod m5_compiler_v2_tests {
         assert_eq!(m5_gather_opt_from(Some("5"), true), 5);
         assert_eq!(m5_gather_opt_from(Some("licm"), true), 5);
         assert_eq!(m5_gather_opt_from(Some("v5"), false), 6);
+        assert_eq!(m5_gather_opt_from(Some("6"), true), 6);
+        assert_eq!(m5_gather_opt_from(Some("6"), false), 6);
 
         assert!(!m5_codex_reopt_v2_from(None));
         assert!(!m5_codex_reopt_v2_from(Some("0")));

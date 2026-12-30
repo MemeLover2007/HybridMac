@@ -648,13 +648,14 @@ class Ablauf(unittest.TestCase):
                 self.assertEqual(self.stand()['bereit'], bereit, inhalt)
 
     def test_eigene_angaben_ohne_shader_zaehlen_nicht(self):
-        """Kommt in eine eigene titel.toml, was First Person und die Knopf-Symbole brauchen, gilt alles Vorbereitete weiter. Alles andere darin zaehlt wie immer"""
+        """Kommt in eine eigene titel.toml, was First Person, die Knopf-Symbole, der Sitz am Steuer und die Trigger brauchen, gilt alles Vorbereitete weiter. Alles andere darin zaehlt wie immer"""
         p = self.o/'a/titel.toml'
         p.parent.mkdir()
         (self.o/'schalter.json').write_text(json.dumps(dict(WINMAC_GPU='metal', WINMAC_TITLE_PROFILE=kern.fensterpfad(p))))
         eigen = '[functions.other]\nrva = 1\n\n[addresses]\nplace = 2\n%s\n[groups]\nlist = [\n  "a",\n]\n'
         dazu = ('\n[functions.choose_camera]\nrva = 3\nentry = [1]\n\n[functions.view_state]\nrva = 4\n\n[functions.assign_text]\nrva = 5\n\n'
-                '[first_person]\nnumber = 2\n\n[prompts]\nicons = { 4 = "a" }\n')
+                '[first_person]\nnumber = 2\n\n[prompts]\nicons = { 4 = "a" }\n\n[prompts_live]\nsearch = { rva = 7, bytes = [1] }\n\n[seat]\nplayer = 8\nriding = [{ part = 9 }, { part = 10 }]\n\n'
+                '[pad_effects]\nslot = 11\nkinds = { off = 0, push = 12 }\n')
         p.write_text(eigen % '')
         self.assertEqual(kern.angaben(p), kern.inhalt(p))              # ohne sie die Kennung von immer
         self.assertEqual(self.ruf('all')[0], 0)
@@ -945,6 +946,32 @@ class Ablauf(unittest.TestCase):
         for ohne in ([], ['maske', 'raute']):
             with werkstatt.mp.get_context('spawn').Pool(1, initializer=werkstatt.schritte_aus.start, initargs=(ohne, werkstatt.still)) as pool:
                 self.assertEqual(namen(pool.apply(kette.rezept_fuer, (rezept, beweise))), [n for n in namen(rezept) if n not in ohne])
+
+    def test_ein_versuch_liest_anders(self):
+        """"trial checks" und "trial single-reads" aendern auf einem M5 jeden Shader. Der Stand sagt, warum alle neu sein muessen, und nach dem Versuch gilt der Satz von vorher sofort
+        wieder. Im Speicher steht, wie er liest: Daran sieht der Starter, fuer welchen Versuch er ist. M1 bis M4 schreiben davon nichts"""
+        import kern
+        sonst = json.loads((WERK.parent/'starter/kern/grundschalter.json').read_text(encoding='utf-8'))['grund']
+        self.assertEqual({n: sonst[n] for n in werkstatt.LESEN}, werkstatt.LESEN)
+        p = self.o/'schalter.json'
+
+        def stand(**schalter):
+            p.write_text(json.dumps({**{n: w for n, w in json.loads(p.read_text()).items() if n != 'WINMAC_METAL_BOUNDS'}, **werkstatt.LESEN, **schalter}))
+            return self.stand()
+        gelesen = lambda: json.loads((self.speicher/'Warmcache/WERKSTATT.json').read_text())
+        m5 = kern.geraet()['familie'] >= 1010
+        stand()
+        self.assertEqual(self.ruf('all')[0], 0)
+        self.assertEqual(gelesen().get('lesen'), werkstatt.LESEN if m5 else None)
+        s = stand(WINMAC_METAL_BOUNDS='1')
+        self.assertEqual((s['bereit'], s['noetig'], 'trial' in s['text'], 'trial' in s['warum']), (False, True, m5, m5))
+        self.assertEqual((self.ruf('all')[0], self.stand()['bereit'], stand()['bereit']), (0, True, True))
+        if m5:
+            self.assertEqual([x.get('lesen') for x in (gelesen(), *gelesen()['auch'])], [dict(werkstatt.LESEN, WINMAC_METAL_BOUNDS='1'), werkstatt.LESEN])
+            daten = {n: x for n, x in gelesen().items() if n not in ('lesen', 'auch')}      # ein Speicher von vor diesem Update: Ein neues Programm ist kein Versuch
+            (self.speicher/'Warmcache/WERKSTATT.json').write_text(json.dumps(daten))
+            self.bau('k2')
+            self.assertIn('The program or the game changed.', self.stand()['text'])
 
     def test_zwei_saetze_und_neue_optimierer(self):
         """Beide Saetze passen weiter zum Spiel, bis einer neu gemacht ist. "improve" rechnet dann beide neu, gebaut wird nur der eine: Der andere fehlt wieder, und
@@ -1706,8 +1733,8 @@ class Ablauf(unittest.TestCase):
         self.um('1')
         self.assertEqual(self.pflicht(werkstatt.PFLICHT_M5_WEG+' It takes about '), (True, ''))
         self.assertTrue(self.stand()['warum'].endswith(' on this Mac.'))
-        self.bau('k2')
-        self.assertEqual(self.pflicht(' changed. Before you play, this Mac has to make its shaders again.'), (True, ''))
+        self.bau('k2')          # diesen Schalter stellt auf einem M5 nur "trial checks", darum heisst es dort so
+        self.assertEqual(self.pflicht(('You started or ended a trial ("./Start.command trial").' if self.g['familie'] >= 1010 else ' changed.')+' Before you play, this Mac has to make its shaders again.'), (True, ''))
 
     # ---- der Platz, den es dafuer braucht ---------------------------------------------------------------------------
     def braucht(self):
@@ -2172,14 +2199,44 @@ class Einzelnes(unittest.TestCase):
             self.assertEqual(verbessern.verbessere(b'alt', ('zeros', 'short', 'reciprocal'), ['0'])[0], None)
             self.assertGreaterEqual(len(gerufen), 2)
 
+    def test_abschnitte_ohne_shader(self):
+        """Kommt in eigenen Angaben zum Spiel ein Abschnitt dazu, der keinen Shader nennt, gelten die vorbereiteten weiter: Die Kennung ist die von vorher. Jeder andere zaehlt"""
+        with tempfile.TemporaryDirectory() as t:
+            p = Path(t)/'titel.toml'
+            def kennung(dazu=''):
+                p.write_text('[functions.other]\nrva = 1\n\n[groups]\nlist = [\n  "a",\n]\n'+dazu)
+                return kern.angaben(p)
+            for name in ('first_person', 'prompts', 'prompts_live', 'seat', 'functions.assign_text'):
+                self.assertEqual(kennung('\n[%s]\nx = { rva = 7, bytes = [1] }\n' % name), kennung(), name)
+                self.assertNotEqual(kennung('\n[%s_too]\nx = 1\n' % name), kennung(), name)
+        for name in ('WINMAC_PROMPTS_LIVE', 'WINMAC_PROMPTS_FOLLOW'):       # welche Knopfsymbole zu sehen sind, steht auch in keinem
+            self.assertTrue(kern.NUR_FAHRT.fullmatch(name), name)
+
     def test_nur_fahrtschalter_fallen_weg(self):
-        for n in ('WINMAC_LOG', 'WINMAC_OFFSCREEN', 'WINMAC_METAL_CACHE', 'WINMAC_SHADER_HINWEIS', 'WINMAC_M4_NOTBREMSE', 'WINMAC_M4_WEITER', 'WINMAC_M4_NEW_QUEUE', 'WINMAC_M4_NEW_QUEUE_TEST', 'WINMAC_M4_OLD_QUEUE_TEST', 'WINMAC_M4_ERHOLUNG', 'WINMAC_M4_ERHOLUNG_TEST',
-                  *('WINMAC_M4_'+n for n in ('MESH_PASSES', 'ROW_WAIT', 'COUNTS_CLEAR', 'ALTE_LUECKEN', 'MARKS_AFTER_ERROR', 'SLOW_PASSES', 'DUMP_DIR', 'MESH_OWN_COUNT', 'LODBIAS')), 'WINMAC_RT_FENCE_SPLIT', 'WINMAC_ANISOTROPY', 'WINMAC_SECOND_LODBIAS', 'WINMAC_METAL_WHOLE_PRIMITIVES', 'WINMAC_METAL_ATOMIC_LAYERS', 'WINMAC_METAL_VIEW_KINDS',
-                  'WINMAC_FSR4_ROOT', 'WINMAC_FSR4_WAYS', 'WINMAC_DXIL_PACK', 'WINMAC_PAD_SCRIPT', 'WINMAC_ONE_PAD', 'WINMAC_NATIVE_PADS', 'WINMAC_HYBRID_MENU', 'WINMAC_FIRST_PERSON', 'WINMAC_FIRST_PERSON_EXPLICIT', 'WINMAC_PROMPTS', 'WINMAC_PROMPTS_DUMP', 'WINMAC_METAL_ATOMIC_ROOM', 'WINMAC_HDR', 'WINMAC_HDR_WHITE', 'WINMAC_RENDER_AT', 'WINMAC_FRAME_HZ', 'WINMAC_FRAME_HZ_NOW', 'WINMAC_REDSTONE_FG', 'WINMAC_REDSTONE_ROOT',
-                  *('WINMAC_REDSTONE_'+n for n in ('MATH', 'CLEAN')), 'WINMAC_WIRE_MOTION', 'WINMAC_TRAP_RETURNS', 'WINMAC_SOUND_PICTURE', 'WINMAC_CLOUD_MOTION', 'WINMAC_CLOUD_MOTION_BEAT', *('WINMAC_METALFX_FG_'+n for n in ('DISPLAYS', 'SPACING', 'PACING', 'GUARD', 'MARKS', 'PRESERVE', 'MV_SCALE', 'EXPLICIT', 'CLEAN_EXPLICIT'))):
+        for n in ('WINMAC_LOG', 'WINMAC_PAD_SETTINGS', 'WINMAC_OFFSCREEN', 'WINMAC_METAL_CACHE', 'WINMAC_SHADER_HINWEIS', 'WINMAC_M4_NOTBREMSE', 'WINMAC_M4_WEITER', 'WINMAC_M4_NEW_QUEUE', 'WINMAC_M4_NEW_QUEUE_TEST', 'WINMAC_M4_OLD_QUEUE_TEST', 'WINMAC_M4_ERHOLUNG', 'WINMAC_M4_ERHOLUNG_TEST', 'WINMAC_M4_FSR4_BLAME',
+                  *('WINMAC_M4_'+n for n in ('MESH_PASSES', 'ROW_WAIT', 'COUNTS_CLEAR', 'GROUP_CHECK', 'ALTE_LUECKEN', 'MARKS_AFTER_ERROR', 'SLOW_PASSES', 'DUMP_DIR', 'MESH_OWN_COUNT', 'LODBIAS')), 'WINMAC_RT_FENCE_SPLIT', 'WINMAC_ANISOTROPY', 'WINMAC_SECOND_LODBIAS', 'WINMAC_METAL_WHOLE_PRIMITIVES', 'WINMAC_METAL_ATOMIC_LAYERS', 'WINMAC_METAL_VIEW_KINDS',
+                  'WINMAC_FSR4_ROOT', 'WINMAC_FSR4_WAYS', 'WINMAC_DXIL_PACK', 'WINMAC_PAD_SCRIPT', 'WINMAC_ONE_PAD', 'WINMAC_NATIVE_PADS', 'WINMAC_HYBRID_MENU', 'WINMAC_FIRST_PERSON', 'WINMAC_FIRST_PERSON_EXPLICIT', 'WINMAC_PROMPTS', 'WINMAC_PROMPTS_DUMP', 'WINMAC_METAL_ATOMIC_ROOM', 'WINMAC_HDR', 'WINMAC_HDR_WHITE', 'WINMAC_RENDER_AT', 'WINMAC_TRIAL_SHAPE', 'WINMAC_PICTURE_ASPECT', 'WINMAC_FRAME_HZ', 'WINMAC_FRAME_HZ_NOW', 'WINMAC_REDSTONE_FG', 'WINMAC_REDSTONE_ROOT',
+                  *('WINMAC_REDSTONE_'+n for n in ('MATH', 'CLEAN', 'NEURAL')), 'WINMAC_WIRE_MOTION', 'WINMAC_SEAT', 'WINMAC_DUALSENSE_TRIGGERS', 'WINMAC_TRIGGER_TRACE', 'WINMAC_MAP_MOUSE', 'WINMAC_MOUSE_CURVE', 'WINMAC_MOUSE_UPDOWN', 'WINMAC_MOUSE_AIM', 'WINMAC_PAD_ECHO', 'WINMAC_TRAP_RETURNS', 'WINMAC_METAL_TIGHT', 'WINMAC_METAL_TIGHT_GB', 'WINMAC_METAL_VIEW_AGE', 'WINMAC_SOUND_PICTURE', 'WINMAC_CLOUD_MOTION', 'WINMAC_CLOUD_MOTION_BEAT', 'WINMAC_METALFX_MOTION_SHARP', 'WINMAC_METALFX_MOTION_SHARP_BEAT', 'WINMAC_METALFX_DROPS', 'WINMAC_METALFX_DROPS_BEAT', 'WINMAC_METALFX_DIRECT', 'WINMAC_METALFX_DIRECT_BEAT', 'WINMAC_AMBIENT_OPEN', 'WINMAC_VIGNETTE', 'WINMAC_HEAT_HAZE', 'WINMAC_AIR_FULL_PICTURE', 'WINMAC_DISTANCE_BLUR', 'WINMAC_DEPTH_OF_FIELD', *('WINMAC_METALFX_FG_'+n for n in ('DISPLAYS', 'SPACING', 'PACING', 'GUARD', 'MARKS', 'PRESERVE', 'MV_SCALE', 'EXPLICIT', 'CLEAN_EXPLICIT'))):
             self.assertTrue(kern.NUR_FAHRT.fullmatch(n), n)
-        for n in ('WINMAC_SHADER_OPT', 'WINMAC_SHADER_REPLACE', 'WINMAC_SHADER_REPLACE_DIR', 'WINMAC_HALVES_WALK', 'WINMAC_TITLE_PROFILE', 'WINMAC_GPU', *kern.WIE_FRUEHER):      # die letzten zaehlen mit festen Werten
+        for n in ('WINMAC_SHADER_OPT', 'WINMAC_SHADER_REPLACE', 'WINMAC_SHADER_REPLACE_DIR', 'WINMAC_HALVES_WALK', 'WINMAC_TITLE_PROFILE', 'WINMAC_GPU', 'WINMAC_AMBIENT', 'WINMAC_AMBIENT_FLOOR', *kern.WIE_FRUEHER):      # die letzten zaehlen mit festen Werten
             self.assertFalse(kern.NUR_FAHRT.fullmatch(n), n)
+
+    def test_die_form_des_bildes_zaehlt_nicht(self):
+        """Wer das Bild auf 16:10 oder 21:9 stellt oder zurueck, bereitet dafuer keine Shader noch einmal vor: Die Form aendert keinen"""
+        with tempfile.TemporaryDirectory() as t:
+            w, datei = object.__new__(kern.Werkstatt), Path(t)/'schalter.json'
+            w.heim = w.ordner = Path(t)
+
+            def kennung(**dazu):
+                datei.write_text(json.dumps(dict(WINMAC_GPU='metal', WINMAC_SHADER_OPT='1', **dazu)))
+                with unittest.mock.patch.dict(os.environ, WINMAC_WERKSTATT_SCHALTER=str(datei)):
+                    return json.dumps(w.schalter_kennung())
+            ohne = kennung()
+            self.assertNotEqual(kennung(WINMAC_X='1'), ohne)
+            for n in ('WINMAC_TRIAL_SHAPE', 'WINMAC_PICTURE_ASPECT'):
+                self.assertNotIn(n, ohne)
+                for wert in ('', '16x9', '16x10', '21x9'):
+                    self.assertEqual(kennung(**{n: wert}), ohne, (n, wert))
 
     def test_keine_shader_und_keine_privaten_orte(self):
         """In diesem Ordner liegen nur Programme und Text: kein Bitcode, keine Listen mit Kennungen, keine Pfade eines Macs"""

@@ -151,6 +151,60 @@ pub(crate) fn reflect_floor(value: Option<&str>) -> f32 {
         .unwrap_or(0.0)
 }
 
+/// What `WINMAC_AMBIENT_OPEN` is when unset.
+pub(crate) const OPEN: f32 = 0.55;
+
+/// `WINMAC_AMBIENT_OPEN=<share>`: the light the open sky gives what the
+/// sun does not reach outdoors, as a share of the sky dome's mean. 0: none,
+/// the estimate as it was. Native Metal only (`AMBIENT_SOURCE` in
+/// tools/macos/metal-bridge.sh); [`SOURCE`] has nothing of it.
+///
+/// The estimate spreads the light of what is on screen. In a street's shade
+/// that is the shade itself: each frame's light is the ground's colour times
+/// the last frame's, so it settles at the floor, a tenth of what the sky
+/// gives there, and swings with every turn of the camera that has the sky in
+/// the picture. The dome says how bright the sky is whichever way the camera
+/// looks; what is missing is how much of it a place sees. That comes from the
+/// depth image and is kept from frame to frame:
+///
+/// - Sky that goes on to the top of the picture says the place is open, and
+///   only that does: walls that go up are a street's or a hall's, so without
+///   the sky they leave what was known. A ceiling that goes on to the top of
+///   the picture says it is not open, and so do low walls close by that go
+///   past as the camera turns, once nothing far away has been in the picture
+///   for a few seconds (a small room shows no more than that). One wall that
+///   stands still says next to nothing, a picture of the ground nothing at
+///   all. What is right at the eye, the roof of a car say, does not count,
+///   unless it is most of the picture (a lift).
+/// - Which way is up follows from floors and walls: they stand at right
+///   angles, so their normals agree on the camera's pitch, up to a quarter
+///   turn. A pitch no eye can have shows that it is one off.
+/// - What stands around a point, seen from it, shuts off its part of the
+///   sky, and a texel turned to the side or down sees less of it.
+///
+/// A texel gets no more than that light and no less than before. Tunnels,
+/// nights and rooms stay as they are; a room is brighter for the seconds it
+/// takes to see that it is one.
+pub(crate) fn open(value: Option<&str>) -> f32 {
+    value
+        .and_then(|v| v.trim().parse().ok())
+        .filter(|s: &f32| s.is_finite() && *s >= 0.0)
+        .unwrap_or(OPEN)
+}
+
+/// How the depths the passes measure by their near plane and field of view
+/// (`crate::ambient_set::shade`: guesses, near enough for creases) become
+/// metres: a factor across the picture and one away from the eye. `camera`:
+/// the near plane and the vertical field of view in degrees the title last
+/// told its upscaler; without one the guesses stand.
+pub(crate) fn metres([_, _, near, tan_y]: [f32; 4], camera: Option<[f32; 2]>) -> [f32; 2] {
+    let told = camera.filter(|[near, fov]| (1e-3..=10.0).contains(near) && (5.0..=150.0).contains(fov));
+    match told.filter(|_| near > 0.0 && tan_y > 0.0) {
+        Some([own, fov]) => [own * (fov.to_radians() * 0.5).tan() / (near * tan_y), own / near],
+        None => [1.0; 2],
+    }
+}
+
 /// What the floor is made of, as the passes are given it
 /// ([`Pass::sky`], [`Pass::floor`]): `share` of the constant stand-in's
 /// light, which is `level` times `tint`, or with `follow` (gain, least,
@@ -329,6 +383,7 @@ pub(crate) const SOURCE: &str = r#"
 #define PX 160
 #define PY 90
 #define FLOOR_AT (2 * CELLS + 1)
+// The last four are the open sky's light, which the native Metal passes alone have.
 cbuffer Set : register(b0) {
     float level; float strength; float radius; float near_z;
     float tan_y; float follow; float most; uint width;
@@ -338,6 +393,7 @@ cbuffer Set : register(b0) {
     float sky_gain; float sky_least; float sky_power; float floor_r;
     float floor_g; float floor_b; uint sky_width; uint sky_height;
     float reflect_least;
+    float open; float wide; float deep; float cut;
 };
 // Cells: the light they send out (then, at CELLS, the slow mean), from
 // CELLS + 1 on where they are, and at FLOOR_AT the least light any texel
@@ -667,10 +723,15 @@ pub(crate) struct Pass {
     /// [`reflect_floor`]: the least a reflection holds, as a part of the
     /// light around (0: none).
     pub(crate) reflect_least: f32,
+    /// [`open`] (0: nothing of it), and [`metres`].
+    pub(crate) open: f32,
+    pub(crate) metres: [f32; 2],
+    /// The title said the camera cut: what is kept of the place starts over.
+    pub(crate) cut: bool,
 }
 
 /// Dwords of the passes' constant buffer.
-pub(crate) const CONSTANTS: usize = 29;
+pub(crate) const CONSTANTS: usize = 33;
 
 /// A pass's root constants, in the order the constant buffer declares them
 /// (all scalars, so four to a row whatever the compiler's packing).
@@ -687,7 +748,8 @@ pub(crate) fn constants(p: &Pass) -> [u32; CONSTANTS] {
     out[20..23].copy_from_slice(&p.sky.map(f32::to_bits));
     out[23..26].copy_from_slice(&p.floor.map(f32::to_bits));
     out[26..28].copy_from_slice(&p.sky_size);
-    out[28] = p.reflect_least.to_bits();
+    out[28..32].copy_from_slice(&[p.reflect_least, p.open, p.metres[0], p.metres[1]].map(f32::to_bits));
+    out[32] = f32::from(u8::from(p.cut)).to_bits();
     out
 }
 
@@ -701,7 +763,13 @@ pub(crate) fn start_line(
     held: f32,
     mix: [f32; 4],
     floor: f32,
+    open: f32,
 ) -> String {
+    let sky = if open > 0.0 {
+        format!("what the sun does not reach outdoors gets up to {open} of the sky's light (WINMAC_AMBIENT_OPEN)")
+    } else {
+        "nothing more from the open sky".to_owned()
+    };
     let floored = if floor > 0.0 {
         format!(
             "no texel gets less than the floor, {floor} of the constant stand-in's light \
@@ -737,7 +805,7 @@ pub(crate) fn start_line(
         "WINMAC_AMBIENT=estimate: the screen probes' indirect diffuse light is replaced by an \
          estimate from the light visible surfaces send out ({share} of it; {CX}x{CY} cells, \
          {PX}x{PY} points; a texel is {} the slow mean, turned {} by its normal, between {} and {} \
-         times the mean around it), {shaded}; {floored}; {left}; {reflections}; {air}; {settles}",
+         times the mean around it), {shaded}; {floored}; {sky}; {left}; {reflections}; {air}; {settles}",
         mix[0], mix[1], mix[2], mix[3]
     )
 }
@@ -1450,6 +1518,9 @@ mod tests {
             floor: [0.18, 0.17, 0.16],
             sky_size: [128, 64],
             reflect_least: 0.15,
+            open: 0.55,
+            metres: [1.2, 1.5],
+            cut: true,
         };
         let c = constants(&p);
         let floats: Vec<f32> = c[..7].iter().map(|&w| f32::from_bits(w)).collect();
@@ -1464,13 +1535,69 @@ mod tests {
             [0.108, 0.05, 0.4, 0.18, 0.17, 0.16]
         );
         assert_eq!(c[26..28], [128, 64]);
-        assert_eq!(f32::from_bits(c[28]), 0.15);
+        assert_eq!(c[28..].iter().map(|&w| f32::from_bits(w)).collect::<Vec<_>>(), [0.15, 0.55, 1.2, 1.5, 1.0]);
+        assert_eq!(constants(&Pass { cut: false, ..p })[32], 0);
         let declared = declared(SOURCE);
         assert_eq!(
             declared,
-            ["level", "strength", "radius", "near_z", "tan_y", "follow", "most", "width", "height", "flat", "air", "slices", "jump", "fresh", "dt", "held", "mean_part", "turn", "least_part", "most_part", "sky_gain", "sky_least", "sky_power", "floor_r", "floor_g", "floor_b", "sky_width", "sky_height", "reflect_least"]
+            ["level", "strength", "radius", "near_z", "tan_y", "follow", "most", "width", "height", "flat", "air", "slices", "jump", "fresh", "dt", "held", "mean_part", "turn", "least_part", "most_part", "sky_gain", "sky_least", "sky_power", "floor_r", "floor_g", "floor_b", "sky_width", "sky_height", "reflect_least", "open", "wide", "deep", "cut"]
         );
         assert_eq!(declared.len(), CONSTANTS);
+    }
+
+    /// The bridge's passes read the same constants in the same order, and its
+    /// two buffers end where the last thing its text puts there does: past
+    /// their end the GPU would write into somebody else's memory.
+    #[test]
+    fn the_bridge_reads_the_same_constants_and_has_room_for_what_it_keeps() {
+        let bridge = include_str!("../../../tools/macos/metal-bridge.sh");
+        let between = |from: &str, to: &str| {
+            let rest = bridge.split_once(from).unwrap_or_else(|| panic!("{from} is not in the bridge")).1;
+            rest.split_once(to).unwrap_or_else(|| panic!("no {to} behind {from}")).0.replace("\\n\"", "").replace('"', "")
+        };
+        let set = between("\"struct AmbientSet {", "};");
+        let names: Vec<_> = set.split(';').filter_map(|decl| decl.split_whitespace().nth(1)).collect();
+        assert_eq!(names, declared(SOURCE));
+        assert_eq!(between("enum { AMBIENT_WORDS = ", " };"), CONSTANTS.to_string());
+        // The places in the buffers, as the text works them out: sums of products of numbers and of places before.
+        let mut places = std::collections::HashMap::new();
+        fn value(sum: &str, places: &std::collections::HashMap<String, usize>) -> usize {
+            let number = |n: &str| n.trim_end_matches('u').parse().ok().or_else(|| places.get(n).copied()).unwrap_or_else(|| panic!("{n}?"));
+            sum.split('+').map(|part| part.split('*').map(|n| number(n.trim())).product::<usize>()).sum()
+        }
+        for line in ["\"constant uint CX = ", "\"constant uint BX = "] {
+            let first = &line[line.find("uint ").unwrap() + 5..];
+            for place in format!("{first}{}", between(line, ";")).split(',') {
+                let (name, sum) = place.split_once('=').unwrap();
+                let value = value(sum, &places);
+                places.insert(name.trim().to_owned(), value);
+            }
+        }
+        let rows = 1 + (1..9).rfind(|n| bridge.contains(&format!("COLUMN_AT + {n}u * BX"))).unwrap();
+        let cells = between("ambient_cells = [device newBufferWithLength:(", ") * 16 options");
+        assert_eq!(value(&cells, &places), places["COLUMN_AT"] + rows * places["BX"]);
+        assert_eq!(between("ambient_points = [device newBufferWithLength:", " options"), "160 * 90 * (48 + 8)");
+        assert_eq!(places["SHUT_AT"] * 8 + places["PX"] * places["PY"] * 8, 160 * 90 * (48 + 8));
+    }
+
+    #[test]
+    fn the_open_sky_is_on_and_measured_by_the_titles_camera() {
+        assert_eq!([open(None), open(Some("")), open(Some("x")), open(Some("-1")), open(Some("inf"))], [OPEN; 5]);
+        assert!(open(None) > 0.0, "off for whoever does not ask for it");
+        assert_eq!([open(Some("0")), open(Some(" 0.4 "))], [0.0, 0.4]);
+        let guess = [1.0, 0.6, 0.1, 0.45];
+        assert_eq!(metres(guess, None), [1.0; 2]);
+        // Twice the near plane: everything is twice as far as guessed; the same view: as much farther to the side.
+        let own = 2.0 * 0.45f32.atan().to_degrees();
+        let [wide, deep] = metres(guess, Some([0.2, own]));
+        assert!(near(wide, 2.0, 1e-4) && near(deep, 2.0, 1e-5), "{wide} {deep}");
+        // Half the tangent: half as far to the side.
+        let [wide, deep] = metres(guess, Some([0.1, 2.0 * 0.225f32.atan().to_degrees()]));
+        assert!(near(wide, 0.5, 1e-4) && near(deep, 1.0, 1e-5), "{wide} {deep}");
+        // What no camera has leaves the guesses.
+        for told in [[0.0, own], [f32::NAN, own], [0.2, 0.0], [0.2, 180.0], [0.2, f32::NAN]] {
+            assert_eq!(metres(guess, Some(told)), [1.0; 2]);
+        }
     }
 
     /// What Wine's HLSL compiler (vkd3d-shader) does not take is not in the
@@ -1518,14 +1645,14 @@ mod tests {
 
     #[test]
     fn the_start_line_says_what_is_on() {
-        let line = start_line(1.0, [1.0, 0.6, 0.1, 0.45], 0.0, 0.0, None, 0.5, MIX, 0.3);
-        assert!(line.contains("shaded from depth; no texel gets less than the floor, 0.3 of the constant stand-in's light (WINMAC_AMBIENT_FLOOR); what the title's"), "{line}");
+        let line = start_line(1.0, [1.0, 0.6, 0.1, 0.45], 0.0, 0.0, None, 0.5, MIX, 0.3, 0.55);
+        assert!(line.contains("shaded from depth; no texel gets less than the floor, 0.3 of the constant stand-in's light (WINMAC_AMBIENT_FLOOR); what the sun does not reach outdoors gets up to 0.55 of the sky's light (WINMAC_AMBIENT_OPEN); what the title's"), "{line}");
         assert!(line.starts_with("WINMAC_AMBIENT=estimate: "), "{line}");
         assert!(line.contains("(1 of it; 64x36 cells, 160x90 points; a texel is 0.2 the slow mean, turned 1.2 by its normal, between 0.2 and 2.5 times the mean around it), shaded from depth"), "{line}");
         assert!(line.contains("what the title's resolve left is replaced; reflections held to 0.5 of the light around; what the air scatters is left alone; "), "{line}");
         assert!(line.ends_with("the mean of the light around goes 0.04 of the way a frame"), "{line}");
-        let line = start_line(0.5, [0.0, 0.6, 0.1, 0.45], 4.0, 3.0, settle(Some("250,3")), 0.0, MIX, 0.0);
-        assert!(line.contains("not shaded; no floor under it; "), "{line}");
+        let line = start_line(0.5, [0.0, 0.6, 0.1, 0.45], 4.0, 3.0, settle(Some("250,3")), 0.0, MIX, 0.0, 0.0);
+        assert!(line.contains("not shaded; no floor under it; nothing more from the open sky; "), "{line}");
         assert!(line.contains("(0.5 of it;") && line.contains("not shaded"), "{line}");
         assert!(line.contains("counts up to 4 times it; reflections left alone; "), "{line}");
         assert!(line.contains("the air scatters no more than 3 times the light around (WINMAC_AMBIENT_AIR); "), "{line}");
@@ -1665,6 +1792,9 @@ mod tests {
         floor: [0.0; 3],
         sky_size: [0, 0],
         reflect_least: 0.0,
+        open: 0.0,
+        metres: [1.0; 2],
+        cut: false,
     };
 
     /// Texels are placed by their depth: the picture's middle straight

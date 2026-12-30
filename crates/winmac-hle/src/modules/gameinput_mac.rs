@@ -1180,7 +1180,7 @@ pub(super) struct Mac {
 }
 
 /// A round dead zone of `zone` on one stick.
-fn dead_zone(x: f32, y: f32, zone: f32) -> (f32, f32) {
+pub(super) fn dead_zone(x: f32, y: f32, zone: f32) -> (f32, f32) {
     let length = x.hypot(y);
     if length <= zone {
         return (0.0, 0.0);
@@ -1218,6 +1218,11 @@ impl Mac {
             },
         }
         mac
+    }
+
+    /// The dead zone of every stick that has none of its own (`super::padmap`).
+    pub(super) fn zone(&self) -> f32 {
+        self.dead_zone
     }
 
     /// Host pads' sticks through the dead zone.

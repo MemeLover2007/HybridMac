@@ -291,12 +291,21 @@ struct Segments: View {
     let title: String
     let values: [Status.Value]
     let selected: String
+    var marked: Set<String> = []            // these have a green dot: they are connected
     let choose: (String) -> Void
 
     var body: some View {
         Choices(title: title, values: values, selected: selected, layout: AnyLayout(HStackLayout(spacing: Look.Pill.gap)), choose: choose) {
             Pill(chosen: $0.id == selected)
-        } face: { Text($0.name) }
+        } face: { value in
+            if marked.contains(value.id) {
+                HStack(spacing: Look.Controls.tagGap) {
+                    Text(value.name)
+                    Circle().fill(.on).frame(width: Look.Controls.dot, height: Look.Controls.dot)
+                }
+                .accessibilityElement(children: .ignore).accessibilityLabel("\(value.name), connected")
+            } else { Text(value.name) }
+        }
     }
 
     private struct Pill: ButtonStyle {
@@ -389,7 +398,9 @@ struct PopUp: View {
     var kind = Push.Kind.normal
     var short: String?
     var saysWhy = false                     // every grey line has its reason: around this menu there is no row that would give it
+    var below: Below?                       // a switch under the values, for the chosen one alone
     let choose: (String) -> Void
+    struct Below { let title: String, on: Bool, set: (Bool) -> Void }
 
     var body: some View {
         let chosen = values.first { $0.id == selected }?.name ?? "", grey = values.filter { !$0.blocked.isEmpty }
@@ -404,6 +415,10 @@ struct PopUp: View {
             }
             .pickerStyle(.inline).labelsHidden()
             .toggleStyle(.automatic)            // the menu ticks the chosen line itself: the tick box of this window would be a second tick
+            if let below {
+                Divider()
+                Toggle(below.title, isOn: Binding { below.on } set: { below.set($0) }).toggleStyle(.automatic)
+            }
         }
         .menuStyle(Unfolding(kind: kind, arrow: "chevron.up.chevron.down"))
         .accessibilityLabel(title).accessibilityValue(chosen)
@@ -517,7 +532,6 @@ struct OptionRow: View {
     var reasons = true      // why something is grey; without it the card says so
     var explained = false   // a question mark beside the name says what it does
     var saysWhy = false     // its menu says it, see OptionControl
-    var mouse: Status.Option? = nil      // the switch of the mouse, where it has no line of its own
 
     /// Of a choice between sizes only what this Mac lacks: the rest follows from the other settings. A grey switch always says why, and so does
     /// a choice with nothing left to choose. Values that are grey for the same reason share a line.
@@ -543,8 +557,7 @@ struct OptionRow: View {
                 OptionLine {
                     HStack(spacing: Look.Card.part) {
                         Text(option.title).lettering(.label).foregroundStyle(option.applies ? .text : .field)
-                        if explained { Explained(options: [option] + [mouse].compactMap(\.self), signs: mouse == nil ? [:] : ["mouse": "computermouse"]) }
-                        if let mouse { SignSwitch(option: mouse, symbol: "computermouse") }
+                        if explained { Explained(options: [option]) }
                     }
                     Badge(option: option)
                     OptionControl(option: option, saysWhy: saysWhy).fixedSize()
@@ -636,6 +649,7 @@ struct OptionControl: View {
     @Environment(Starter.self) private var starter
     let option: Status.Option
     var saysWhy = false                     // see PopUp. A choice of several values is a menu then, however short: only its lines can say it
+    var below: Status.Option?               // see PopUp
 
     var body: some View {
         let value = starter.value(option)
@@ -652,14 +666,15 @@ struct OptionControl: View {
                 .toggleStyle(Switch())
                 .disabled(!reason.isEmpty).accessibilityHint(reason)
         } else if saysWhy || option.values.map(\.name.count).reduce(0, +) > 28 {
-            PopUp(title: option.title, values: option.values, selected: value.name, saysWhy: saysWhy) { starter.set(option.id, to: .name($0)) }.keysHelp(option)
+            let more = below.map { more in PopUp.Below(title: more.title, on: starter.value(more).name == "on") { starter.set(more.id, to: .name($0 ? "on" : "off")) } }
+            PopUp(title: option.title, values: option.values, selected: value.name, saysWhy: saysWhy, below: more) { starter.set(option.id, to: .name($0)) }.keysHelp(option)
         } else {
             Segments(title: option.title, values: option.values, selected: value.name) { starter.set(option.id, to: .name($0)) }
         }
     }
 }
 
-/// A slider in percent with its number, as long as the value is one.
+/// A slider in percent, or in times what it was at first, with its number, as long as the value is one.
 struct Percent: View {
     @Environment(Starter.self) private var starter
     @Environment(\.isEnabled) private var enabled
@@ -668,10 +683,11 @@ struct Percent: View {
 
     var body: some View {
         if let range = option.range, let number = starter.value(option).number {
-            let share: Double = range.high > 2 ? 1 : 100, text = "\(Int((number * share).rounded())) %"
+            let times = range.times == true, share: Double = times || range.high > 2 ? 1 : 100
+            let text = times ? "\(number.formatted(.number.precision(.fractionLength(0...2)).locale(Locale(identifier: "en_US"))))×" : "\(Int((number * share).rounded())) %"
             HStack(spacing: Look.Card.gap) {
                 Slide(title: option.title, value: Binding { number } set: { starter.set(option.id, to: .number($0)) },
-                      range: range.low...range.high, step: range.step, mark: range.high * share > 100 ? 100 / share : nil, text: text)
+                      range: range.low...range.high, step: range.step, mark: times ? 1 : range.high * share > 100 ? 100 / share : nil, text: text)
                     .frame(idealWidth: Look.Slider.width, maxWidth: longest)
                 Text(text).lettering(.label).monospacedDigit().foregroundStyle(enabled ? .text : .field).fixedSize().frame(width: Look.Slider.number, alignment: .trailing).accessibilityHidden(true)
             }

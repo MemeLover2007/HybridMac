@@ -6,7 +6,9 @@
 #import <AppKit/AppKit.h>
 #import <CoreText/CoreText.h>
 
-enum { HM_WIDTH = 790, HM_HEADER = 112, HM_ROW = 48, HM_ROWS = 14, HM_KEYS = 20, HM_TABS = 4, HM_ANSWERS = 3 };
+enum { HM_WIDTH = 790, HM_HEADER = 112, HM_ROW = 48, HM_ROWS = 14, HM_KEYS = 20, HM_TABS = 4, HM_ANSWERS = 3, HM_HANDS = 5 };
+// The rows of the longest page. Every page leaves room for as many: the menu, and its letters, keep their size from page to page.
+enum { HM_LONGEST = 10 };
 // What the menu does: it shows a page, a value is being chosen, it asks something, or the game is closing.
 enum { HM_LOOK, HM_CHOOSE, HM_ASK, HM_END };
 
@@ -278,6 +280,52 @@ static void hm_symbol(CGContextRef c, NSString *key, CGFloat x, CGFloat y, unsig
             const CGFloat ys[] = { 0, -6, -2, -10 };
             hm_box(c, -10 + 5.7 * i, ys[i], 3.4, 9 - ys[i], 1.7, colour);
         }
+    } else if ([key isEqual:@"hdr_look"]) {
+        // From dark to light: a disc, half of it filled.
+        CGContextAddArc(c, 0, 0, 9, 0, 2 * M_PI, 0);
+        CGContextStrokePath(c);
+        hm_fill(c, colour);
+        CGContextAddArc(c, 0, 0, 5.4, -M_PI_2, M_PI_2, 0);
+        CGContextFillPath(c);
+    } else if ([key isEqual:@"heat_haze"]) {
+        // Hot air that rises.
+        for (int i = -1; i <= 1; ++i) {
+            const CGFloat x = 7 * i, low = 9 - ABS(i), high = ABS(i) * 2 - 10;
+            CGContextMoveToPoint(c, x, low);
+            CGContextAddCurveToPoint(c, x - 6.5, low - (low - high) * .36, x + 6.5, high + (low - high) * .36, x, high);
+        }
+    } else if ([key isEqual:@"distance_blur"]) {
+        // A hill that stands in mist.
+        CGContextMoveToPoint(c, -10, 1.5);
+        CGContextAddLineToPoint(c, -3, -8.5);
+        CGContextAddLineToPoint(c, 1.5, -2);
+        CGContextAddLineToPoint(c, 4, -5);
+        CGContextAddLineToPoint(c, 9, 1.5);
+        hm_segment(c, -10.5, 5.5, 4, 5.5);
+        hm_segment(c, 8, 5.5, 10.5, 5.5);
+        hm_segment(c, -5, 9.5, 10.5, 9.5);
+    } else if ([key isEqual:@"depth_of_field"]) {
+        // The blades of a lens.
+        CGContextAddArc(c, 0, 0, 10, 0, 2 * M_PI, 0);
+        CGContextStrokePath(c);
+        CGContextSetLineWidth(c, 1.6);
+        for (int i = 0; i < 6; ++i) {
+            const CGFloat a = i * M_PI / 3;
+            hm_segment(c, 4.4 * cos(a), 4.4 * sin(a), 9.6 * cos(a + M_PI / 2.6), 9.6 * sin(a + M_PI / 2.6));
+        }
+    } else if ([key isEqual:@"vignette"]) {
+        // A picture with dark corners.
+        CGContextAddRect(c, CGRectMake(-10.5, -8, 21, 16));
+        CGContextStrokePath(c);
+        hm_fill(c, colour);
+        for (int i = 0; i < 4; ++i) {
+            const CGFloat x = i % 2 ? 10.5 : -10.5, y = i / 2 ? 8 : -8;
+            CGContextMoveToPoint(c, x, y);
+            CGContextAddLineToPoint(c, x * .2, y);
+            CGContextAddQuadCurveToPoint(c, x * .82, y * .82, x, y * .1);
+            CGContextClosePath(c);
+        }
+        CGContextFillPath(c);
     } else if ([key isEqual:@"first_person"]) {
         CGContextMoveToPoint(c, -11, 0);
         CGContextAddCurveToPoint(c, -5, -9, 5, -9, 11, 0);
@@ -295,6 +343,19 @@ static void hm_symbol(CGContextRef c, NSString *key, CGFloat x, CGFloat y, unsig
     } else if ([key isEqual:@"mouse_speed"]) {
         hm_round(c, -7.5, -10, 15, 20, 7.5);
         hm_segment(c, 0, -6, 0, -2);
+    } else if ([key isEqual:@"mouse_updown"]) {
+        hm_segment(c, 0, -9.5, 0, 9.5);
+        for (int i = -1; i <= 1; i += 2) {
+            hm_segment(c, 0, 10 * i, -4.5, 5.5 * i);
+            hm_segment(c, 0, 10 * i, 4.5, 5.5 * i);
+        }
+    } else if ([key isEqual:@"mouse_aim"]) {
+        CGContextAddArc(c, 0, 0, 7, 0, 2 * M_PI, 0);
+        CGContextStrokePath(c);
+        for (int i = -1; i <= 1; i += 2) {
+            hm_segment(c, 4 * i, 0, 11 * i, 0);
+            hm_segment(c, 0, 4 * i, 0, 11 * i);
+        }
     } else if ([key isEqual:@"control_scheme"]) {
         hm_round(c, -11, -7, 22, 14, 3);
         hm_segment(c, -5, 3, 5, 3);
@@ -368,6 +429,12 @@ static void hm_row(CGContextRef c, HMColours p, NSArray<NSString *> *fields, NSU
     }
 }
 
+// What chooses, closes and goes back, for whoever pressed something last: nobody yet, the keyboard, a controller of PlayStation's, of
+// Xbox's, of Nintendo's. The last two have the same places, with each other's letter on them.
+static const char *const hm_signs[HM_HANDS][3] = {
+    { "↵ / A / ✕", "F10 / Esc / B / ○", "Esc / B / ○" }, { "↵", "F10 / Esc", "Esc" }, { "✕", "○", "○" }, { "A", "B", "B" }, { "B", "A", "A" },
+};
+
 // The keys and what they do, with the same space between all of them.
 static void hm_hints(CGContextRef c, HMColours p, CGFloat y, const char *const (*hints)[2], int count)
 {
@@ -409,16 +476,17 @@ static BOOL hm_style(NSString *style, NSString *value)
 // read or made by it. NULL, whatever is wrong: then the classic panel is shown.
 static CGContextRef hm_menu(const void *bytes, size_t count, size_t width, size_t height, BOOL day)
 {
-    enum { MAGIC, TABS, PAGE, ROW, MODE, ROWS, HELP, STATUS, WARNING, KEYS_TITLE, FIRST };
+    enum { MAGIC, TABS, PAGE, ROW, MODE, ROWS, HELP, STATUS, WARNING, KEYS_TITLE, HAND, FIRST };
     if (!bytes || !count || count > 16384 || width < 320 || height < 180 || width > 16384 || height > 16384) return NULL;
     NSString *msg = [[NSString alloc] initWithBytes:bytes length:count encoding:NSUTF8StringEncoding];
     NSArray<NSString *> *a = [msg componentsSeparatedByString:@"\x1f"];
-    if (a.count < FIRST + 4 || ![a[MAGIC] isEqual:@"HM2"]) return NULL;
+    if (a.count < FIRST + 4 || ![a[MAGIC] isEqual:@"HM3"]) return NULL;
     NSArray<NSString *> *tabs = hm_parts(a[TABS]);
     if (tabs.count > HM_TABS) return NULL;
     const NSInteger page = hm_index(a[PAGE], (NSInteger)tabs.count - 1), selected = hm_index(a[ROW], HM_ROWS - 1);
     const NSInteger rows = hm_index(a[ROWS], HM_ROWS), mode = hm_index(a[MODE], HM_END), warning = hm_index(a[WARNING], 1);
-    if (page < 0 || rows < 1 || selected < 0 || selected >= rows || mode < 0 || warning < 0) return NULL;
+    const NSInteger hand = hm_index(a[HAND], HM_HANDS - 1);
+    if (page < 0 || rows < 1 || selected < 0 || selected >= rows || mode < 0 || warning < 0 || hand < 0) return NULL;
     const NSUInteger first_key = FIRST + 4 * (NSUInteger)rows;
     if (a.count < first_key || (a.count - first_key) % 2 || a.count - first_key > 2 * HM_KEYS) return NULL;
     for (NSUInteger i = FIRST; i < first_key; i += 4) if (!hm_style(a[i + 3], a[i + 2])) return NULL;
@@ -428,7 +496,7 @@ static CGContextRef hm_menu(const void *bytes, size_t count, size_t width, size_
     const BOOL small = height < 560;
     const CGFloat edge = small ? 7 : 14, header = small ? 60 : HM_HEADER, room = small ? .98 : .9;
     const CGFloat rows_end = header + 12 + rows * HM_ROW;
-    const CGFloat help = MAX(header + 12 + 7 * HM_ROW, rows_end + (keys ? 44 + 26 * half : 0)) + 12;
+    const CGFloat help = MAX(header + 12 + HM_LONGEST * HM_ROW, rows_end + (keys ? 44 + 26 * half : 0)) + 12;
     const CGFloat h = help + 166, full_w = HM_WIDTH + 2 * edge, full_h = h + 2 * edge;
     // As large as the picture allows, in every size of it, and not in whole steps.
     const CGFloat scale = MIN(3, MIN(width * (small ? .98 : .92) / full_w, height * room / full_h));
@@ -487,11 +555,11 @@ static CGContextRef hm_menu(const void *bytes, size_t count, size_t width, size_
         hm_help(c, a[HELP], 30, help + 24, HM_WIDTH - 60, p.ink);
     }
     hm_line(c, a[STATUS], 30, help + 97, HM_WIDTH - 60, -1, 16, NSFontWeightSemibold, warning ? p.bad : p.tint);
-#define HM_OK "↵ / A / ✕"
-    static const char *const looking[][2] = { { "↑  ↓", "Move" }, { "←  →", "Page" }, { HM_OK, "Change" }, { "F10 / Esc / B / ○", "Close" } };
-    static const char *const doing[][2] = { { "↑  ↓", "Move" }, { "←  →", "Page" }, { HM_OK, "Choose" }, { "F10 / Esc / B / ○", "Close" } };
-    static const char *const choosing[][2] = { { "←  →", "Choose" }, { HM_OK, "Set" }, { "Esc / B / ○", "Cancel" } };
-    static const char *const asking[][2] = { { "←  →", "Choose" }, { HM_OK, "Do it" }, { "Esc / B / ○", "Cancel" } };
+    const char *const yes = hm_signs[hand][0], *const closes = hm_signs[hand][1], *const no = hm_signs[hand][2];
+    const char *const looking[][2] = { { "↑  ↓", "Move" }, { "←  →", "Page" }, { yes, "Change" }, { closes, "Close" } };
+    const char *const doing[][2] = { { "↑  ↓", "Move" }, { "←  →", "Page" }, { yes, "Choose" }, { closes, "Close" } };
+    const char *const choosing[][2] = { { "←  →", "Choose" }, { yes, "Set" }, { no, "Cancel" } };
+    const char *const asking[][2] = { { "←  →", "Choose" }, { yes, "Do it" }, { no, "Cancel" } };
     const CGFloat y = h - 29;
     if (mode == HM_LOOK) hm_hints(c, p, y, [a[FIRST + 4 * (NSUInteger)selected + 3] isEqual:@"action"] ? doing : looking, 4);
     else if (mode != HM_END) hm_hints(c, p, y, mode == HM_ASK ? asking : choosing, 3);

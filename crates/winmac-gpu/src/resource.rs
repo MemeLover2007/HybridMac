@@ -859,6 +859,11 @@ impl Memory {
 
 impl Drop for Memory {
     fn drop(&mut self) {
+        // mac (`WINMAC_METAL_TARGET_EVICT`): what the GPU wrote into textures in it went with it (`metal::ended`).
+        #[cfg(windows)]
+        if crate::metal::on() {
+            crate::metal::texture::memory_ended(self.ptr.as_ptr() as usize, self.layout.size());
+        }
         match (self.attributes, ALLOCATOR.get()) {
             (Some(attributes), Some(&(_, free))) => free(self.ptr.as_ptr().cast(), attributes),
             // SAFETY: allocated in `new` with this layout.
@@ -2631,25 +2636,63 @@ impl Drop for Held {
 /// whether a texture of the title's of `width` x `height` stands at
 /// `address` now: a live resource of that size there, or any texture the
 /// title placed there and views without a resource (those are never
-/// released, so their address counts as taken for good).
+/// released, so their address counts as taken until the memory ends).
 #[cfg(windows)]
-pub(crate) fn texture_stands_at(address: u64, width: u32, height: u32) -> bool {
-    let live = {
-        let map = TEXTURES_AT.read().unwrap_or_else(|e| e.into_inner());
-        map.get(&address).is_some_and(|list| {
-            list.iter().map(|&r| r as This).any(|r| {
-                // A resource is in the list from its making to its drop, which takes it out under this lock.
-                let d = &resource(r).desc;
-                d.width == u64::from(width) && d.height == height
-            })
-        })
-    };
-    live || PLACED_TEXTURES
+pub(crate) fn texture_stands_at(address: u64, width: u32, height: u32) -> Stands {
+    let placed: Vec<usize> = PLACED_TEXTURES
         .read()
         .unwrap_or_else(|e| e.into_inner())
         .range((address, [0; 14])..=(address, [u32::MAX; 14]))
-        .next()
-        .is_some()
+        .map(|(_, &r)| r)
+        .collect();
+    let map = TEXTURES_AT.read().unwrap_or_else(|e| e.into_inner());
+    let live = map.get(&address).is_some_and(|list| {
+        list.iter().filter(|r| !placed.contains(r)).map(|&r| r as This).any(|r| {
+            // A resource is in the list from its making to its drop, which takes it out under this lock.
+            let d = &resource(r).desc;
+            d.width == u64::from(width) && d.height == height
+        })
+    });
+    if live {
+        Stands::Resource
+    } else if placed.is_empty() {
+        Stands::Nothing
+    } else {
+        Stands::Placed
+    }
+}
+
+/// What [`texture_stands_at`] found: a resource of the title's of that size, only textures it placed there and views
+/// without one (they never end by themselves), or neither.
+#[cfg(windows)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stands {
+    Resource,
+    Placed,
+    Nothing,
+}
+
+/// The format of a texture the title has at `address` now over the very memory `desc` describes ([`memory_key`]: one Metal
+/// texture stands for all of them), if there is one that `is` says yes to.
+#[cfg(windows)]
+pub(crate) fn format_at(address: u64, desc: &ResourceDesc, is: impl Fn(&ResourceDesc) -> bool) -> Option<u32> {
+    let key = memory_key(address, desc)?;
+    let map = TEXTURES_AT.read().unwrap_or_else(|e| e.into_inner());
+    // A resource is in the list from its making to its drop, which takes it out under this lock.
+    map.get(&address)?.iter().map(|&r| &resource(r as This).desc).find(|d| is(d) && memory_key(address, d) == Some(key)).map(|d| d.format)
+}
+
+/// Whether a texture of the title's begins in `[at, at + len)`.
+#[cfg(windows)]
+pub(crate) fn texture_begins_in(at: usize, len: usize) -> bool {
+    let map = TEXTURES_AT.read().unwrap_or_else(|e| e.into_inner());
+    map.range(at as u64..(at as u64).saturating_add(len as u64)).next().is_some()
+}
+
+/// The bytes a texture of `desc` takes in the title's memory (0: unknown).
+#[cfg(windows)]
+pub(crate) fn texture_bytes(desc: &ResourceDesc) -> usize {
+    footprint(desc).map_or(0, |f| f.size as usize)
 }
 
 #[cfg(windows)]
@@ -3528,6 +3571,33 @@ mod tests {
             assert_eq!(slot::<Release>(r, 0x10)(r), 0);
         }
         assert_eq!(slot::<Release>(h, 0x10)(h), 0);
+    }
+
+    /// Of the textures the title has over one memory, one is found by its format while the title has it. Another shape at the
+    /// address and the same shape at another one are other memories.
+    #[cfg(windows)]
+    #[test]
+    fn a_texture_over_the_same_memory_is_found_by_its_format() {
+        let null = std::ptr::null();
+        let h = heap(1 << 20);
+        let of = |format: u32, width: u64| ResourceDesc { flags: UNORDERED, ..texture(width, 64, format, 1) };
+        let place = |offset: u64, desc: ResourceDesc| {
+            let mut out = null;
+            assert_eq!(create_placed(null, h, offset, &desc, 0, null.cast(), &RESOURCE_IIDS[0], &mut out), S_OK);
+            out
+        };
+        let plain = place(0, of(61, 64));
+        let (at, desc) = texture_memory(plain).expect("a texture");
+        let whole = || format_at(at as u64, &desc, |d| d.format == 62);
+        let others = [place(0, of(62, 128)), place(1 << 19, of(62, 64)), place(0, of(57, 64))];
+        assert_eq!((whole(), format_at(at as u64, &desc, |d| d.format == 61)), (None, Some(61)));
+        let marks = place(0, of(62, 64));
+        assert_eq!((whole(), format_at(at as u64 + (1 << 18), &desc, |_| true)), (Some(62), None));
+        assert_eq!(slot::<Release>(marks, 0x10)(marks), 0);
+        assert_eq!(whole(), None, "the title has given it back");
+        for r in others.into_iter().chain([plain, h]) {
+            assert_eq!(slot::<Release>(r, 0x10)(r), 0);
+        }
     }
 
     /// Host textures the GPU wrote (a list moved them to a write state) are

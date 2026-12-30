@@ -458,10 +458,16 @@ extension Sheet where Corner == EmptyView {
 
 /// Whether the window is low, so that cards are a little tighter
 private struct LowWindow: EnvironmentKey { static let defaultValue = false }
+/// Whether a message is above the page, so that a page without room for it is tighter
+private struct TellsPage: EnvironmentKey { static let defaultValue = false }
 
 extension EnvironmentValues {
     var isLow: Bool {
         get { self[LowWindow.self] }
         set { self[LowWindow.self] = newValue }
+    }
+    var isTold: Bool {
+        get { self[TellsPage.self] }
+        set { self[TellsPage.self] = newValue }
     }
 }

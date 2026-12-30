@@ -80,6 +80,17 @@ extension ShapeStyle where Self == Paint {
     static var stackBack: Paint { Paint(0xFFC6DA, 0x6B2A8C) }
     static var dot: Paint { Paint(0xE8347F, 0xFF5FA8) }
 
+    // The page Controls: a line beside the controller, one that was changed, the way to its button, the frame around four of them, and the small words "hold" and "twice"
+    static var padLineGround: Paint { Paint(0xFFFFFF, 0x2D1B4C) }
+    static var changed: Paint { Paint(0xFFF3F8, 0x431C4C) }
+    static var padWay: Paint { Paint(0x9A72B5, 0xA68CD0, strong: (0x5E4080, 0xD8C8F0)) }
+    static var padGroup: Paint { Paint(0x17B1B5, 0x3FD0CC) }
+    static var padDotEdge: Paint { Paint(0xFFFFFF, 0x1D0F2E) }
+    static var tag: Paint { Paint(0xF1E6F6, 0x47306C) }
+    static var tagText: Paint { Paint(0x7A4B92, 0xE3D3F7) }
+    static var tagStrong: Paint { Paint(0xDDF6F3, 0x17465A) }
+    static var padOff: Paint { Paint(0xCDB7D3, 0x3E2A62) }              // a light bar that is off
+
     // The place: sky from top to bottom, sea, sun, palms, houses and their lights
     static var sky1: Paint { Paint(0xB9A2F5, 0x25104F) }
     static var sky2: Paint { Paint(0xFF9EC6, 0x6B2A8C) }
@@ -122,6 +133,52 @@ extension ShapeStyle where Self == Paint {
     static var headLight: Paint { Paint(0xFFF3C4, 0xFFF3C4) }
     static var tyre: Paint { Paint(0x160A26, 0x160A26) }
     static var rim: Paint { Paint(0xCDB9E8, 0xCDB9E8) }
+
+    // The screens on a desk, where somebody chooses the shape of the picture, and the drive along the coast on them
+    static var room: Paint { Paint(0xFFD3DC, 0x3A2168) }
+    static var desk: Paint { Paint(0xF7B9A2, 0x5B3A92) }
+    static var shell: Paint { Paint(0xFFFBF6, 0xDCCBF0) }               // light, so that black bars stand out from it
+    static var shellEdge: Paint { Paint(0xC4A8DB, 0x8B6CB8) }
+    static var bars: Paint { Paint(0x000000, 0x000000) }
+    static var dusk: Paint { Paint(0xB9A2F5, 0x3F1D7C) }                // the sky at the top. By night it is lighter than that of the window, for the same reason
+    static var sand: Paint { Paint(0xFFE3B8, 0x6A3474) }
+    static var foam: Paint { Paint(0xFFF6E4, 0x2FA3A8) }
+    static var pavement: Paint { Paint(0xFFD3DC, 0x7A4BA8) }
+    static var lawn: Paint { Paint(0x86DBC0, 0x1C4A60) }
+    static var cloth: Paint { Paint(0xFFFFFF, 0xCDB9E8) }
+
+    // A drawn key: its outline, one that somebody has changed, and what it does on foot and in a car
+    static var capLine: Paint { Paint(0x2E1248, 0xA98BE0) }
+    static var capChanged: Paint { Paint(0xFFE6F0, 0x54204F) }
+    static var onFoot: Paint { Paint(0x0A6A6C, 0x5FE3D9) }
+    static var inCar: Paint { Paint(0xC2255C, 0xFF9DBE) }
+
+    // The controllers on the page Controls: outline, light case with its shade and grips, dark parts, buttons, and the colours of their signs
+    static var padLine: Paint { Paint(0x2E1248, 0x0E0620) }
+    static var padRim: Paint { Paint(0xA98BE0, 0xA98BE0) }              // around it, only by night
+    static var padBody: Paint { Paint(0xFFFFFF, 0xF3ECFC) }
+    static var padShade: Paint { Paint(0xE7DBF4, 0xCBB9E6) }
+    static var padGrip: Paint { Paint(0xD9CCE8, 0xB7A4D6) }
+    static var padDark: Paint { Paint(0x3D2459, 0x573A85) }
+    static var padDarkHigh: Paint { Paint(0x533876, 0x7352A6) }
+    static var padDarkLow: Paint { Paint(0x48306A, 0x654696) }
+    static var padDarkTop: Paint { Paint(0x6D5096, 0x8A68BE) }
+    static var padDeep: Paint { Paint(0x1C0C31, 0x1C0C31) }
+    static var padKey: Paint { Paint(0xFFF0F6, 0xFFF0F6) }
+    static var padRest: Paint { Paint(0xFFF0F6, 0x573A85) }
+    static var padKeyShade: Paint { Paint(0xF3D9E8, 0xE3C6DC) }
+    static var padText: Paint { Paint(0xFFF1E6, 0xFFF1E6) }
+    static var padGrey: Paint { Paint(0x6B5485, 0x6B5485) }
+    static var padTeal: Paint { Paint(0x0FA39D, 0x0FA39D) }
+    static var padPink: Paint { Paint(0xE8347F, 0xE8347F) }
+    static var padBlue: Paint { Paint(0x5468F2, 0x5468F2) }
+    static var padLilac: Paint { Paint(0xC653D3, 0xC653D3) }
+    static var padGreen: Paint { Paint(0x2FB457, 0x2FB457) }
+    static var padRed: Paint { Paint(0xF0483E, 0xF0483E) }
+    static var padYellow: Paint { Paint(0xF2A71B, 0xF2A71B) }
+    static var padLight: Paint { Paint(0x2F6BFF, 0x3F7BFF) }            // the light bar, as long as nobody has chosen a colour
+    static var padLit: Paint { Paint(0x19D3C5, 0x19D3C5) }              // pressed, or pulled so far
+    static var padLitLow: Paint { Paint(0x10B3A8, 0x10B3A8) }           // the same on the lower face of a trigger or a bumper
 }
 
 // MARK: Size
@@ -283,6 +340,8 @@ extension Lettering {
     static let marker = Lettering(13, .black)
     static let sticker = Lettering(14, .black)                          // and the number of a step
     static let key = Lettering(13, .semibold)                           // what a key does
+    static let cap = Lettering(12.5, .black, line: 15)                  // on a drawn key: its letter,
+    static let does = Lettering(11, .heavy, line: 13)                   // and what it does
     static let code = Lettering(13, .medium, line: 17, design: .monospaced)
     static let codeInText = Lettering(13, .semibold, design: .monospaced)       // the name of a file or a key in a sentence
 
@@ -430,6 +489,35 @@ enum Units {
         let letters = Lettering.symbol(13), arrow = Lettering.symbol(11)
         let mark: CGFloat = 22, click: CGFloat = 28, room: CGFloat = 6
     }
+
+    /// The sheet that puts actions on other keys. Its keys are drawn like those above.
+    struct KeySheet {
+        let width: CGFloat = 892, around = EdgeInsets(top: 11, leading: 10, bottom: 9, trailing: 10), title: CGFloat = 4
+        let row: CGFloat = 30, above: CGFloat = 3, inside: CGFloat = 8, radius: CGFloat = 9, name: CGFloat = 126, next: CGFloat = 5
+        let cross: CGFloat = 16, crossSign = Lettering.symbol(8, .black), telling: CGFloat = 58
+    }
+
+    /// The page Controls: the controller in the middle, the lines on both sides of it, the ways between them, and the cards below
+    struct Controls {
+        let inside = EdgeInsets(top: 12, leading: 14, bottom: 10, trailing: 14), insideLow = EdgeInsets(top: 9, leading: 14, bottom: 8, trailing: 14), gaps: CGFloat = 8, gapsLow: CGFloat = 4
+        let step: CGFloat = 42.4, stepLow: CGFloat = 40.5, stepTold: CGFloat = 34.6, stepTight: CGFloat = 32, between: CGFloat = 3.6, narrow: CGFloat = 214, widest: CGFloat = 340, way: CGFloat = 8
+        let bend: CGFloat = 11, line: CGFloat = 1.7, lineStrong: CGFloat = 2.8, frame: CGFloat = 2.4, dot: CGFloat = 7.6, hit: CGFloat = 24
+        let radius: CGFloat = 12, side: CGFloat = 9, gap: CGFloat = 8, sign: CGFloat = 40, back: CGFloat = 24, backSign = Lettering.symbol(14, .black)
+        let words = Lettering(13.5, .heavy), small = Lettering(11.5, .bold), tag = Lettering(10.5, .heavy), tagGap: CGFloat = 5, tagSide: CGFloat = 5, tagRadius: CGFloat = 6
+        let place: CGFloat = 30, placeSide: CGFloat = 13, frameSide: CGFloat = 2, placeName = Lettering(13, .heavy)
+        let field: CGFloat = 500, fieldGap: CGFloat = 10, choice: CGFloat = 34, choiceSign: CGFloat = 26, keyField: CGFloat = 640, keyChoice: CGFloat = 28
+        let dial: CGFloat = 136, dialTold: CGFloat = 92, knob: CGFloat = 20, title: CGFloat = 68, apart: CGFloat = 36, swatch: CGFloat = 27, swatches: CGFloat = 9
+    }
+
+    /// The sign of a button of a controller, in a list or a sentence
+    struct Pads { let glyph: CGFloat = 30 }
+
+    /// The drawn keyboard: how high its keys are (below a message, and with a line of its own as well; those of the uppermost row are lower), and the mouse beside it
+    struct Board {
+        let key: CGFloat = 54, keyTold: CGFloat = 49.5, keyTight: CGFloat = 44.3, low: CGFloat = 38, gap: CGFloat = 5, radius: CGFloat = 9, depth: CGFloat = 2.5, side: CGFloat = 6, sideLow: CGFloat = 3.5, top: CGFloat = 4.5, next: CGFloat = 4
+        let mouse: CGFloat = 156, beside: CGFloat = 24, rowSide: CGFloat = 15, wheel = CGSize(width: 21, height: 48), above: CGFloat = 9, back: CGFloat = 46
+        let sign = Lettering.symbol(11.5)
+    }
 }
 
 /// The look as it is in the window now.
@@ -438,7 +526,8 @@ enum Look {
     static let Step = Zoomed(Units.Step()), Tabs = Zoomed(Units.Tabs()), Pill = Zoomed(Units.Pill()), Tile = Zoomed(Units.Tile()), Switch = Zoomed(Units.Switch())
     static let Check = Zoomed(Units.Check()), Slider = Zoomed(Units.Slider()), Bar = Zoomed(Units.Bar()), Bullet = Zoomed(Units.Bullet()), Fold = Zoomed(Units.Fold())
     static let Field = Zoomed(Units.Field()), Sign = Zoomed(Units.Sign()), Sheet = Zoomed(Units.Sheet()), Save = Zoomed(Units.Save()), Result = Zoomed(Units.Result())
-    static let Road = Zoomed(Units.Road()), Page = Zoomed(Units.Page()), Setup = Zoomed(Units.Setup()), Guide = Zoomed(Units.Guide()), Keys = Zoomed(Units.Keys())
+    static let Road = Zoomed(Units.Road()), Page = Zoomed(Units.Page()), Setup = Zoomed(Units.Setup()), Guide = Zoomed(Units.Guide()), Keys = Zoomed(Units.Keys()), KeySheet = Zoomed(Units.KeySheet())
+    static let Pads = Zoomed(Units.Pads()), Board = Zoomed(Units.Board()), Controls = Zoomed(Units.Controls())
 
     static var side: CGFloat { Units.side.pt }
     static var gap: CGFloat { Units.gap.pt }
@@ -475,6 +564,7 @@ extension Push {
 
         static let normal = Kind(face: .button, hover: .buttonHover, edge: .buttonEdge, title: .text)
         static let main = Kind(face: .main, hover: .mainHover, edge: .mainEdge, title: .onMain, depth: 3)               // at most one in a sheet
+        static let small = Kind(face: .button, hover: .buttonHover, edge: .buttonEdge, title: .text, height: 26, radius: 10, left: 10, right: 9, gap: 5, lettering: Lettering(12, .heavy))
         static let sky = Kind(face: .headButton, hover: .headButtonHover, edge: .headButtonEdge, title: .text)
         static let wide = Kind(face: .button, hover: .buttonHover, edge: .buttonEdge, title: .text, gap: 77, lettering: Lettering(16, .heavy))    // the profile
         static let large = Kind(face: .main, hover: .mainHover, edge: .mainEdge, title: .onMain, height: 44, radius: 15, depth: 3, left: 26, right: 26,

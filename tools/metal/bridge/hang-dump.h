@@ -16,7 +16,7 @@ enum { HD_STANDS, HD_STILL, HD_LOST, HD_BACK };     // why something is written:
 static const uint32_t hd_due[4] = { 150, 500, 2000, 5000 };                         // after so many ms
 
 struct hd_call {
-    const uint8_t *here, *cut, *count;              // for the processor: where memory tells it how much to do, where the bridge's own program put that after its check, and how many records there are
+    const uint8_t *here, *cut, *count;              // for the processor: where memory tells it how much to do, what the GPU was given after a check (by the bridge's own program or group-check.h), and how many records there are
     u64 there, program;                             // the first of these for the GPU; the pipeline
     uint32_t word, encoder, pass, groups[3], threads[3], stride, records, data, bytes;      // groups: of one that memory tells, the first is how wide it may be told to run
     uint16_t barriers, alias;                       // in its encoder since the call before, and those of them with the alias option
@@ -136,7 +136,7 @@ static void hd_direct(u64 word, const u64 *o, const struct m4_cb_blackbox *b, in
     struct hd_call *const c = hd_note(word, o[0], HD_DIRECT, o[3], o[4], b->n_comp_enc, b->n_ind_split, marks);
     if (c) for (int i = 0; i < 3; i++) { c->groups[i] = (uint32_t)o[5 + i]; c->threads[i] = (uint32_t)o[8 + i]; }
 }
-// The operands of K_INDIRECT. `cut`: the checked numbers for the processor, NULL: the GPU takes those of the title.
+// The operands of K_INDIRECT. `cut`: the checked numbers, which the GPU was given, for the processor. NULL: the GPU takes those of the title.
 static void hd_told(u64 word, const u64 *o, const struct m4_cb_blackbox *b, int marks, const uint8_t *cut)
 {
     const int compute = o[0] == 2;
@@ -432,7 +432,7 @@ static void hd_settings(struct hd_text *t, u64 picture)
 {
     hd_put(t, "== settings\n%s, process %d, %.1f s after the first submission\n", hd_mac, getpid(), tl_now() - hd_born);
     // Those of them that hold without being named, as they are used. The rest is the title's side's.
-    hd_put(t, "in use: WINMAC_METAL_DIRECT_INDIRECT_COMPUTE=%d WINMAC_M4_ROW_WAIT=%d WINMAC_M4_COUNTS_CLEAR=%d WINMAC_M4_RAY_START=%d\n", gl_now(picture), ir_on(), cm_whole(), rs_set());
+    hd_put(t, "in use: WINMAC_METAL_DIRECT_INDIRECT_COMPUTE=%d WINMAC_M4_GROUP_CHECK=%d WINMAC_M4_ROW_WAIT=%d WINMAC_M4_COUNTS_CLEAR=%d WINMAC_M4_RAY_START=%d\n", gl_now(picture), gk_on(), ir_on(), cm_whole(), rs_set());
     // What has a path in it may name somebody.
     for (char **e = *_NSGetEnviron(); e && *e; e++) {
         const char *const is = strchr(*e, '=');

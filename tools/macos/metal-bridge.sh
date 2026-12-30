@@ -45,10 +45,12 @@ wire_src="$(cd "$(dirname "$0")/../metal/bridge" && pwd)"
 /usr/bin/clang++ -arch "$arch" $arch_flags -std=c++20 -mmacosx-version-min=15.0 -O2 -g -fobjc-arc -fvisibility=hidden -Wall \
     -I"$wire_src" -x objective-c++ -c "$wire_src/redstone-glue.h" -o "$out/redstone-$arch.o"
 set -- "$@" -x none "$out/redstone-$arch.o" -lc++
+# Its two networks on the Neural Engine: a library of its own beside the bridge, which is opened with WINMAC_REDSTONE_NEURAL=1 alone. macOS has none for a program under Rosetta.
+[ "$arch" != arm64 ] || sh "$(cd "$(dirname "$0")" && pwd)/redstone/engine.sh" "$out/$unix/redstone-engine.dylib" || echo "metal-bridge.sh: no library for the Neural Engine, the bridge goes without it" >&2
 dualsense_src="$(cd "$(dirname "$0")" && pwd)/dualsense.m"
 /usr/bin/clang -arch "$arch" $arch_flags "$@" -O2 -g -fobjc-arc -fvisibility=hidden \
     -I"$wire_src" -Wall -Wno-unused-function -dynamiclib -install_name @rpath/winmac_metal.so -o "$so" \
-    -x objective-c - "$dualsense_src" -lz -framework Metal -framework MetalFX -framework QuartzCore -framework Foundation -framework AppKit -framework GameController -framework CoreHaptics <<'OBJC'
+    -x objective-c - "$dualsense_src" -lz -framework Metal -framework MetalFX -framework QuartzCore -framework Foundation -framework AppKit -framework GameController -framework CoreHaptics -framework ImageIO <<'OBJC'
 // The unix side of WinMac's Metal backend. Wine calls these entries from
 // winmac.exe through ntdll's __wine_unix_call with one argument pointer, on
 // the calling thread's unix stack (1 MiB). Every argument struct holds only
@@ -1049,6 +1051,7 @@ static _Atomic int m4_nursery_on, m4_nursery_pending;
 static NSMutableSet *m4_bulk_add, *m4_bulk_rem;
 static void res_kick(void);
 #include "error-reason.h"
+#include "fault-address.h"
 // ---- begin haenger_kopf.inc.m (agenten/haenger/abhilfe/haenger.py) ----
 // Two runs ended with the GPU at 100 % for 30 s and no frame. S19-01 (23 December) is explained: the process had been stopped for 2 s, macOS had taken memory back, and work was submitted before
 // the answer to the next request was there (macOS wrote a report of a page fault). SM4 (24 December) is NOT explained: no error, no report, the memory was there. WINMAC_M4_RESID_WARTEN is against
@@ -1302,6 +1305,7 @@ static void hf_ende(int platz, int gut)
 }
 // For WINMAC_M4_WEITER: how many there were, the last number given out when the latest one came, and whether macOS has closed the queue for good.
 static _Atomic u64 hf_fehler_n, hf_fehler_bis;
+static _Atomic u64 hf_fehler_voll;                  // of these, lost with "out of memory": winmac.exe hears of it with entry 20 and lets go what it can (tight-memory.h). One that is only played counts too
 static _Atomic int hf_fehler_zu;
 // WINMAC_M4_WEITER: an order that built ray tracing structures was lost. From then on a top level gets no instances, and what reads a structure (a refit, a copy) is left out.
 static _Atomic int hf_ohne_strahlen;
@@ -1320,7 +1324,9 @@ static void hf_fehler(u64 serie, NSError *e)        // e: nil for one that is on
         atomic_store_explicit(&hf_fehler_ns, now_ns(), memory_order_release);
     }
     hw_hoch(&hf_fehler_bis, atomic_load(&hf_nr));
+    if (!e || er_code(e) == 8) atomic_fetch_add(&hf_fehler_voll, 1);
     atomic_fetch_add_explicit(&hf_fehler_n, 1, memory_order_release);
+    if (er_code(e) == 11 && er_page_fault) er_page_fault(serie);        // fault-address.h
 }
 // Called by keep_resident(), residency_lock held: before it asks for both lists, and when the answers are there.
 static struct { u64 von, pause, aelt; int alt; } hw_g;
@@ -1535,6 +1541,7 @@ static void unresident(id<MTLAllocation> allocation)
 {
 #if defined(__MAC_26_0)
     hw_fest_weg(allocation);
+    if ([allocation conformsToProtocol:@protocol(MTLBuffer)]) fa_let_go((id<MTLBuffer>)allocation);         // fault-address.h
 #endif
     if (res_queue_on()) {
         os_unfair_lock_lock(&pend_lock);
@@ -2250,6 +2257,7 @@ static _Atomic u64 tm_bild;
 static void wk_report(char kind, u64 frame, double end, u64 seen);       // wake.h
 static void al_pair_over(char art, u64 count, double from, double to, int well);        // anti-lag-glue.h
 static void sp_order(char kind, u64 picture, double from, double to, int well);         // slow-passes.h
+static void fn_works(double from, double to);                                           // fg-neural.h
 // `fehler`: nil for an order that was done. One that was not has the reason behind the 0, as a number of its own (error-reason.h; 0: not said).
 static void tm_zeit(char art, u64 bild, u64 abgabe, double von, double bis, u64 gesehen, int gut, NSError *fehler)
 {
@@ -2257,6 +2265,7 @@ static void tm_zeit(char art, u64 bild, u64 abgabe, double von, double bis, u64 
     wk_report(art, bild, bis, gesehen);
     if (art == 'g' || art == 'k' || art == 'p') al_pair_over(art, bild, von, bis, gut);
     sp_order(art, bild, von, bis, gut);
+    fn_works(von, bis);
     char grund[24] = "1";
     if (!gut) snprintf(grund, sizeof grund, "0 %ld", er_code(fehler));
     fprintf(stderr, "GPUCLOCK %c %llu %llu %llu %llu %llu %s\n", art, (unsigned long long)bild, (unsigned long long)abgabe, (unsigned long long)(von * 1e9), (unsigned long long)(bis * 1e9), (unsigned long long)gesehen, grund);
@@ -2266,6 +2275,7 @@ static void tm_zeit(char art, u64 bild, u64 abgabe, double von, double bis, u64 
 // launcher from before it leaves it out as well: no single letter behind GPUCLOCK, and a word less than the others.
 static void tm_mfx(u64 bild, u64 abgabe, double von, double bis)
 {
+    fn_works(von, bis);
     if (von > 0 && bis > von) fprintf(stderr, "GPUCLOCK mfx %llu %llu %llu %llu %llu\n", (unsigned long long)bild, (unsigned long long)abgabe, (unsigned long long)(von * 1e9), (unsigned long long)(bis * 1e9), (unsigned long long)now_ns());
 }
 // An order on the old Metal 3 queue, timed and watched like those of Metal 4: without it a picture that goes this way (the counter in the
@@ -2438,6 +2448,7 @@ static MTL4RenderPassDescriptor *m4_rp_reuse API_AVAILABLE(macos(26.0));
 static uint32_t m4_rp_att_mask;
 static NSHashTable *m4_res_known;
 
+#include "tight-memory.h"
 static os_unfair_lock m4_pool_lock = OS_UNFAIR_LOCK_INIT;
 static id<MTL4CommandAllocator> m4_pool_alloc[64] API_AVAILABLE(macos(26.0));
 static id<MTL4CommandBuffer> m4_pool_cb[64] API_AVAILABLE(macos(26.0));
@@ -2944,18 +2955,19 @@ static void m4_acquire_pair(id<MTL4CommandAllocator> *out_alloc, id<MTL4CommandB
 
 // WINMAC_M4_RING_TRIM: a command allocator keeps its memory through a reset. The pool hands out the pair that came back last, so
 // the ones below its lowest mark rested all the time; all but two of them go.
-static void m4_pool_trim(u64 after) API_AVAILABLE(macos(26.0))
+// `now`: do not wait for the next look, and all of them go: the memory has just run short (tight-memory.h).
+static void m4_pool_trim(u64 after, int now) API_AVAILABLE(macos(26.0))
 {
     static u64 looked;      // under m4_pool_lock
     NSMutableArray *gone = nil;
     const u64 t = now_ns();
     os_unfair_lock_lock(&m4_pool_lock);
-    if (!looked) {
+    if (!looked && !now) {
         looked = t;
         m4_pool_low = m4_pool_n;
-    } else if (t - looked >= after) {
-        const int drop = m4_pool_low - 2;
-        if (drop > 0 && drop <= m4_pool_n) {
+    } else if (now || t - looked >= after) {
+        const int drop = tm_drop(m4_pool_n, m4_pool_low, now || atomic_load(&tm_over));
+        if (drop) {
             gone = [NSMutableArray new];
             for (int i = 0; i < drop; i++) {
                 atomic_fetch_add(&m4_ring_gone, (long long)m4_pool_alloc[i].allocatedSize);
@@ -2989,8 +3001,9 @@ static void m4_return_pair(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb
         m4_pool_n++;
     }
     os_unfair_lock_unlock(&m4_pool_lock);
-    const u64 after = m4_ring_trim_ns();
-    if (after) m4_pool_trim(after);
+    const u64 after = tm_every(m4_ring_trim_ns());
+    const int now = atomic_load_explicit(&tm_now, memory_order_relaxed) && atomic_exchange(&tm_now, 0);
+    if (after || now) m4_pool_trim(after, now);
 }
 
 // WINMAC_M4_ERHOLUNG=1 (off unless set), the bridge's half of winmac-gpu's metal/recovery.rs. After an error FSR 4 goes on with a new history and is given up at the third such error, each
@@ -3036,20 +3049,27 @@ static int erh_played(u64 serial, int bau)
     return 1;
 }
 
-// A command buffer of submission `serial` had an error. Called before it is counted and before the submission counts as finished.
+// A command buffer of submission `serial` had an error. Called before it is counted and before the submission counts as finished. `with_fsr4`: FSR 4 was in it, and what that means (fsr4-blame.h).
+static void fb_note(int first, int is);             // it counts against FSR 4. first: no other one did in the last ERH_FSR4_FRAMES frames
+static int fb_most(void);
+static const char *fb_away(void);
 static void erh_failed(u64 serial, int with_fsr4)
 {
     static _Atomic u64 place, said;
+    static const char *_Atomic gone = "stays off from now on";
+    const int counts = with_fsr4 && with_fsr4 != 3;  // 3: FB_OTHERS
 #ifdef WINMAC_HAVE_FSR4
     static _Atomic u64 fsr4_frame;
-    if (with_fsr4) {
+    if (counts) {
         const u64 frame = atomic_load(&fsr4_presents);
-        if (frame - atomic_exchange(&fsr4_frame, frame) >= ERH_FSR4_FRAMES) atomic_store(&erh_fsr4_errors, 0);
+        const int first = frame - atomic_exchange(&fsr4_frame, frame) >= ERH_FSR4_FRAMES;
+        if (first) atomic_store(&erh_fsr4_errors, 0);
+        fb_note(first, with_fsr4);
     }
 #endif
-    const int errors = with_fsr4 ? atomic_fetch_add(&erh_fsr4_errors, 1) + 1 : atomic_load(&erh_fsr4_errors);
+    const int errors = counts ? atomic_fetch_add(&erh_fsr4_errors, 1) + 1 : atomic_load(&erh_fsr4_errors), most = fb_most();
 #ifdef WINMAC_HAVE_FSR4
-    if (with_fsr4 && errors >= ERH_FSR4_ERRORS) atomic_store(&fsr4_failed, 1);
+    if (counts && errors >= most && !atomic_exchange(&fsr4_failed, 1)) atomic_store(&gone, fb_away());
 #endif
     atomic_store(&erh_fsr4_anew, 1);
     atomic_store(&erh_mfx_anew, 1);
@@ -3061,7 +3081,7 @@ static void erh_failed(u64 serial, int with_fsr4)
     const u64 line = atomic_fetch_add(&said, 1) + 1;
     if (line <= 32 || !(line & (line - 1)))
         fprintf(stderr, "winmac_metal: WINMAC_M4_ERHOLUNG: submission %llu had an error (%s FSR 4 in it, %d such so far): FSR 4 %s; %s\n", serial,
-                with_fsr4 ? "with" : "without", errors, errors >= ERH_FSR4_ERRORS ? "stays off from now on" : "goes on with a new history",
+                with_fsr4 ? "with" : "without", errors, errors >= most ? atomic_load(&gone) : "goes on with a new history",
                 told ? "winmac is told" : "winmac does not ask for its number");
 }
 
@@ -3689,6 +3709,20 @@ static CGFloat window_scale(void)
 }
 
 static BOOL picture_fit_enabled(void);
+// Whether a picture of the world has come yet: one that was scaled up, or many in a row with as much in them as only the world has (SHOWS_WORLD). What the
+// title shows before that, its maker's logo and the pictures while it loads, is made for 16:9, and it stretches it over all of its picture. So until then a
+// picture of another shape is shown in 16:9, with bars, and that is right again. So is one while it loads later (SHOWS_LOADING).
+static _Atomic int picture_world;
+// The picture is shown in 16:9, the shape of all the title's own sizes. In another one (WINMAC_PICTURE_ASPECT=16x10 or 21x9, off unless set; winmac-loader's
+// shape.rs) it is shown as wide and high as the title's picture is, for as long as that has the shape asked for. That goes by the picture and not by the
+// switch: where winmac.exe has left the shape out, all is shown as without it. 0: 16:9, else across << 16 | down.
+static _Atomic uint32_t picture_has;
+struct picture_form { int across, down; };
+static struct picture_form picture_form(void)
+{
+    const uint32_t has = atomic_load_explicit(&picture_has, memory_order_relaxed);
+    return has ? (struct picture_form){ (int)(has >> 16), (int)(has & 0xffff) } : (struct picture_form){ 16, 9 };
+}
 // In which steps the window's screen changes its picture, and how soon it can do it again (ns; 0 steps: an Adaptive-Sync screen, or not known yet).
 static _Atomic u64 screen_step_ns, screen_least_ns;
 
@@ -3738,12 +3772,14 @@ static CGSize fit_layer_main(void)
     if (forced_w == 0 && m4_present_direct_16_9_on() && picture_fit_enabled() && pixels.width >= 1 && pixels.height >= 1) {
         double orig_w = floor(pixels.width + 0.5);
         double orig_h = floor(pixels.height + 0.5);
-        if (pixels.width * 9.0 > pixels.height * 16.0 + 0.5) {
-            pixels.width = fmax(1.0, floor(pixels.height * 16.0 / 9.0));
+        const struct picture_form form = picture_form();
+        const double across = form.across, down = form.down;
+        if (pixels.width * down > pixels.height * across + 0.5) {
+            pixels.width = fmax(1.0, floor(pixels.height * across / down));
             if ((((long long)orig_w - (long long)pixels.width) & 1LL) && pixels.width >= 2.0)
                 pixels.width -= 1.0;
-        } else if (pixels.width * 9.0 + 0.5 < pixels.height * 16.0) {
-            pixels.height = fmax(1.0, floor(pixels.width * 9.0 / 16.0));
+        } else if (pixels.width * down + 0.5 < pixels.height * across) {
+            pixels.height = fmax(1.0, floor(pixels.width * down / across));
             if ((((long long)orig_h - (long long)pixels.height) & 1LL) && pixels.height >= 2.0)
                 pixels.height -= 1.0;
         }
@@ -3949,7 +3985,7 @@ static void press_down(NSEvent *event, uint32_t bit, int pressure)
 {
     int capable = pressure && (event.associatedEventsMask & NSEventMaskPressure) != 0;
     os_unfair_lock_lock(&mouse_lock);
-    if (bit != 4u && !(mouse_held & 3u)) {
+    if ((bit & 3u) && !(mouse_held & 3u)) {
         press_pressure = 0.0;
         press_stage = 0;
         press_seen = 0;
@@ -3957,20 +3993,22 @@ static void press_down(NSEvent *event, uint32_t bit, int pressure)
     }
     mouse_held |= bit;
     mouse_pressed |= bit;
-    u64 n = bit != 4u ? ++press_downs : 0;
+    u64 n = bit & 3u ? ++press_downs : 0;
     os_unfair_lock_unlock(&mouse_lock);
     if (pressure && n && n <= 5)
         fprintf(stderr, "winmac_metal: click %llu (button %u): associatedEventsMask 0x%llx, pressure device %d\n",
             (unsigned long long)n, bit, (unsigned long long)event.associatedEventsMask, capable);
 }
 
-// The bit of a mouse button's event; 0 for the buttons at the side of a mouse, which do nothing here.
+// The bit of a mouse button's event: 8 and 16 for the two buttons at the side of a mouse, which only do something with keys
+// of one's own (WINMAC_KEY_BINDINGS); 0 for any other.
 static uint32_t mouse_bit(NSEvent *event)
 {
     NSEventType type = event.type;
     if (type == NSEventTypeLeftMouseDown || type == NSEventTypeLeftMouseUp) return 1u;
     if (type == NSEventTypeRightMouseDown || type == NSEventTypeRightMouseUp) return 2u;
-    return event.buttonNumber == 2 ? 4u : 0u;
+    NSInteger n = event.buttonNumber;
+    return n >= 2 && n <= 4 ? 1u << n : 0u;
 }
 
 // The notch of the wheel in `event`: 1 down (towards the hand), -1 up, 0 none, the same with "Natural scrolling" on or
@@ -3996,6 +4034,64 @@ static int wheel_notch(NSEvent *event)
     if (fabs(moved) < due) return 0;
     due += 100.0;
     return moved > 0.0 ? 1 : -1;
+}
+
+// Steam turns a controller into a mouse and keys for the desktop while it runs beside a game that is not its own. While the
+// controller is read here (dualsense.m), the title would get it twice, so what Steam makes of it does not count
+// (`WINMAC_PAD_ECHO`, on unless 0; what gets by here gameinput_echo.rs takes out). An event that a program has made names
+// its process, one of a real mouse or keyboard names none and is through with that one look.
+#include <libproc.h>
+extern int wm_pad_read(void);
+
+static int named_steam(const char *name) { return !strncasecmp(name, "steam", 5); }
+
+// Whether an event made by the process `maker` (0: by nobody) is a second time what the controller says: `steam` asks
+// whether that process is Steam, `pad` whether a controller is read here.
+static int pad_echo(int on, int64_t maker, int (*steam)(int64_t), int (*pad)(void))
+{
+    return on && maker > 0 && steam(maker) && pad();
+}
+
+// Asked once for each process. On the main thread.
+static int is_steam(int64_t pid)
+{
+    static struct { int64_t pid; int steam; } known[8];
+    static unsigned next;
+    for (unsigned i = 0; i < 8; ++i) if (known[i].pid == pid) return known[i].steam;
+    char name[2 * MAXCOMLEN + 1] = "";
+    proc_name((int)pid, name, sizeof name); // empty where the system does not say it
+    unsigned at = next++ % 8;
+    known[at].pid = pid;
+    known[at].steam = named_steam(name);
+    return known[at].steam;
+}
+
+// Shift, Control, Option and Command send no key down but a change of the flags: whether the key of `event` is down now.
+static int modifier_down(NSEvent *event)
+{
+    NSEventModifierFlags flag = 0;
+    switch (event.keyCode) {
+        case 54: case 55: flag = NSEventModifierFlagCommand; break;
+        case 56: case 60: flag = NSEventModifierFlagShift; break;
+        case 58: case 61: flag = NSEventModifierFlagOption; break;
+        case 59: case 62: flag = NSEventModifierFlagControl; break;
+    }
+    return (event.modifierFlags & flag) != 0;
+}
+
+static u64 pad_echoes;
+static int event_echoes_pad(NSEvent *event)
+{
+    static int on = -1;
+    if (on < 0) on = !env_off("WINMAC_PAD_ECHO");
+    // What is let go is always let go: it may have been pressed before the controller was there.
+    NSEventType type = event.type;
+    if (type == NSEventTypeLeftMouseUp || type == NSEventTypeRightMouseUp || type == NSEventTypeOtherMouseUp) return 0;
+    if (type == NSEventTypeFlagsChanged && !modifier_down(event)) return 0;
+    CGEventRef e = event.CGEvent;
+    if (!e || !pad_echo(on, CGEventGetIntegerValueField(e, kCGEventSourceUnixProcessID), is_steam, wm_pad_read)) return 0;
+    if (!pad_echoes++) fprintf(stderr, "winmac_metal: Steam makes a mouse and keys of the controller that is read here: they do not count (WINMAC_PAD_ECHO)\n");
+    return 1;
 }
 
 static void install_mouse_monitor_main(void)
@@ -4042,7 +4138,8 @@ static void install_mouse_monitor_main(void)
         | NSEventMaskOtherMouseDown
         | NSEventMaskOtherMouseUp
         | NSEventMaskScrollWheel
-        | NSEventMaskKeyDown;
+        | NSEventMaskKeyDown
+        | NSEventMaskFlagsChanged;
     if (pressure) mask |= NSEventMaskPressure;
     fprintf(stderr, "winmac_metal: mouse look monitor on (window %s, pressure %d)\n", win ? "found" : "not yet", pressure);
     [NSEvent addLocalMonitorForEventsMatchingMask:mask handler:^NSEvent *(NSEvent *event) { WM_X86_ORDER
@@ -4056,6 +4153,9 @@ static void install_mouse_monitor_main(void)
             }
         }
         NSEventType type = event.type;
+        // A key ends here, or Wine would have it. Wine may move its own pointer.
+        if (event_echoes_pad(event)) return type == NSEventTypeKeyDown || type == NSEventTypeFlagsChanged ? nil : event;
+        if (type == NSEventTypeFlagsChanged) return event;
         if (type == NSEventTypePressure) {
             double pr = event.pressure;
             int stage = (int)event.stage;
@@ -5045,11 +5145,19 @@ static int fg_plan_two(u64 now)
 }
 static double al_forecast(u64 frame, u64 now, double *took);        // anti-lag-glue.h
 static void al_shown(u64 frame, int real, double time);
-static int fg_plan_pair(FGPair *pair, u64 frame, u64 called, u64 held, int alone, int fresh)
+// What is told of a made picture that is calculated elsewhere, on the Neural Engine (s): it is done so long after its order on the old queue (`behind`), or at `done` if nobody knows about that order.
+// From the title's call until the chip is through with the title's own takes `front`, and one picture of the title's `took`: the plan would count the other one's time as the title's.
+struct fg_elsewhere { double behind, done, front, took; };
+static int fg_plan_pair(FGPair *pair, u64 frame, u64 called, u64 held, int alone, int fresh, const struct fg_elsewhere *by)
 {
-    double took = 0;
-    const double sure = alone ? 0 : al_forecast(frame, called + held, &took);
+    double took = 0, sure = alone ? 0 : al_forecast(frame, called + held, &took);
+    if (by && sure > 0) sure += by->behind;
     os_unfair_lock_lock(&spacing_lock);
+    if (by) {
+        if (!(sure > 0)) sure = by->done;
+        took = took > 0 ? fmin(took, by->took) : by->took;
+        fg_plan.done = by->front;
+    }
     fg_plan.sure = sure;
     fg_plan.sure_took = took;
     const int planned = plan_pair(&fg_plan, pair, called * 1e-9, held * 1e-9, alone, fresh);
@@ -5069,7 +5177,7 @@ static void al_sleep(double seconds)
 // What the window really showed, every 5 s: the only place where it can be seen whether made pictures are spread evenly.
 static struct {
     u64 since; int made, lost, before_n, after_n, both_n; double before, after, uneven, real; int costs; double cost;
-    int alone, planned, off_n, clock_n, by_chip, idle; double way, held, off, clock;            // with even gaps: see fg_tell_plan
+    int alone, planned, off_n, clock_n, by_chip, idle, early; double way, held, off, clock;            // with even gaps: see fg_tell_plan
 } fg_told;               // under spacing_lock
 // On how much of the picture the title's displays are (fg_displays), and whether they are told from the world there: from ten pictures in a row on that
 // look like it, until thirty in a row do not (a title that blends its world itself).
@@ -5085,6 +5193,7 @@ static void fg_tell_plan(const FGPair *p)
     fg_told.by_chip += p->planned && p->by_chip;
     fg_told.way += (p->alone ? p->shown_real : p->shown_made) - p->ready;
     if (p->alone) { fg_told.alone++; return; }
+    fg_told.early += p->shown_made < p->ready + PLAN_DONE;
     if (p->planned) { fg_told.planned++; fg_told.off += fabs(p->shown_made - p->made) + fabs(p->shown_real - p->real); }
     if (p->before > 0 && p->clock > 0 && p->clock < 0.25 && p->shown_made - p->before < 0.25) {
         fg_told.clock += fabs(p->shown_made - p->before - p->clock * 0.5) + fabs(p->shown_real - p->shown_made - p->clock * 0.5);
@@ -5127,6 +5236,7 @@ told:
         n += snprintf(more + n, sizeof more - n, "; %d by the chip's pace of %.1f ms, which waited for the window %d times", fg_told.by_chip, fg_plan.pair * 1e3, fg_told.idle);
         if (fg_told.alone) n += snprintf(more + n, sizeof more - n, "; %d real ones alone%s", fg_told.alone, fg_plan.tight ? ", the title is too fast for two" : "");
         if (fg_plan.coarse > 0) n += snprintf(more + n, sizeof more - n, "; whole steps");
+        if (fg_plan.blind) n += snprintf(more + n, sizeof more - n, "; this screen does not wait for the chip, %d were on it before that was done", fg_told.early);
     }
     fprintf(stderr, "winmac_metal: frame generation (5 s): %d made, on screen %.1f ms after a real picture and %.1f ms before the next (uneven by %.1f ms), %d not shown%s\n",
             fg_told.made, fg_told.before_n ? fg_told.before * 1e3 / fg_told.before_n : 0.0, fg_told.after_n ? fg_told.after * 1e3 / fg_told.after_n : 0.0,
@@ -5138,8 +5248,10 @@ told:
 }
 // Notes when a made picture (nil: there is none) and the real one after it are shown. `steer`: the wait to ask for, corrected by it; else 0. `plan`: what
 // they were planned for, or nothing; `cb` then says when they were done.
-// The handlers may come in any order, and none keeps a drawable.
-static double fg_pair(id<MTLCommandBuffer> cb, id<MTLDrawable> made, id<MTLDrawable> real, u64 frame, double dt, int steer, int reset, const FGPair *plan)
+// The handlers may come in any order, and none keeps a drawable. `ends`: the made one goes over the Neural Engine (fg-neural.h). Then the block that comes back is told once when the chip began
+// with it, when it was done, and whether it was shown.
+typedef void (^fg_end)(double begun, double ready, int shown);
+static double fg_pair(id<MTLCommandBuffer> cb, id<MTLDrawable> made, id<MTLDrawable> real, u64 frame, double dt, int steer, int reset, const FGPair *plan, fg_end __strong *ends)
 {
     const double target = fmin(0.030, fmax(0.004, dt * 0.5));
     os_unfair_lock_lock(&spacing_lock);
@@ -5148,9 +5260,10 @@ static double fg_pair(id<MTLCommandBuffer> cb, id<MTLDrawable> made, id<MTLDrawa
     os_unfair_lock_unlock(&spacing_lock);
     const int planned = plan != NULL, alone = !made;
     __block FGPair pair = planned ? *plan : (FGPair){ .planned = 0 };
-    __block int missing = 1 + !alone + planned;
+    __block int missing = 1 + !alone + planned, told = 0;
     void (^here)(int, double) = ^(int which, double time) {
         os_unfair_lock_lock(&spacing_lock);
+        if (which == 0 && told++) { os_unfair_lock_unlock(&spacing_lock); return; }         // one that was left out: whatever the window says of it as well
         if (which == 0) pair.shown_made = time;
         else if (which == 1) pair.shown_real = time;
         else if ((pair.ready = time) > 0) plan_done(&fg_plan, &pair);
@@ -5169,7 +5282,12 @@ static double fg_pair(id<MTLCommandBuffer> cb, id<MTLDrawable> made, id<MTLDrawa
     };
     if (made) [made addPresentedHandler:^(id<MTLDrawable> d) { WM_X86_ORDER al_shown(frame, 0, d.presentedTime); here(0, d.presentedTime); }];
     [real addPresentedHandler:^(id<MTLDrawable> d) { WM_X86_ORDER here(1, d.presentedTime); }];
-    if (planned) [cb addCompletedHandler:^(id<MTLCommandBuffer> done) { WM_X86_ORDER
+    if (ends) *ends = ^(double begun, double ready, int shown) {
+        pair.begun = begun > 0 ? begun : pair.given;
+        if (planned) here(2, ready);
+        if (!shown) here(0, 0);
+    };
+    else if (planned) [cb addCompletedHandler:^(id<MTLCommandBuffer> done) { WM_X86_ORDER
         const double begun = done.GPUStartTime;
         pair.begun = begun > 0 ? begun : pair.given;
         here(2, done.status == MTLCommandBufferStatusCompleted ? done.GPUEndTime : 0);
@@ -5252,8 +5370,8 @@ static void fg_swap(void)
     u = fg_prev_usage; fg_prev_usage = fg_curr_usage; fg_curr_usage = u;
 }
 
-// From now on `kind` makes the pictures (0: none are made). Under submit_lock: a history starts over, and what this picture has kept is not used.
-static void fg_turn(int kind)
+// From now on `kind` makes the pictures (0: none are made), for the log `how` and `why`. Under submit_lock: a history starts over, and what this picture has kept is not used.
+static void fg_turn(int kind, const char *how, const char *why)
 {
     static const char *const name[3] = { "off", "by MetalFX", "by AMD Redstone" };
     if (kind == mfx_fg_enabled) return;
@@ -5265,7 +5383,7 @@ static void fg_turn(int kind)
     os_unfair_lock_lock(&spacing_lock);
     memset(&fg_told, 0, sizeof fg_told);
     os_unfair_lock_unlock(&spacing_lock);
-    fprintf(stderr, "winmac_metal: frame generation %s (the settings)\n", name[kind]);
+    fprintf(stderr, "winmac_metal: frame generation %s%s%s\n", name[kind], how, why);
 }
 // Why frame generation makes no frame, said once for each reason (after WinMac 47ee61d). The starter says it after the game.
 static void fg_idle(unsigned reason, const char *why)
@@ -5274,6 +5392,7 @@ static void fg_idle(unsigned reason, const char *why)
     if (atomic_fetch_or(&said, 1u << reason) & (1u << reason)) return;
     fprintf(stderr, "winmac_metal: frame generation makes no frame: %s\n", why);
 }
+#include "fg-instead.h"
 
 // The snapshot of an upscale's depth and motion needs these. What is missing is said, the upscale itself goes on.
 static _Atomic int fg_asked;                     // an upscale came by while frame generation was on
@@ -5594,6 +5713,9 @@ static id<MTLFXFrameInterpolator> mfx_get_frame_interpolator(
 //   op 3: whether the title may draw in HDR (hdr.h).
 //   op 4: the menu as words and numbers (`value` bytes at `pixels`, crates/winmac-hle/src/settings/menu/hybrid.rs) for a drawable of
 //         `width` x `height`: drawn here (hybrid-menu.h) and shown at place 0 like a picture of op 0. `ok` 0: it was not, send one.
+//   op 5: a photo of the title's picture (photo.h), on whatever thread the title asks for it. `slot` 0 takes one, and the name of its file goes to the
+//         `pitch` bytes at `pixels`; 1 waits at most `value` ms until the file of the last one is written. `ok` 1: well, else `value` says why not.
+//   op 6: what the button guide writes on the keyboard's keys (`value` bytes at `pixels`: eight words with a tab between them; none: its own).
 #define PANELS 3
 static id<MTLTexture> panel_tex[PANELS];
 static u64 panel_place[PANELS], panel_inset[PANELS];
@@ -5951,6 +6073,7 @@ static hinweis_danach hinweis_flug(int w, hinweis_danach danach)
 #include "hdr.h"
 #include "input-guide.h"
 #include "hybrid-overlay.h"
+#include "photo.h"
 
 extern int wm_guide_dualsense(void);
 static unsigned ig_requested;  // Live option 5, serialized with presents
@@ -6029,7 +6152,7 @@ static NTSTATUS panel(void *p)
             mfx_fg_init();
             const int want = a->value >= 3 ? mfx_fg_env : (int)a->value;
             pthread_mutex_lock(&submit_lock);
-            fg_turn(atomic_load(&hdr_told) && !hdr_fg ? 0 : want & mfx_fg_ok);
+            fg_choose(atomic_load(&hdr_told) && !hdr_fg ? 0 : want & mfx_fg_ok);
             pthread_mutex_unlock(&submit_lock);
             a->value = mfx_fg_enabled;
             a->ok = mfx_fg_ok;
@@ -6055,6 +6178,11 @@ static NTSTATUS panel(void *p)
             a->ok = 1;
         } else if (a->op == 3) {
             a->ok = hdr_ask(&a->value);
+        } else if (a->op == 5 && a->slot <= 1 && (a->slot || (a->pixels && a->pitch))) {
+            a->value = (u64)(a->slot ? ph_ended((unsigned)a->value) : ph_take((char *)(uintptr_t)a->pixels, a->pitch));
+            a->ok = a->value == PH_GOOD;
+        } else if (a->op == 6) {
+            a->ok = ig_name((const char *)(uintptr_t)a->pixels, a->pixels ? a->value : 0);
         }
     }
     return 0;
@@ -6947,18 +7075,71 @@ static BOOL picture_fit_enabled(void)
     return !value || strcmp(value, "0") != 0;
 }
 
-// Fit the 16:9 picture to the drawable so this also works in Wine's borderless fullscreen.
+// Fit the picture to the drawable, in 16:9 or the shape it has (picture_form), so this also works in Wine's borderless fullscreen.
 static MTLViewport picture_viewport(NSUInteger width, NSUInteger height, BOOL fit)
 {
+    const struct picture_form form = picture_form();
+    const int across = form.across, down = form.down;
 #if defined(__MAC_26_0)
+    // Less than two lines off: the drawable was cut to this shape (fit_layer_main), or as good as has it.
     if (fit && m4_present_direct_16_9_on() &&
-        llabs((long long)width * 9LL - (long long)height * 16LL) < 32LL)
+        llabs((long long)width * down - (long long)height * across) < 2LL * across)
         return (MTLViewport){ 0, 0, (double)width, (double)height, 0, 1 };
 #endif
     double w = width, h = height;
-    if (fit && width * 9 > height * 16) w = fmax(1, floor(h * 16 / 9));
-    if (fit && width * 9 < height * 16) h = fmax(1, floor(w * 9 / 16));
+    if (fit && width * down > height * across) w = fmax(1, floor(h * across / down));
+    if (fit && width * down < height * across) h = fmax(1, floor(w * down / across));
     return (MTLViewport){ floor((width - w) / 2), floor((height - h) / 2), w, h, 0, 1 };
+}
+
+// The shape asked for: 0 none, else as in shape_forms.
+static const struct { const char *name; int across, down; } shape_forms[] = { { "16x9", 16, 9 }, { "16x10", 16, 10 }, { "21x9", 43, 18 } };
+static int shape_asked(void)
+{
+    static int asked = -1;
+    if (asked < 0) {
+        const char *e = getenv("WINMAC_PICTURE_ASPECT");
+        asked = 0;
+        for (int i = 1; e && i < (int)(sizeof shape_forms / sizeof shape_forms[0]); i++) if (strcmp(e, shape_forms[i].name) == 0) asked = i;
+    }
+    return asked;
+}
+
+// What picture_has is to be for a picture of w by h: its own form if that is the shape asked for, as near as winmac-loader's sizes are to it (0.8 %).
+static uint32_t picture_form_of(NSUInteger w, NSUInteger h)
+{
+    const int i = shape_asked();
+    if (!i || !w || !h || w > 16384 || h > 16384) return 0;
+    const long long is = (long long)w * shape_forms[i].down, of = (long long)h * shape_forms[i].across;
+    if (llabs(is - of) * 1000 > of * 8) return 0;
+    NSUInteger a = w, b = h;
+    while (b) { const NSUInteger c = a % b; a = b; b = c; }
+    return (uint32_t)(w / a) << 16 | (uint32_t)(h / a);
+}
+
+// What winmac.exe says a picture shows, by how much the title drew for it (present_args.refit; Shows in winmac-gpu's frame.rs). Its menu and its map scale
+// nothing up either and have the right shape, so nothing here tells them from a picture while it loads.
+enum { SHOWS_WORLD = 1 << 1, SHOWS_LOADING = 1 << 2 };
+
+// Where a shape was asked for, for every picture before it gets its place on the screen: picture_has by its size while the world is there, and a line when
+// that or the interface's size changes.
+static void picture_follow(id<MTLTexture> plane, id<MTLTexture> overlay, u64 shows)
+{
+    if (!plane) return;
+    static NSUInteger seen[5];
+    static int said;
+    // The second sign of the world: should nothing here ever scale a picture up, it would stay in 16:9 for good, flat or narrow.
+    if (shows & SHOWS_WORLD) atomic_store_explicit(&picture_world, 1, memory_order_relaxed);
+    const int come = atomic_load_explicit(&picture_world, memory_order_relaxed), world = come && !(shows & SHOWS_LOADING);
+    const NSUInteger now[5] = { plane.width, plane.height, overlay.width, overlay.height, world };
+    if (memcmp(seen, now, sizeof now) == 0) return;
+    memcpy(seen, now, sizeof now);
+    const uint32_t is = world ? picture_form_of(now[0], now[1]) : 0;
+    if (atomic_exchange_explicit(&picture_has, is, memory_order_relaxed) != is) fit_layer();     // its size goes by the shape too
+    if (said++ < 40)
+        fprintf(stderr, "winmac_metal: picture shape: picture %lux%lu, interface %lux%lu, shown in %d:%d%s\n",
+                (unsigned long)now[0], (unsigned long)now[1], (unsigned long)now[2], (unsigned long)now[3], picture_form().across, picture_form().down,
+                world ? "" : come ? " while the title loads" : " until the world comes");
 }
 
 static void set_picture_viewport(id<MTLRenderCommandEncoder> encoder, MTLViewport viewport)
@@ -6992,22 +7173,15 @@ static int present_shrinks(id<MTLTexture> plane, MTLViewport v)
     return 1;
 }
 
-// `pipes_left` and `pipes_done`: the PE side's pipeline queue, for the counter's shader rows. `refit`: its lowest bit; from bit 8 on
-// which of the planes hold PQ codes (WINMAC_HDR, hdr.h).
+// `pipes_left` and `pipes_done`: the PE side's pipeline queue, for the counter's shader rows. `refit`: its lowest bit; then what the picture shows
+// (SHOWS_WORLD, SHOWS_LOADING), and from bit 8 on which of the planes hold PQ codes (WINMAC_HDR, hdr.h). `ok`: its lowest byte, and in the next one what
+// became of AMD Redstone (`rs_no`, fg-instead.h).
 struct present_args { u64 frame, refit, texture, overlay, ok, width, height, cpu_ns, waited_ns, pipes_left, pipes_done; };
 #if defined(__MAC_26_0)
 static _Atomic u64 m4_prof_presents = 0;
 #endif
-// Whether AMD Redstone can make pictures of this format and size: it is made in the background the first time.
-static int rs_ready(MTLPixelFormat format, NSUInteger w, NSUInteger h, NSUInteger in_w, NSUInteger in_h)
-{
-    char why[256] = "";
-    const int r = redstone_ready(format, w, h, in_w, in_h, why, sizeof why);
-    if (r < 0) fg_idle(12, why);
-    return r > 0;
-}
-// 1: rs_out has the picture between `before` and `now`, 0: `now` begins a history, -1: nothing was encoded.
-static int rs_make(id<MTLCommandBuffer> cb, id<MTLTexture> now, id<MTLTexture> before, int fresh)
+// The picture between `before` and `now` as Redstone is asked for it.
+static struct redstone_picture rs_picture(id<MTLTexture> now, id<MTLTexture> before, int fresh)
 {
     const int own = rs_own();
     id<MTLTexture> depth = rs_depth[rs_turn], old = own && !fresh && rs_depth_no[!rs_turn] == rs_depth_used ? rs_depth[!rs_turn] : nil;
@@ -7016,6 +7190,13 @@ static int rs_make(id<MTLCommandBuffer> cb, id<MTLTexture> now, id<MTLTexture> b
     // Whole wires only with the last step of our own: AMD's goes by motion at half and by weights at three eighths of the size and hardly gains by them.
     if (own && rs_wires && rs_wires_no == rs_depth_no[rs_turn] && rs_wires_size[0] == now.width && rs_wires_size[1] == now.height) r.wires = rs_wires;
     r.take = redstone_take_args((uint32_t)depth.width, (uint32_t)depth.height, 1, 1, fg_snap_near, fg_snap_far, fg_snap_depth_rev);
+    return r;
+}
+// 1: rs_out has the picture between `before` and `now`, 0: `now` begins a history, -1: nothing was encoded.
+static int rs_make(id<MTLCommandBuffer> cb, id<MTLTexture> now, id<MTLTexture> before, int fresh)
+{
+    const struct redstone_picture r = rs_picture(now, before, fresh);
+    id<MTLTexture> depth = r.depth;
     char why[256] = "";
     const int made = redstone_make(cb, &r, why, sizeof why);
     if (made < 0) fg_idle(13, why);
@@ -7034,6 +7215,128 @@ static int rs_make(id<MTLCommandBuffer> cb, id<MTLTexture> now, id<MTLTexture> b
     }
     return made;
 }
+// A made picture and all it is drawn with: `made` between `before` and `now`, `whole` the title's picture with its displays, `displays` the title's own picture of them if it
+// has one, `motion` for the marks on that one. `fence`: the one of the queue it is drawn on. `marks`: whether they have been found already (fg_marks), -1: not looked for yet.
+struct fg_sheet {
+    __unsafe_unretained id<MTLTexture> target, made, before, now, whole, displays, motion;
+    __unsafe_unretained id<MTLRenderPipelineState> pipeline;
+    __unsafe_unretained id<MTLFence> fence;
+    struct fg_show how;
+    int kind, filter, fit, pq, fresh, marks;
+    MTLPixelFormat format;
+    NSUInteger in_w, in_h;
+    u64 frame;
+};
+// What of the title's own displays goes with the world is half way as well (fg-marks.h).
+// The motion is the one kept for whoever makes the pictures: MetalFX's in the title's units, AMD Redstone's in points already.
+static int fg_marks(id<MTLCommandBuffer> cb, const struct fg_sheet *s)
+{
+    id<MTLTexture> mk_motion = s->motion;
+    const float mk_x = s->kind == 2 ? 1 : fg_mv_scale_custom ? fg_mv_sx : fg_snap_mv_sx, mk_y = s->kind == 2 ? 1 : fg_mv_scale_custom ? fg_mv_sy : fg_snap_mv_sy;
+    if (mk_motion.width != s->in_w || mk_motion.height != s->in_h) mk_motion = nil;
+    return s->displays && overlay_pipeline && !hdr_now.overlay && marks_find(cb, s->displays, mk_motion, mk_x, mk_y, s->in_w, s->in_h, s->frame, s->fresh);
+}
+// Draws it as the window shows it. Under submit_lock. With HDR it returns what is to be called when that is over, or if it never comes to it.
+static hdr_after fg_draw(id<MTLCommandBuffer> cb, const struct fg_sheet *s, NSMutableArray *keep)
+{
+    id<MTLTexture> const itarget = s->target, out_c = s->made, cur_c = s->now, before = s->before, src = s->whole, overlay = s->displays;
+    id<MTLFence> const fence = s->fence;
+    const struct fg_show how = s->how;
+    const NSUInteger out_w = out_c.width, out_h = out_c.height;
+    MTLRenderPassDescriptor *ipass = [MTLRenderPassDescriptor renderPassDescriptor];
+    ipass.colorAttachments[0].texture = itarget;
+    ipass.colorAttachments[0].storeAction = MTLStoreActionStore;
+    ipass.colorAttachments[0].loadAction = s->fit ? MTLLoadActionClear : MTLLoadActionDontCare;
+    if (s->fit) ipass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1);
+    MTLViewport iviewport = picture_viewport(itarget.width, itarget.height, s->fit);
+    // Scaled to the window as the real one is below (WinMac 778106b). Drawn at the nearest texel, every second
+    // picture of a window larger than the title's picture was coarser than the one before it.
+    id<MTLTexture> iscaled = s->filter == 2 && !present_1to1(out_c, iviewport)
+        ? fx_prepare(out_c, hdr_scaled(out_c, itarget.pixelFormat), (NSUInteger)iviewport.width, (NSUInteger)iviewport.height) : nil;
+    // The guard compares with the two rendered pictures and the displays come from the title's, so all of it belongs in
+    // front of the scaler.
+    void (^shown)(id<MTLRenderCommandEncoder>, id<MTLRenderPipelineState>, struct fg_show) =
+        ^(id<MTLRenderCommandEncoder> e, id<MTLRenderPipelineState> pso, struct fg_show as) {
+            [e setRenderPipelineState:pso];
+            [e setFragmentTexture:out_c atIndex:0];
+            [e setFragmentTexture:before atIndex:1];
+            [e setFragmentTexture:cur_c atIndex:2];
+            [e setFragmentTexture:src atIndex:3];
+            [e setFragmentBytes:&as length:sizeof(as) atIndex:0];
+        };
+    id<MTLRenderPipelineState> special = how.guard || how.displays
+        ? fg_program(s->pq, iscaled ? fx_in.pixelFormat : hdr_now.on ? s->format : itarget.pixelFormat) : nil;
+    // What the scaler takes, or with HDR the program that turns codes into light.
+    id<MTLTexture> one = out_c;
+    id<MTLTexture> ahead = iscaled ? fx_in : special && hdr_now.on ? mfx_ensure_private_tex(
+        &fg_ahead, &fg_ahead_w, &fg_ahead_h, &fg_ahead_fmt, &fg_ahead_usage,
+        out_w, out_h, s->format, MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget, keep) : nil;
+    if (special && ahead) {
+        MTLRenderPassDescriptor *gpass = [MTLRenderPassDescriptor renderPassDescriptor];
+        gpass.colorAttachments[0].texture = ahead;
+        gpass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+        gpass.colorAttachments[0].storeAction = MTLStoreActionStore;
+        id<MTLRenderCommandEncoder> genc = [cb renderCommandEncoderWithDescriptor:gpass];
+        [genc waitForFence:fence beforeStages:MTLRenderStageFragment];
+        struct fg_show texels = how;
+        texels.linear = 0;
+        shown(genc, special, texels);
+        [genc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        if (!iscaled) [genc updateFence:fence afterStages:MTLRenderStageFragment];
+        [genc endEncoding];
+    }
+    if (!iscaled && hdr_now.on) {
+        one = ahead ?: one;
+        special = nil;
+    }
+    if (iscaled) {
+        if (!special) {
+            id<MTLBlitCommandEncoder> iblit = [cb blitCommandEncoder];
+            [iblit waitForFence:fence];
+            [iblit copyFromTexture:out_c toTexture:fx_in];
+            [iblit endEncoding];
+        }
+        fx_scaler.colorTexture = fx_in;
+        fx_scaler.outputTexture = fx_out;
+        fx_scaler.inputContentWidth = fx_iw; fx_scaler.inputContentHeight = fx_ih;
+        [fx_scaler encodeToCommandBuffer:cb];
+    }
+    const int marks = s->marks < 0 ? fg_marks(cb, s) : s->marks;
+    id<MTLRenderCommandEncoder> ienc = [cb renderCommandEncoderWithDescriptor:ipass];
+    if (s->fit) set_picture_viewport(ienc, iviewport);
+    [ienc waitForFence:fence beforeStages:marks ? MTLRenderStageVertex | MTLRenderStageFragment : MTLRenderStageFragment];
+    // The same table as for the real one, and all that is drawn over it as there.
+    if (hdr_now.on) for (NSUInteger at = 0; at <= 2; at += 2) [ienc setFragmentBuffer:hdr_tables offset:hdr_table_at() atIndex:at];
+    if (special && !iscaled) shown(ienc, special, how);
+    else {
+        [ienc setRenderPipelineState:(s->filter == 1 && present_linear_pipeline) ? hdr_or(present_linear_pipeline, HDR_LINEAR) : s->pipeline];
+        [ienc setFragmentTexture:iscaled ?: one atIndex:0];
+    }
+    [ienc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    if (overlay && overlay_pipeline) {
+        atomic_store_explicit(&fg_layer, 1, memory_order_relaxed);
+        if (!marks || !marks_draw(ienc, overlay, itarget.pixelFormat)) {
+            [ienc setRenderPipelineState:hdr_or(overlay_pipeline, HDR_OVERLAY)];
+            [ienc setFragmentTexture:overlay atIndex:0];
+            [ienc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        }
+    }
+    // The frame-rate overlay as the last real frame had it (its samples are the real frames').
+    if (fps_overlay_enabled() && fps_hud_pipeline && fg_hud_saved) {
+        [ienc setRenderPipelineState:hdr_or(fps_hud_pipeline, HDR_HUD)];
+        [ienc setVertexBytes:&fg_hud_last length:sizeof(fg_hud_last) atIndex:0];
+        [ienc setFragmentBytes:&fg_hud_last length:sizeof(fg_hud_last) atIndex:0];
+        [ienc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
+    }
+    draw_panels(ienc, iviewport);
+    if (ig_requested) ig_draw3(ienc, iviewport);
+    hinweis_male3(ienc, iviewport);
+    [ienc updateFence:fence afterStages:MTLRenderStageFragment];
+    [ienc endEncoding];
+    return hdr_now.on ? hdr_flight(nil) : nil;
+}
+#include "fg-neural.h"
+
 static NTSTATUS present(void *p)
 {
     al_presents(atomic_fetch_add_explicit(&tm_bild, 1, memory_order_relaxed) + 1, ((struct present_args *)p)->frame);
@@ -7050,16 +7353,19 @@ static NTSTATUS present(void *p)
         if (!layer) return 0;
         u64 start = now_ns();
         if ((a->refit & 1) && !event_refit_on()) fit_layer();
+        if (shape_asked()) picture_follow(a->texture ? OBJ(a->texture) : nil, a->overlay ? OBJ(a->overlay) : nil, a->refit);
         if (atomic_load(&hdr_told)) hdr_layer_for(a->refit >> 8);
         u64 asked = now_ns();
         mfx_fg_init();
         int want_fg = (mfx_fg_enabled && mfx_fg_ok && a->texture
                        && atomic_load_explicit(&fg_snap_valid, memory_order_acquire)
                        && atomic_load_explicit(&fg_prev_ready, memory_order_acquire));
+        if (fn_on() && !fn_free()) want_fg = 0;                     // not while the last one is still on its way over the Neural Engine
         const int fg_two = want_fg ? fg_plan_two(asked) : -1;       // 1 a made one too, 0 the real one alone, -1 not planned
         id<CAMetalDrawable> drawable_interp = want_fg && fg_two ? [layer nextDrawable] : nil;
         id<CAMetalDrawable> drawable = [layer nextDrawable];
         a->waited_ns = now_ns() - asked;
+        if (fn_on()) fn_paced(asked, a->waited_ns);
         al_got(a->frame, asked, asked + a->waited_ns);
         atomic_fetch_add(&m4_pres_draw_wait_ns, a->waited_ns);
         if (!drawable) {
@@ -7104,15 +7410,17 @@ static NTSTATUS present(void *p)
         hdr_begin(a->refit >> 8, src, a->overlay ? OBJ(a->overlay) : nil, target.pixelFormat);
         if (pipeline) pipeline = hdr_or(pipeline, HDR_NEAREST);
         id<MTLTexture> present_src = src;
+        const int photo = src && pipeline && atomic_load_explicit(&ph_wanted, memory_order_relaxed);
         int fg_seeded_this_frame = 0;
         int fg_paced_real = 0;
         double fg_pace_dt = 0.0, fg_real_at = 0;
+        WinMacAhead *ahead = nil;                               // the made picture, if it goes over the Neural Engine (fg-neural.h)
         id<MTLTexture> fg_seed_dst = nil;
         NSMutableArray *fg_seed_old = [NSMutableArray new];     // what it was before: Metal 4 may still be writing it
 #if defined(__MAC_26_0)
         // Fast path: native Metal 4 present on `m4_queue` (including native `MTL4FXSpatialScaler`
         // when `filter == 2`, achieving 0 cross-queue MTLSharedEvent handoffs/frame!).
-        if (metal4_active() && !(mfx_fg_enabled && mfx_fg_ok) && !fps_overlay_enabled() && !panels_shown) {
+        if (metal4_active() && !(mfx_fg_enabled && mfx_fg_ok) && !fps_overlay_enabled() && !panels_shown && !photo) {
             id<MTLTexture> plane = pipeline ? present_src : nil;
             const int shrink = present_shrinks(plane, viewport);
             int want_fx = (filter == 2 && plane != nil && !shrink);
@@ -7163,8 +7471,8 @@ static NTSTATUS present(void *p)
                     const MTLPixelFormat fmt = hdr_kept(src);           // of the kept pictures and the made one: the title's, but for HDR
                     const int recast = fmt != src.pixelFormat;
                     id<MTLFXFrameInterpolator> fg = nil;
-                    int ready;
-                    if (kind == 1) {
+                    int ready = fg_makes(kind, (struct rs_size){ fmt, out_w, out_h, in_w, in_h });
+                    if (ready && kind == 1) {
                         fg = mfx_get_frame_interpolator(
                             fmt, MTLPixelFormatR32Float, fg_motion_snap.pixelFormat,
                             MTLPixelFormatInvalid, fmt,
@@ -7172,7 +7480,7 @@ static NTSTATUS present(void *p)
                         ready = fg && (fg_depth_r32f.usage & fg.depthTextureUsage) == fg.depthTextureUsage
                             && (fg_motion_snap.usage & fg.motionTextureUsage) == fg.motionTextureUsage;
                         if (fg && !ready) fg_idle(9, "the snapshot textures lack a usage the interpolator needs");
-                    } else ready = rs_ready(fmt, out_w, out_h, in_w, in_h);
+                    }
                     // Displays laid over need the bridge's own drawing, for the window and for the scaler in front of it. With HDR it is in codes always: the
                     // program behind it turns them into light.
                     const int pq = hdr_now.scene != 0;
@@ -7195,6 +7503,7 @@ static NTSTATUS present(void *p)
                             && (fg_prev_usage & (u64)col_u) == (u64)col_u;
                         if (!prev_matches || !drawable_interp) {
                             // The first of a history. Its world is kept already, or the whole picture is copied with the present below.
+                            if (!apart) fn_apart(&fg_prev_color, &fg_prev_w, &fg_prev_h, &fg_prev_fmt, &fg_prev_usage);
                             if (apart) fg_swap();
                             else if (mfx_ensure_private_tex(&fg_prev_color, &fg_prev_w, &fg_prev_h, &fg_prev_fmt, &fg_prev_usage,
                                                             out_w, out_h, fmt, col_u, fg_seed_old)) {
@@ -7208,6 +7517,7 @@ static NTSTATUS present(void *p)
                             drawable_interp = nil;
                         } else {
                             NSMutableArray *fg_retain = [NSMutableArray new];
+                            fn_apart(&fg_curr_color, &fg_curr_w, &fg_curr_h, &fg_curr_fmt, &fg_curr_usage);
                             id<MTLTexture> cur_c = mfx_ensure_private_tex(
                                 &fg_curr_color, &fg_curr_w, &fg_curr_h, &fg_curr_fmt, &fg_curr_usage,
                                 out_w, out_h, fmt, col_u, fg_retain);
@@ -7314,7 +7624,8 @@ static NTSTATUS present(void *p)
                                                 (unsigned long)drawable_interp.texture.width, (unsigned long)drawable_interp.texture.height);
                                     }
                                 } else {
-                                    const int r = rs_make(cb_interp, cur_c, fg_prev_color, fresh);
+                                    const int r = fn_takes(a->overlay ? OBJ(a->overlay) : nil, apart ? src : nil) ? fn_begin(cb_interp, cur_c, fg_prev_color, fresh, &ahead)
+                                                                                                                  : rs_make(cb_interp, cur_c, fg_prev_color, fresh);
                                     made = r > 0;
                                     if (r < 0) fg_need_reset = 1;        // it does not have this picture
                                 }
@@ -7331,127 +7642,51 @@ static NTSTATUS present(void *p)
                                 } else {
                                 fg_interp_count++;
                                 const struct fg_show how = { .linear = filter == 1, .guard = kind == 1 && !fresh && fg_guard(), .displays = apart, .white = hdr_now.scene ? hdr_white_code() : 0.0f };
-                                id<MTLTexture> itarget = drawable_interp.texture;
-                                MTLRenderPassDescriptor *ipass = [MTLRenderPassDescriptor renderPassDescriptor];
-                                ipass.colorAttachments[0].texture = itarget;
-                                ipass.colorAttachments[0].storeAction = MTLStoreActionStore;
-                                ipass.colorAttachments[0].loadAction = fit ? MTLLoadActionClear : MTLLoadActionDontCare;
-                                if (fit) ipass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1);
-                                MTLViewport iviewport = picture_viewport(itarget.width, itarget.height, fit);
-                                // Scaled to the window as the real one is below (WinMac 778106b). Drawn at the nearest texel, every second
-                                // picture of a window larger than the title's picture was coarser than the one before it.
-                                id<MTLTexture> iscaled = filter == 2 && !present_1to1(out_c, iviewport)
-                                    ? fx_prepare(out_c, hdr_scaled(out_c, itarget.pixelFormat), (NSUInteger)iviewport.width, (NSUInteger)iviewport.height) : nil;
-                                // The guard compares with the two rendered pictures and the displays come from the title's, so all of it belongs in
-                                // front of the scaler.
-                                void (^shown)(id<MTLRenderCommandEncoder>, id<MTLRenderPipelineState>, struct fg_show) =
-                                    ^(id<MTLRenderCommandEncoder> e, id<MTLRenderPipelineState> pso, struct fg_show as) {
-                                        [e setRenderPipelineState:pso];
-                                        [e setFragmentTexture:out_c atIndex:0];
-                                        [e setFragmentTexture:fg_prev_color atIndex:1];
-                                        [e setFragmentTexture:cur_c atIndex:2];
-                                        [e setFragmentTexture:src atIndex:3];
-                                        [e setFragmentBytes:&as length:sizeof(as) atIndex:0];
-                                    };
-                                id<MTLRenderPipelineState> special = how.guard || how.displays
-                                    ? fg_program(pq, iscaled ? fx_in.pixelFormat : hdr_now.on ? fmt : itarget.pixelFormat) : nil;
-                                // What the scaler takes, or with HDR the program that turns codes into light.
-                                id<MTLTexture> one = out_c;
-                                id<MTLTexture> ahead = iscaled ? fx_in : special && hdr_now.on ? mfx_ensure_private_tex(
-                                    &fg_ahead, &fg_ahead_w, &fg_ahead_h, &fg_ahead_fmt, &fg_ahead_usage,
-                                    out_w, out_h, fmt, MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget, fg_retain) : nil;
-                                if (special && ahead) {
-                                    MTLRenderPassDescriptor *gpass = [MTLRenderPassDescriptor renderPassDescriptor];
-                                    gpass.colorAttachments[0].texture = ahead;
-                                    gpass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
-                                    gpass.colorAttachments[0].storeAction = MTLStoreActionStore;
-                                    id<MTLRenderCommandEncoder> genc = [cb_interp renderCommandEncoderWithDescriptor:gpass];
-                                    [genc waitForFence:fence beforeStages:MTLRenderStageFragment];
-                                    struct fg_show texels = how;
-                                    texels.linear = 0;
-                                    shown(genc, special, texels);
-                                    [genc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-                                    if (!iscaled) [genc updateFence:fence afterStages:MTLRenderStageFragment];
-                                    [genc endEncoding];
-                                }
-                                if (!iscaled && hdr_now.on) {
-                                    one = ahead ?: one;
-                                    special = nil;
-                                }
-                                if (iscaled) {
-                                    if (!special) {
-                                        id<MTLBlitCommandEncoder> iblit = [cb_interp blitCommandEncoder];
-                                        [iblit waitForFence:fence];
-                                        [iblit copyFromTexture:out_c toTexture:fx_in];
-                                        [iblit endEncoding];
-                                    }
-                                    fx_scaler.colorTexture = fx_in;
-                                    fx_scaler.outputTexture = fx_out;
-                                    fx_scaler.inputContentWidth = fx_iw; fx_scaler.inputContentHeight = fx_ih;
-                                    [fx_scaler encodeToCommandBuffer:cb_interp];
-                                }
-                                // What of the title's own displays goes with the world is half way as well (fg-marks.h).
-                                // The motion is the one kept for whoever makes the pictures: MetalFX's in the title's units, AMD Redstone's in points already.
-                                id<MTLTexture> mk_motion = kind == 1 ? fg_motion_snap : rs_motion;
-                                const float mk_x = kind == 2 ? 1 : fg_mv_scale_custom ? fg_mv_sx : fg_snap_mv_sx, mk_y = kind == 2 ? 1 : fg_mv_scale_custom ? fg_mv_sy : fg_snap_mv_sy;
-                                if (mk_motion.width != in_w || mk_motion.height != in_h) mk_motion = nil;
-                                const int marks = a->overlay && overlay_pipeline && !hdr_now.overlay && marks_find(cb_interp, OBJ(a->overlay), mk_motion, mk_x, mk_y, in_w, in_h, a->frame, fresh);
-                                id<MTLRenderCommandEncoder> ienc = [cb_interp renderCommandEncoderWithDescriptor:ipass];
-                                if (fit) set_picture_viewport(ienc, iviewport);
-                                [ienc waitForFence:fence beforeStages:marks ? MTLRenderStageVertex | MTLRenderStageFragment : MTLRenderStageFragment];
-                                // The same table as for the real one, and all that is drawn over it as there.
-                                if (hdr_now.on) for (NSUInteger at = 0; at <= 2; at += 2) [ienc setFragmentBuffer:hdr_tables offset:hdr_table_at() atIndex:at];
-                                if (special && !iscaled) shown(ienc, special, how);
-                                else {
-                                    [ienc setRenderPipelineState:(filter == 1 && present_linear_pipeline) ? hdr_or(present_linear_pipeline, HDR_LINEAR) : pipeline];
-                                    [ienc setFragmentTexture:iscaled ?: one atIndex:0];
-                                }
-                                [ienc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-                                if (a->overlay && overlay_pipeline) {
-                                    atomic_store_explicit(&fg_layer, 1, memory_order_relaxed);
-                                    if (!marks || !marks_draw(ienc, OBJ(a->overlay), itarget.pixelFormat)) {
-                                        [ienc setRenderPipelineState:hdr_or(overlay_pipeline, HDR_OVERLAY)];
-                                        [ienc setFragmentTexture:OBJ(a->overlay) atIndex:0];
-                                        [ienc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-                                    }
-                                }
-                                // The frame-rate overlay as the last real frame had it (its samples are the real frames').
-                                if (fps_overlay_enabled() && fps_hud_pipeline && fg_hud_saved) {
-                                    [ienc setRenderPipelineState:hdr_or(fps_hud_pipeline, HDR_HUD)];
-                                    [ienc setVertexBytes:&fg_hud_last length:sizeof(fg_hud_last) atIndex:0];
-                                    [ienc setFragmentBytes:&fg_hud_last length:sizeof(fg_hud_last) atIndex:0];
-                                    [ienc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
-                                }
-                                draw_panels(ienc, iviewport);
-                                if (ig_requested) ig_draw3(ienc, iviewport);
-                                hinweis_male3(ienc, iviewport);
-                                [ienc updateFence:fence afterStages:MTLRenderStageFragment];
-                                [ienc endEncoding];
-                                if (hdr_now.on) {
-                                    const hdr_after over = hdr_flight(nil);
-                                    [cb_interp addCompletedHandler:^(id<MTLCommandBuffer> done) { WM_X86_ORDER over(0, 0, nil); }];
-                                }
+                                const struct fg_sheet sheet = { .target = drawable_interp.texture, .made = out_c, .before = fg_prev_color, .now = cur_c, .whole = src, .displays = a->overlay ? OBJ(a->overlay) : nil,
+                                                                .motion = kind == 1 ? fg_motion_snap : rs_motion, .pipeline = pipeline, .fence = fence, .how = how, .kind = kind, .filter = filter, .fit = fit, .pq = pq,
+                                                                .fresh = fresh, .marks = -1, .format = fmt, .in_w = in_w, .in_h = in_h, .frame = a->frame };
+                                if (ahead) {
+                                    // Only its first act goes to the chip here. What the plan counts on is when the last one will be done.
+                                    fn_draw(ahead, cb_interp, sheet, fg_retain);
+                                    fg_count(cb_interp, 0, fg_retain);
+                                    FGPair pair = { .planned = 0 };
+                                    spacing_slow = 0;
+                                    if (fg_two > 0 && !fn_plan(&pair, a->frame, asked, a->waited_ns, fresh)) half_dt = atomic_load(&screen_least_ns) * 0.7e-9;
+                                    pair.given = now_ns() * 1e-9;
+                                    fg_pair(cb_interp, drawable_interp, drawable, a->frame, fg_ema_dt, 0, 0, fg_two > 0 ? &pair : NULL, &ahead->ends);
+                                    fn_times(ahead, asked, &pair, half_dt);
+                                    fn_first(ahead, cb_interp);
+                                    ahead->made = drawable_interp;
+                                    al_sends(a->frame, 0);
+                                    tm_alt(cb_interp, 'k', a->frame, fg_wait);
+                                    hg_commit(cb_interp, fg_wait);
+                                } else {
+                                const hdr_after over = fg_draw(cb_interp, &sheet, fg_retain);
+                                if (over) [cb_interp addCompletedHandler:^(id<MTLCommandBuffer> done) { WM_X86_ORDER over(0, 0, nil); }];
 
                                 fg_count(cb_interp, 1, fg_retain);
                                 FGPair pair = { .planned = 0 };
+                                fn_left(cb_interp, asked);
                                 if (fg_two > 0) {
                                     spacing_slow = 0;
-                                    if (fg_plan_pair(&pair, a->frame, asked, a->waited_ns, 0, fresh)) fg_real_at = plan_ask(&pair, pair.real);
+                                    if (fg_plan_pair(&pair, a->frame, asked, a->waited_ns, 0, fresh, NULL)) fg_real_at = plan_ask(&pair, pair.real);
                                     else half_dt = atomic_load(&screen_least_ns) * 0.7e-9;         // at once, and the real one right behind it
                                     pair.given = now_ns() * 1e-9;
-                                    fg_pair(cb_interp, drawable_interp, drawable, a->frame, fg_ema_dt, 0, 0, &pair);
+                                    fg_pair(cb_interp, drawable_interp, drawable, a->frame, fg_ema_dt, 0, 0, &pair, NULL);
                                 } else {
                                     const int was_slow = spacing_slow;
                                     spacing_slow = spacing_wanted(was_slow && !fresh, fg_ema_dt);
-                                    const double wait = fg_pair(cb_interp, drawable_interp, drawable, a->frame, fg_ema_dt, spacing_slow, fresh || !was_slow, NULL);
+                                    const double wait = fg_pair(cb_interp, drawable_interp, drawable, a->frame, fg_ema_dt, spacing_slow, fresh || !was_slow, NULL, NULL);
                                     if (spacing_slow) half_dt = wait;
                                 }
                                 al_sends(a->frame, 0);
                                 tm_alt(cb_interp, 'g', a->frame, fg_wait);
-                                if (pair.planned) [cb_interp presentDrawable:drawable_interp atTime:plan_ask(&pair, pair.made)];
+                                const double made_at = fn_after(pair.planned ? plan_ask(&pair, pair.made) : 0, half_dt);
+                                if (made_at > 0) [cb_interp presentDrawable:drawable_interp atTime:made_at];
                                 else [cb_interp presentDrawable:drawable_interp];
                                 hg_commit(cb_interp, fg_wait);
                                 fg_note_shown();
+                                }
 
                                 // The kept picture is the one before the next, without another copy, and where it is the whole picture it is also
                                 // presented as the paced real frame.
@@ -7575,6 +7810,7 @@ static NTSTATUS present(void *p)
             }
         }
         if (fps_overlay_enabled() && fps_hud_pipeline) {
+            fn_counted();
             struct fps_hud_uniform hud;
             fill_fps_hud(&hud, (float)viewport.width, (float)viewport.height, mfx_fg_enabled && mfx_fg_ok);
             fg_hud_last = hud; fg_hud_saved = 1;
@@ -7594,6 +7830,7 @@ static NTSTATUS present(void *p)
         }
         int lv_frame = frame_levels_on() && pipeline && plane && (!lv_shots_at_set() || lv_shot_window(time(NULL)));
         if (lv_frame) frame_levels(commands, plane);
+        if (photo) ph_picture(commands, src);
         [commands addCompletedHandler:^(id<MTLCommandBuffer> done) { WM_X86_ORDER
             if (done.status == MTLCommandBufferStatusError) {
                 if (error_word) atomic_fetch_add(error_word, 1);
@@ -7613,13 +7850,14 @@ static NTSTATUS present(void *p)
         tm_alt(commands, 'p', a->frame, frame_wait);
         if (!fg_two) {                          // the made one was left out: what the window does now says when to go on with it
             FGPair pair = { .planned = 0 };
-            fg_plan_pair(&pair, a->frame, asked, a->waited_ns, 1, 0);
+            fg_plan_pair(&pair, a->frame, asked, a->waited_ns, 1, 0, NULL);
             pair.given = now_ns() * 1e-9;
-            fg_pair(commands, nil, drawable, a->frame, fg_ema_dt, 0, 0, &pair);
+            fg_pair(commands, nil, drawable, a->frame, fg_ema_dt, 0, 0, &pair, NULL);
         }
         // With a frame made in between, the real one follows it by half a frame's time.
         if (!fg_paced_real) spacing_slow = 0;
-        if (fg_real_at > 0) [commands presentDrawable:drawable atTime:fg_real_at];
+        if (ahead) fn_goes(ahead, commands, drawable);
+        else if ((fg_real_at = fn_after(fg_real_at, fg_paced_real ? fg_pace_dt : 0.004)) > 0) [commands presentDrawable:drawable atTime:fg_real_at];
         else if (fg_paced_real) [commands presentDrawable:drawable afterMinimumDuration:fg_pace_dt];
         else [commands presentDrawable:drawable];
 #if defined(__MAC_26_0)
@@ -7634,7 +7872,7 @@ static NTSTATUS present(void *p)
         a->width = target.width;
         a->height = target.height;
         a->cpu_ns = now_ns() - start;
-        a->ok = 1;
+        a->ok = 1 | (u64)rs_no << 8;
         if (hinweis_bremse) usleep(25000);
     }
     return 0;
@@ -8068,15 +8306,20 @@ static NTSTATUS release_handle(void *p)
         // Heap-backed resources stay resident via their owning MTLHeap and are
         // never added to or removed from the residency set individually.
         int from_heap = [object conformsToProtocol:@protocol(MTLResource)] && [(id<MTLResource>)object heap] != nil;
-        if (!from_heap && [object conformsToProtocol:@protocol(MTLAllocation)]) {
+        // A buffer's view was never added either. The buffer under it was, and may stay (WINMAC_METAL_VIEW_AGE): nothing is
+        // taken out for it.
+        const int of_buffer = [object conformsToProtocol:@protocol(MTLTexture)] && ((id<MTLTexture>)object).buffer != nil;
+        if (!from_heap && !of_buffer && [object conformsToProtocol:@protocol(MTLAllocation)]) {
             unresident(object);
         }
+        const int is_buffer = [object conformsToProtocol:@protocol(MTLBuffer)];
+        if (is_buffer && from_heap) fa_let_go(object);          // its heap stays, so unresident does not hear of it (fault-address.h)
         if ([object conformsToProtocol:@protocol(MTLHeap)] && ((id<MTLHeap>)object).type == MTLHeapTypePlacement) {
             atomic_fetch_sub(&placed_heaps, 1);
             atomic_fetch_sub(&placed_heap_bytes, (long long)((id<MTLHeap>)object).size);
         }
         if (!from_heap) {
-            if ([object conformsToProtocol:@protocol(MTLBuffer)]) {
+            if (is_buffer) {
                 u64 n = ((id<MTLBuffer>)object).length;
                 atomic_fetch_sub([((id<MTLBuffer>)object).label isEqualToString:@"w"] ? &mem_wrap : &mem_buf, (long long)n);
             } else if ([object conformsToProtocol:@protocol(MTLTexture)] && ((id<MTLTexture>)object).parentTexture == nil && ((id<MTLTexture>)object).buffer == nil) {
@@ -8705,6 +8948,9 @@ struct graphics_args {
 };
 #include "wire-overlay.h"
 #include "cloud-motion.h"
+#include "mfx-motion.h"
+#include "mfx-drops.h"
+#include "mfx-direct.h"
 static NTSTATUS make_graphics(void *p)
 {
     struct graphics_args *a = p;
@@ -9468,23 +9714,27 @@ static id<MTLComputePipelineState> mfx_finish_pipeline(int idx)
             "    return r | (g << 9u) | (b << 18u) | (uint(clamp(exp_shared, 0, 31)) << 27u);\n"
             "}\n"
             "static inline float luma(float3 v) { return dot(max(v, 0.0f), float3(0.2126f, 0.7152f, 0.0722f)); }\n"
-            "static inline float3 to_perceptual(float3 v) { float3 c = max(select(float3(0.0f), v, isfinite(v)), 0.0f); return c / (1.0f + luma(c)); }\n"
+            "static inline float3 finite(float3 v) { return max(select(float3(0.0f), v, isfinite(v)), 0.0f); }\n"
+            "static inline float3 to_perceptual(float3 c) { return c / (1.0f + luma(c)); }\n"
             "static inline float3 from_perceptual(float3 v) { return v / max(1.0f - luma(v), 1e-4f); }\n"
+            // Each color is sharpened by itself, and where a lamp has a strong one the way back runs away, up to a thousandfold: none gets past what the five
+            // points it is made of have of it.
             "static inline float3 cas_sample(texture2d<float, access::read> src, uint2 p, Args a) {\n"
             "    float3 c = src.read(p).rgb;\n"
             "    if (a.sharpness <= 0.001f) return c;\n"
             "    uint2 hi = uint2(a.w - 1u, a.h - 1u);\n"
-            "    float3 tc = to_perceptual(c);\n"
-            "    float3 tn = to_perceptual(src.read(uint2(p.x, p.y > 0u ? p.y - 1u : 0u)).rgb);\n"
-            "    float3 ts = to_perceptual(src.read(uint2(p.x, min(p.y + 1u, hi.y))).rgb);\n"
-            "    float3 tw = to_perceptual(src.read(uint2(p.x > 0u ? p.x - 1u : 0u, p.y)).rgb);\n"
-            "    float3 te = to_perceptual(src.read(uint2(min(p.x + 1u, hi.x), p.y)).rgb);\n"
+            "    c = finite(c);\n"
+            "    float3 n = finite(src.read(uint2(p.x, p.y > 0u ? p.y - 1u : 0u)).rgb);\n"
+            "    float3 s = finite(src.read(uint2(p.x, min(p.y + 1u, hi.y))).rgb);\n"
+            "    float3 w = finite(src.read(uint2(p.x > 0u ? p.x - 1u : 0u, p.y)).rgb);\n"
+            "    float3 e = finite(src.read(uint2(min(p.x + 1u, hi.x), p.y)).rgb);\n"
+            "    float3 tc = to_perceptual(c), tn = to_perceptual(n), ts = to_perceptual(s), tw = to_perceptual(w), te = to_perceptual(e);\n"
             "    float3 mn = min(tc, min(min(tn, ts), min(tw, te)));\n"
             "    float3 mx = max(tc, max(max(tn, ts), max(tw, te)));\n"
             "    float3 amp = sqrt(clamp(min(mn, 1.0f - mx) / max(mx, 1e-5f), 0.0f, 1.0f));\n"
             "    float3 wt = amp * (-0.125f * clamp(a.sharpness, 0.0f, 1.0f));\n"
             "    float3 out_t = clamp((tc + (tn + ts + tw + te) * wt) / (1.0f + 4.0f * wt), mn, mx);\n"
-            "    return max(from_perceptual(out_t), 0.0f);\n"
+            "    return clamp(from_perceptual(out_t), min(c, min(min(n, s), min(w, e))), max(c, max(max(n, s), max(w, e))));\n"
             "}\n"
             "kernel void mfx_finish(texture2d<float, access::read> src [[texture(0)]],\n"
             "                       texture2d<float, access::write> dst [[texture(1)]],\n"
@@ -9547,14 +9797,19 @@ struct mfx_spatial_key {
 };
 static id<MTLFXTemporalScaler> mfx_temporal;
 static struct mfx_temporal_key mfx_temporal_k;
-// After the game the starter reads from this line that MetalFX scaled the picture, and from which size.
+// The main queue is a new one (new-queue.h), nothing of the old one is open. A scaler that works in its orders (mfx-direct.h) waits in every picture for fences of its own that the picture before it updated, and a
+// fence holds only within one queue: the next picture gets a new scaler. One of the older kind has never seen that queue.
+static void mfx_queue_new(void) { if (mfx_temporal_k.cfg_flags & MFX_DIRECT_KEY) mfx_temporal = nil; }
+// After the game the starter reads from this line that MetalFX scaled the picture, from which size and which way: inside the picture's own order (mfx-direct.h) or beside it, as one of its own. Whoever changes the
+// way makes a new scaler, so the last of these lines holds.
 static void say_mfx_temporal(int auto_exp, int dyn_res)
 {
     const struct mfx_temporal_key *k = &mfx_temporal_k;
-    fprintf(stderr, "winmac_metal: MetalFX temporal scaler created %lux%lu -> %lux%lu (cfmt=%lu dfmt=%lu mfmt=%lu rfmt=%lu auto_exp=%d dyn=%d)\n",
+    fprintf(stderr, "winmac_metal: MetalFX temporal scaler created %lux%lu -> %lux%lu (cfmt=%lu dfmt=%lu mfmt=%lu rfmt=%lu auto_exp=%d dyn=%d kind=%s way=%s)\n",
             (unsigned long)k->in_w, (unsigned long)k->in_h, (unsigned long)k->out_w, (unsigned long)k->out_h,
             (unsigned long)k->color_fmt, (unsigned long)k->depth_fmt, (unsigned long)k->motion_fmt,
-            (unsigned long)k->reactive_fmt, auto_exp, dyn_res);
+            (unsigned long)k->reactive_fmt, auto_exp, dyn_res, object_getClassName(mfx_temporal),       // which of macOS's kinds it is: mfx-kind.h
+            k->cfg_flags & MFX_DIRECT_KEY ? "inside" : "beside");
 }
 // How far this scaler reaches differs from chip to chip. One that was refused is asked for again every ten seconds and not for every picture, which takes time each time. It is
 // told once: without it FSR 4 is not handed the picture either, and the spatial one does the work. The starter reads this line, too.
@@ -9578,7 +9833,7 @@ static id<MTLTexture> mfx_out;
 static NSUInteger mfx_out_w, mfx_out_h;
 static MTLTextureUsage mfx_out_usage;
 static id<MTLTexture> mfx_exp;
-static id<MTLTexture> mfx_unit_exp;
+static id<MTLTexture> mfx_unit_exp[2];
 
 // MetalFX temporal upscaling needs a process with a valid code signature.
 // Without one the Neural Engine refuses to compile the scaler's model. After
@@ -9641,39 +9896,45 @@ static id<MTLTexture> ensure_mfx_exp(void)
     return mfx_exp;
 }
 
-// A 1x1 R16Float exposure texture holding 1.0h. MetalFX's autoExposureEnabled
-// writes an all-zero black frame whenever the HDR color input contains any
-// +Inf texel; passing a constant 1.0 exposure texture avoids that blackout.
-// WINMAC_METALFX_EXPOSURE=<0.01..100>: that constant instead. The scaler weighs bright against dark by it: at 1.0 a lit sign
-// behind moving leaves loses a good part of its light, and what is left changes from picture to picture.
-static float mfx_exposure(void)
+// The exposure MetalFX's temporal scaler is told where the title gives none. The scaler multiplies the light by it and weighs bright against dark by what
+// comes out. `found`: the title has the upscaler find the exposure (its flag for that, 0x20). Then its light is as the scene has it, by day far above one,
+// and told 1 the scaler takes a wall in the sun for glare: it loses light, a thin lit sign most of its own, and what is left changes from picture to
+// picture. 0.05 fits such light. It need not be exact: 0.02 and 0.1 come out nearly the same. Without the flag the title says that 1 is right; only then
+// does FSR 4 get this number, too. WINMAC_METALFX_EXPOSURE=<0.01..100>: that one instead, for both.
+static float mfx_exposure(int found)
 {
-    const char *e = getenv("WINMAC_METALFX_EXPOSURE");
-    char *end = NULL;
-    float v = e && e[0] ? strtof(e, &end) : 1.0f;
-    if (e && e[0] && (end == e || *end || !(v >= 0.01f && v <= 100.0f))) {
-        fprintf(stderr, "winmac_metal: WINMAC_METALFX_EXPOSURE is no number from 0.01 to 100; 1 is used\n");
-        v = 1.0f;
-    } else if (v != 1.0f) {
-        fprintf(stderr, "winmac_metal: WINMAC_METALFX_EXPOSURE: the temporal scaler is told an exposure of %g\n", (double)v);
+    static float told = -1.0f;                  // the player's; 0: none
+    if (told < 0.0f) {
+        const char *e = getenv("WINMAC_METALFX_EXPOSURE");
+        char *end = NULL;
+        told = e && e[0] ? strtof(e, &end) : 0.0f;
+        if (e && e[0] && (end == e || *end || !(told >= 0.01f && told <= 100.0f))) {
+            fprintf(stderr, "winmac_metal: WINMAC_METALFX_EXPOSURE is no number from 0.01 to 100 and does nothing\n");
+            told = 0.0f;
+        } else if (told > 0.0f) {
+            fprintf(stderr, "winmac_metal: WINMAC_METALFX_EXPOSURE: the temporal scaler is told an exposure of %g\n", (double)told);
+        }
     }
-    return v;
+    return told > 0.0f ? told : found ? 0.05f : 1.0f;
 }
-static id<MTLTexture> ensure_mfx_unit_exp(void)
+
+// That number as a 1x1 R16Float texture. MetalFX's autoExposureEnabled writes an all-zero black frame whenever the HDR color input contains any +Inf
+// texel; a texture with a number avoids that blackout.
+static id<MTLTexture> ensure_mfx_unit_exp(int found)
 {
-    if (mfx_unit_exp) return mfx_unit_exp;
+    if (mfx_unit_exp[found]) return mfx_unit_exp[found];
     MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Float
                                                                                  width:1 height:1 mipmapped:NO];
     d.storageMode = MTLStorageModeShared;
     d.hazardTrackingMode = MTLHazardTrackingModeUntracked;
     d.usage = MTLTextureUsageShaderRead;
-    mfx_unit_exp = [device newTextureWithDescriptor:d];
-    if (mfx_unit_exp) {
-        __fp16 value = (__fp16)mfx_exposure(); // 0x3c00 for 1.0
-        [mfx_unit_exp replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:&value bytesPerRow:2];
-        make_resident(mfx_unit_exp);
+    mfx_unit_exp[found] = [device newTextureWithDescriptor:d];
+    if (mfx_unit_exp[found]) {
+        __fp16 value = (__fp16)mfx_exposure(found);
+        [mfx_unit_exp[found] replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:&value bytesPerRow:2];
+        make_resident(mfx_unit_exp[found]);
     }
-    return mfx_unit_exp;
+    return mfx_unit_exp[found];
 }
 
 struct clear_uav_args { uint32_t v[4]; uint32_t x0, y0, w, h, slices, channels; };
@@ -9833,6 +10094,12 @@ static const char *AMBIENT_SOURCE =
     "#include <metal_stdlib>\n"
     "using namespace metal;\n"
     "constant uint CX = 64u, CY = 36u, CELLS = 2304u, PX = 160u, PY = 90u, FLOOR_AT = 2u * 2304u + 1u;\n"
+    "// The open sky's light (s.open, WINMAC_AMBIENT_OPEN): what stands behind the light above. Of every 2 x 2 cells one is a block: what it says about the\n"
+    "// place; where it is, in metres, and its kind; how large it is times the way it faces. Then what is held from picture to picture (how open the place is,\n"
+    "// the pitch's two parts, the pitch), the way up (and for how long the pitch has been steep), and the sky's light (and for how long nothing far away has\n"
+    "// been seen); what each block says of low walls close by, how fast they go by, how far away it was, and whether it is above the eye; and three sums for\n"
+    "// each column of blocks. Behind the points' light, two numbers a point: how much of the sky is shut off there, and how far away it is.\n"
+    "constant uint BX = 32u, BLOCKS = 576u, SAYS_AT = FLOOR_AT + 1u, BLOCK_AT = SAYS_AT + 576u, OPEN_AT = BLOCK_AT + 2u * 576u, UP_AT = OPEN_AT + 1u, SKY_AT = OPEN_AT + 2u, NEAR_AT = SKY_AT + 1u, COLUMN_AT = NEAR_AT + 576u, SHUT_AT = 160u * 90u * 6u;\n"
     "struct AmbientSet {\n"
     "    float level; float strength; float radius; float near_z;\n"
     "    float tan_y; float follow; float most; uint width;\n"
@@ -9841,7 +10108,8 @@ static const char *AMBIENT_SOURCE =
     "    float mean_part; float turn; float least_part; float most_part;\n"
     "    float sky_gain; float sky_least; float sky_power; float floor_r;\n"
     "    float floor_g; float floor_b; uint sky_width; uint sky_height;\n"
-    "    float reflect_least;\n"
+    "    float reflect_least; float open; float wide; float deep;\n"
+    "    float cut;\n"
     "};\n"
     "static inline float luma(float3 c) { return dot(c, float3(0.2126f, 0.7152f, 0.0722f)); }\n"
     "static inline float3 seen(texture2d<float, access::read> depth, int2 p, float2 size, float near_z, float tan_y) {\n"
@@ -9877,6 +10145,26 @@ static const char *AMBIENT_SOURCE =
     "            sum += c / max(1.0f, luma(c) / 20.0f);\n"
     "        }\n"
     "    cells[at.y * CX + at.x] = float4(sum / 25.0f, 1.0f);\n"
+    "    if (s.open <= 0.0f || at.y != 0u || at.x >= BX) return;\n"
+    "    // What the last picture's blocks say, a column of them a thread, from the top. What is right at the eye (the car one sits in, a shoulder) is looked past,\n"
+    "    // unless it is most of the picture (a lift). A ceiling goes on to the top of the picture, and so over the eye; what does not is a balcony's, an awning's,\n"
+    "    // or a room's behind a window. The open sky goes on to the top as well; what does not may be a window's or a gate's.\n"
+    "    float4 says = float4(0.0f), walls = float4(0.0f), views = float4(0.0f);\n"
+    "    bool over = true, sky = true, first = true, within = cells[FLOOR_AT].w > 0.6f;\n"
+    "    for (uint i = at.x; i < BLOCKS; i += BX) {\n"
+    "        float4 one = cells[SAYS_AT + i], by = cells[NEAR_AT + i];\n"
+    "        float kind = cells[BLOCK_AT + 2u * i].w;\n"
+    "        cells[NEAR_AT + i].z = cells[BLOCK_AT + 2u * i].z;\n"
+    "        if (kind < 0.0f) views.z += 1.0f;\n"
+    "        if (kind < 0.0f && !within) continue;\n"
+    "        over = over && one.w > 4.0f; sky = sky && kind == 1.0f;\n"
+    "        if (sky) views.x += 1.0f;\n"
+    "        if (first) views.y = clamp(kind, 0.0f, 1.0f);\n"
+    "        first = false;\n"
+    "        says += float4(one.xyz, over ? one.w : 0.0f);\n"
+    "        walls += float4(by.x, by.y, by.w, 0.0f);\n"
+    "    }\n"
+    "    cells[COLUMN_AT + at.x] = says; cells[COLUMN_AT + BX + at.x] = walls; cells[COLUMN_AT + 2u * BX + at.x] = views;\n"
     "}\n"
     "kernel void ambient_mean(device float4 *cells [[buffer(0)]], constant AmbientSet &s [[buffer(2)]],\n"
     "                         texture2d<float, access::read> sky [[texture(2)]]) {\n"
@@ -9890,7 +10178,7 @@ static const char *AMBIENT_SOURCE =
     "    if (was.w > 0.0f && !jumped && all(isfinite(was.xyz))) { age = was.w + s.dt; mean = mix(was.xyz, mean, s.follow); }\n"
     "    if (!all(isfinite(mean))) { mean = float3(0.0f); age = 0.001f; }\n"
     "    cells[CELLS] = float4(mean, age);\n"
-    "    float3 least_light = float3(s.floor_r, s.floor_g, s.floor_b);\n"
+    "    float3 least_light = float3(s.floor_r, s.floor_g, s.floor_b), sky_light = float3(0.0f);\n"
     "    if (s.sky_gain > 0.0f && s.sky_width > 0 && s.sky_height > 0) {\n"
     "        float3 all = float3(0.0f);\n"
     "        const uint N = 8u;\n"
@@ -9904,8 +10192,42 @@ static const char *AMBIENT_SOURCE =
     "        const float3 NIGHT = float3(0.6f, 0.75f, 1.0f);\n"
     "        float3 hue = mix(NIGHT, mix(float3(1.0f), dome / max(m, 1e-6f), 0.5f), saturate(m / 0.05f));\n"
     "        least_light = hue * (s.sky_gain * pow(max(m, 0.0f), s.sky_power) + s.sky_least);\n"
+    "        sky_light = hue * (s.open * m);\n"
     "    }\n"
     "    cells[FLOOR_AT] = float4(least_light, 1.0f);\n"
+    "    if (s.open <= 0.0f) return;\n"
+    "    float4 says = float4(0.0f), walls = float4(0.0f), views = float4(0.0f);\n"
+    "    for (uint i = 0; i < BX; i++) { says += cells[COLUMN_AT + i]; walls += cells[COLUMN_AT + BX + i]; views += cells[COLUMN_AT + 2u * BX + i]; }\n"
+    "    says /= float(BLOCKS); walls /= float(BLOCKS);\n"
+    "    float sky_part = views.x / float(BLOCKS), distant = views.y / float(BX);\n"
+    "    cells[FLOOR_AT].w = views.z / float(BLOCKS);\n"
+    "    // Of what lies above the eye: how much is low walls close by, and how fast they go by. A room is all of that, whichever way one turns in it.\n"
+    "    float dt = min(s.dt, 0.1f), low = walls.x, part = low / max(walls.z, 0.05f);\n"
+    "    float turned = s.cut > 0.0f ? 0.0f : walls.y / max(walls.z, 0.05f) / max(dt, 0.001f);\n"
+    "    float4 held = cells[OPEN_AT];\n"
+    "    bool fresh = s.cut > 0.0f || held.w == 0.0f || !isfinite(dot(held, held));\n"
+    "    // Floors and walls agree on the pitch up to quarter turns: the one next to the last picture's, and rather a level one.\n"
+    "    float2 turn = fresh ? says.xy : mix(held.yz, says.xy, 1.0f - exp(-dt / 0.08f));\n"
+    "    float pitch = 0.25f * atan2(turn.y, turn.x + 1e-6f);\n"
+    "    if (!fresh) pitch += 1.5707963f * round((held.w * 0.9f - pitch) / 1.5707963f);\n"
+    "    // After a quick look up or a cut that can be a quarter turn off, and would stay so. No eye looks further than straight up or down, sees the sky while it\n"
+    "    // looks far down, or looks far up for long.\n"
+    "    float steep = pitch > 1.05f ? cells[UP_AT].w + dt : 0.0f;\n"
+    "    if (abs(pitch) > 1.66f || (pitch < -0.79f && sky_part > 0.01f) || steep > 2.0f) { pitch -= copysign(1.5707963f, pitch); steep = 0.0f; }\n"
+    "    // Only the sky opens a place. Walls that go up may be a hall's: without the sky they say nothing. And low ones close by say that it is a room only where\n"
+    "    // no such wall is in the picture, and nothing far away has been for a second or three.\n"
+    "    float sky_there = smoothstep(0.0f, 0.01f, sky_part), since = distant > 0.03f ? 0.0f : min(cells[SKY_AT].w + dt, 100.0f);\n"
+    "    float room = (1.0f - (1.0f - sky_there) * smoothstep(0.0f, 0.25f, says.z)) * smoothstep(1.0f, 3.0f, since);\n"
+    "    says.z *= sky_there;\n"
+    "    // How open the place is goes where the picture says, the faster the more it says, a sliver of ceiling most of all; a picture that says nothing leaves it.\n"
+    "    float rate = says.z + 4.0f * says.w + room * (0.06f * part + turned * (0.5f + 0.6f * smoothstep(0.75f, 0.95f, part)));\n"
+    "    float goes = smoothstep(0.25f, 0.85f, says.z / max(says.z + says.w + 0.25f * low, 1e-6f)), open = isfinite(held.x) ? held.x : 0.0f;\n"
+    "    // The sky between low walls close by may be a window's or a door's: from a closed place, that opens it only slowly.\n"
+    "    float most = goes > open ? 1.5f - 1.45f * smoothstep(0.15f, 0.35f, part) : 6.0f;\n"
+    "    open = mix(open, goes, fresh && rate > 0.1f ? 1.0f : 1.0f - exp(-min(rate, most) * dt));\n"
+    "    cells[OPEN_AT] = float4(open, turn, pitch == 0.0f ? 1e-6f : pitch);\n"
+    "    cells[UP_AT] = float4(0.0f, cos(pitch), sin(pitch), steep);\n"
+    "    cells[SKY_AT] = float4(sky_light, since);\n"
     "}\n"
     "kernel void ambient_place(device float4 *cells [[buffer(0)]], constant AmbientSet &s [[buffer(2)]],\n"
     "                          texture2d<float, access::read> depth [[texture(1)]], uint2 at [[thread_position_in_grid]]) {\n"
@@ -9913,6 +10235,36 @@ static const char *AMBIENT_SOURCE =
     "    float2 size = float2(s.width, s.height);\n"
     "    float3 p = seen(depth, int2((float2(at) + 0.5f) * size / float2(CX, CY)), size, s.near_z, s.tan_y);\n"
     "    cells[CELLS + 1u + at.y * CX + at.x] = float4(p, p.z * p.z);\n"
+    "    if (s.open <= 0.0f || (at.x & 1u) != 0u || (at.y & 1u) != 0u) return;\n"
+    "    // What this block says, a second: open (the sky, walls that go up), closed (a ceiling; faintly, low walls close by). Only what is above the eye counts;\n"
+    "    // of low walls, what is at the top of the picture as well, for an eye that looks down. Its kind: 1 the sky, 2 something else far away, or the ground\n"
+    "    // going on, -1 right at the eye, 0 anything else.\n"
+    "    int2 q = int2((float2(at) + 0.5f) * size / float2(CX, CY));\n"
+    "    float3 real = float3(s.wide, s.wide, s.deep), up = cells[UP_AT].xyz;\n"
+    "    float3 c = p * real, l = seen(depth, q + int2(-1, 0), size, s.near_z, s.tan_y) * real, r = seen(depth, q + int2(1, 0), size, s.near_z, s.tan_y) * real;\n"
+    "    float3 u = seen(depth, q + int2(0, -1), size, s.near_z, s.tan_y) * real, d = seen(depth, q + int2(0, 1), size, s.near_z, s.tan_y) * real;\n"
+    "    float3 dx = abs(l.z - c.z) < abs(r.z - c.z) ? c - l : r - c;\n"
+    "    float3 dy = abs(u.z - c.z) < abs(d.z - c.z) ? c - u : d - c;\n"
+    "    float3 n = normalize(cross(dy, dx) + float3(0.0f, 0.0f, -1e-9f));\n"
+    "    if (dot(n, c) > 0.0f) n = -n;\n"
+    "    if (dot(up, up) < 0.5f) up = float3(0.0f, 1.0f, 0.0f);\n"
+    "    float away = length(c), high = dot(c, up), above = saturate(high / away * 30.0f);\n"
+    "    float4 says = float4(0.0f, 0.0f, 26.0f * above, 0.0f), size_way = float4(0.0f);\n"
+    "    float low = 0.0f, moved = 0.0f, top = at.y < 6u ? 1.0f : above, kind = 1.0f;\n"
+    "    if (p.z < 999.0f) {\n"
+    "        float tall = smoothstep(3.5f, 7.0f, high), roof = smoothstep(0.6f, 0.85f, -dot(n, up)), close = 1.0f - smoothstep(5.0f, 12.0f, away);\n"
+    "        float ground = smoothstep(0.6f, 0.85f, dot(n, up));\n"
+    "        float2 z = float2(n.y * n.y - n.z * n.z, 2.0f * n.y * n.z);\n"
+    "        low = top * (1.0f - roof) * (1.0f - ground) * (1.0f - tall) * close;\n"
+    "        moved = low * min(abs(c.z - cells[NEAR_AT + at.y / 2u * BX + at.x / 2u].z) / c.z, 1.0f);\n"
+    "        says = float4(z.x * z.x - z.y * z.y, 2.0f * z.x * z.y, above * (1.0f - roof) * 8.0f * tall, above * roof * 18.0f);\n"
+    "        float tan_y = s.tan_y * s.wide / s.deep;\n"
+    "        size_way = float4(n * (16.0f * tan_y * tan_y * size.x / size.y * c.z * c.z / float(CELLS) / 3.1415927f / max(-dot(n, c) / away, 0.05f)), 0.0f);\n"
+    "        kind = away < 1.3f ? -1.0f : away > 60.0f || (ground > 0.5f && away > 8.0f) ? 2.0f : 0.0f;\n"
+    "    }\n"
+    "    uint b = at.y / 2u * BX + at.x / 2u;\n"
+    "    cells[SAYS_AT + b] = says; cells[BLOCK_AT + 2u * b] = float4(c, kind); cells[BLOCK_AT + 2u * b + 1u] = size_way;\n"
+    "    cells[NEAR_AT + b].x = low; cells[NEAR_AT + b].y = moved; cells[NEAR_AT + b].w = top;\n"
     "}\n"
     "kernel void ambient_gather(device const float4 *cells [[buffer(0)]], device float4 *points [[buffer(1)]],\n"
     "                           constant AmbientSet &s [[buffer(2)]], texture2d<float, access::read> depth [[texture(1)]],\n"
@@ -9949,6 +10301,21 @@ static const char *AMBIENT_SOURCE =
     "    points[at0]      = float4(red / whole - light.x * toward, light.x);\n"
     "    points[at0 + 1u] = float4(green / whole - light.y * toward, light.y);\n"
     "    points[at0 + 2u] = float4(blue / whole - light.z * toward, light.z);\n"
+    "    device float2 *beside = (device float2 *)points + SHUT_AT + at.y * PX + at.x;\n"
+    "    *beside = float2(0.0f, p.z);\n"
+    "    if (s.open <= 0.0f) return;\n"
+    "    // The part of the sky the blocks above this point shut off, weighted as light falls on a floor.\n"
+    "    float shut = 0.0f;\n"
+    "    if (cells[OPEN_AT].x > 0.01f && luma(cells[SKY_AT].xyz) > luma(cells[FLOOR_AT].xyz)) {\n"
+    "        float3 q = p * float3(s.wide, s.wide, s.deep), up = cells[UP_AT].xyz;\n"
+    "        float soft = 0.01f + 0.0004f * q.z * q.z;\n"
+    "        for (uint i = 0; i < BLOCKS; i++) {\n"
+    "            float3 d = cells[BLOCK_AT + 2u * i].xyz - q;\n"
+    "            float dd = dot(d, d) + soft;\n"
+    "            shut += max(dot(d, up), 0.0f) * max(-dot(d, cells[BLOCK_AT + 2u * i + 1u].xyz), 0.0f) / (dd * dd);\n"
+    "        }\n"
+    "    }\n"
+    "    *beside = float2(min(shut, 1.0f), p.z);\n"
     "}\n"
     "kernel void ambient_raise(device const float4 *cells [[buffer(0)]], device const float4 *points [[buffer(1)]],\n"
     "                          constant AmbientSet &s [[buffer(2)]], texture2d<uint, access::read_write> light [[texture(0)]],\n"
@@ -10008,10 +10375,11 @@ static const char *AMBIENT_SOURCE =
     "#if AMBIENT_SHADE\n"
     "        float invZ = 1.0f / c.z;\n"
     "#endif\n"
-    "        float sum = 0.0f;\n"
+    "        float sum = 0.0f, shut = 0.0f;\n"
     "        for (int k = 0; k < 4; k++) {\n"
     "            int2 q = clamp(g0 + int2(k & 1, k >> 1), int2(0, 0), int2(PX - 1, PY - 1));\n"
-    "            float z = seen(depth, int2((float2(q) + 0.5f) * size / float2(PX, PY)), size, s.near_z, s.tan_y).z;\n"
+    "            float2 beside = ((device const float2 *)points)[SHUT_AT + uint(q.y * int(PX) + q.x)];\n"
+    "            float z = beside.y;\n"
     "            float bx = (k & 1) != 0 ? f.x : 1.0f - f.x;\n"
     "            float by = (k >> 1) != 0 ? f.y : 1.0f - f.y;\n"
     "#if AMBIENT_SHADE\n"
@@ -10021,6 +10389,7 @@ static const char *AMBIENT_SOURCE =
     "#endif\n"
     "            uint at0 = uint(q.y * int(PX) + q.x) * 3u;\n"
     "            sr += w * points[at0]; sg += w * points[at0 + 1u]; sb += w * points[at0 + 2u]; sum += w;\n"
+    "            shut += w * beside.x;\n"
     "        }\n"
     "#if AMBIENT_SHADE\n"
     "        float invSum = 1.0f / sum;\n"
@@ -10032,6 +10401,11 @@ static const char *AMBIENT_SOURCE =
     "#endif\n"
     "        lit = clamp(lit, s.least_part * all, s.most_part * all);\n"
     "        found = mix(lit, around.xyz, s.mean_part) * s.level * open;\n"
+    "        if (s.open > 0.0f) {\n"
+    "            float3 way = normalize(n * float3(1.0f, 1.0f, s.wide / s.deep));\n"
+    "            float sees = cells[OPEN_AT].x * (1.0f - shut / sum) * (0.5f + 0.5f * dot(way, cells[UP_AT].xyz));\n"
+    "            found += saturate(sees) * max(cells[SKY_AT].xyz * open - found, 0.0f);\n"
+    "        }\n"
     "    }\n"
     "    found = max(found, cells[FLOOR_AT].xyz * open);\n"
     "    float3 written = found;\n"
@@ -10065,26 +10439,43 @@ static const char *AMBIENT_SOURCE =
     "    uint2 q = min(uint2((float2(at) + 0.5f) / float2(s.width, s.height) * float2(PX, PY)), uint2(PX - 1u, PY - 1u));\n"
     "    uint at0 = (q.y * PX + q.x) * 3u;\n"
     "    float3 seen_there = float3(points[at0].w, points[at0 + 1u].w, points[at0 + 2u].w);\n"
-    "    float cap = max(luma(mix(seen_there, cells[CELLS].xyz, s.mean_part)) * s.level, luma(cells[FLOOR_AT].xyz)) * s.held;\n"
+    "    float3 around = mix(seen_there, cells[CELLS].xyz, s.mean_part) * s.level;\n"
+    "    float there_at = luma(mix(seen_there, cells[CELLS].xyz, s.mean_part)) * s.level;\n"
+    "    if (s.open > 0.0f) {\n"
+    "        // The light around has the open sky's in it, as ambient_raise wrote it, for a surface halfway between up and sideways.\n"
+    "        float sees = cells[OPEN_AT].x * (1.0f - ((device const float2 *)points)[SHUT_AT + q.y * PX + q.x].x);\n"
+    "        around += saturate(0.75f * sees) * max(cells[SKY_AT].xyz - around, 0.0f);\n"
+    "        there_at = luma(around);\n"
+    "    }\n"
+    "    float cap = max(there_at, luma(cells[FLOOR_AT].xyz)) * s.held;\n"
     "    float3 there = unpack9995(light.read(at).x);\n"
     "    float has = luma(there);\n"
     "    if (has > cap) {\n"
     "        light.write(uint4(pack9995(there * (cap / has)), 0u, 0u, 0u), at);\n"
     "    } else if (s.reflect_least > 0.0f) {\n"
-    "        float3 around = mix(seen_there, cells[CELLS].xyz, s.mean_part) * s.level;\n"
     "        if (luma(around) < luma(cells[FLOOR_AT].xyz)) around = cells[FLOOR_AT].xyz;\n"
     "        float3 least = around * s.reflect_least;\n"
     "        if (has < luma(least)) light.write(uint4(pack9995(least), 0u, 0u, 0u), at);\n"
     "    }\n"
     "}\n";
 
+// The constants of AmbientSet, in words. An exe from before the last of them hands over fewer: those are 0, and what they are for stays off.
+enum { AMBIENT_WORDS = 33 };
+struct ambient_words { uint32_t word[AMBIENT_WORDS]; };
+static struct ambient_words ambient_set(const void *given, u64 length)
+{
+    struct ambient_words all = {{0}};
+    if (given) memcpy(all.word, given, (size_t)MIN(length, (u64)sizeof all.word));
+    return all;
+}
+
 static id<MTLComputePipelineState> ambient_pipeline(u64 pass)
 {
     static id<MTLComputePipelineState> made[7];
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        ambient_cells = [device newBufferWithLength:(2 * 2304 + 2) * 16 options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
-        ambient_points = [device newBufferWithLength:160 * 90 * 48 options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
+        ambient_cells = [device newBufferWithLength:(2 * 2304 + 2 + 4 * 576 + 3 + 3 * 32) * 16 options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
+        ambient_points = [device newBufferWithLength:160 * 90 * (48 + 8) options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
         if (ambient_cells) memset(ambient_cells.contents, 0, ambient_cells.length);
         if (ambient_points) memset(ambient_points.contents, 0, ambient_points.length);
         NSError *e = nil;
@@ -13323,7 +13714,7 @@ static const char *m4_marken_prog(char s[32], u64 pipe)     // the name of a pro
 static void m4_marken_pass(char *s, size_t n, const struct m4_prof_pass *p)  // "compute, 21 programs, the first x, the last y"
 {
     static const char *const art[5] = { "render", "compute", "ray tracing structures", "copies", "FSR 4" };
-    int k = snprintf(s, n, "%s", art[p->kind < 5 ? p->kind : 0]);
+    int k = snprintf(s, n, "%s", p->kind == 4 && p->n_pipes && p->pipes[0] == MFX_DIRECT_PASS ? "MetalFX" : art[p->kind < 5 ? p->kind : 0]);
     if (p->kind == 0 && k < (int)n) k += snprintf(s + k, n - (size_t)k, " %ux%u", p->w, p->h);
     char a[32], z[32];
     if (k >= (int)n || !p->n_pipes || p->kind == 4) return;
@@ -14426,6 +14817,8 @@ static void m4_hoist_diag_note(uint16_t cmd, uint32_t bar_tag, u64 n_jobs, u64 p
 // Its programs are in a list of their own.
 #include "order-programs.h"
 #include "few-marks.h"
+#include "fsr4-blame.h"
+#include "ray-front.h"
 struct m4_cb_blackbox {
     u64 words;
     uint32_t n_render, n_comp_enc, n_disp, n_ind_c, n_ind_d, n_ind_d_recs, n_draw_direct;
@@ -14445,6 +14838,7 @@ static inline struct pl_counts m4_bb_counts(const struct m4_cb_blackbox *b, int 
 }
 static struct m4_cb_blackbox m4_cb_bb[64];
 static uint32_t m4_cb_bb_ring = 0;
+#include "ray-last.h"
 static void m4_went_well(int place, u64 submission, int queue, double ms)       // for the comparison with one that does not (op_beside)
 {
     op_went_well(place, submission, queue, ms, m4_bb_counts(&m4_cb_bb[place], OP_COMPUTE), m4_bb_counts(&m4_cb_bb[place], OP_DRAW));
@@ -14488,6 +14882,7 @@ static void m4_dump_slow_cb_blackbox(int bb_slot, u64 serial, u64 teil_von, int 
     else snprintf(st_str, sizeof(st_str), "SLOW");
     if (is_err) {
         const int never_ran = reason == 4;
+        if (!never_ran) rl_say(bb_slot, teil_von, zt_schlange(schlange));
         u64 err_idx = never_ran ? 0 : atomic_fetch_add_explicit(&m4_bb_err_dumps, 1, memory_order_relaxed) + 1;
         if (err_idx > 16 || never_ran) {
             fprintf(stderr,
@@ -14535,7 +14930,22 @@ static void m4_dump_slow_cb_blackbox(int bb_slot, u64 serial, u64 teil_von, int 
 }
 
 #include "group-counts.h"
-#define HF_MEHR(bb, ring, schlange) do { gc_say(bb, a->serie, zt_schlange(schlange)); gl_say(bb, a->serie, zt_schlange(schlange)); m4_marken_offen(m4_cb_bb[bb].marken - 1, bb, a->nr, a->serie, schlange); } while (0)
+// Whether the GPU is told to keep the memory of a buffer: 1 on one of the two lists, 0 on neither, -1 somebody else is at them. For the log, submit_lock held.
+static int gk_resident(u64 buffer)
+{
+    __unsafe_unretained id<MTLBuffer> b = OBJ(buffer);
+    const id<MTLAllocation> a = b.heap ? (id<MTLAllocation>)b.heap : (id<MTLAllocation>)b;
+    if (!a || !os_unfair_lock_trylock(&residency_lock)) return -1;
+    int is = residency && [residency containsAllocation:a];
+    os_unfair_lock_unlock(&residency_lock);
+    if (is || !m4_nursery_active()) return is;
+    if (!os_unfair_lock_trylock(&m4_nursery_lock)) return -1;
+    is = [m4_nursery_set containsAllocation:a];
+    os_unfair_lock_unlock(&m4_nursery_lock);
+    return is;
+}
+#include "group-check.h"
+#define HF_MEHR(bb, ring, schlange) do { rl_say(bb, a->serie, zt_schlange(schlange)); gc_say(bb, a->serie, zt_schlange(schlange)); gl_say(bb, a->serie, zt_schlange(schlange)); m4_marken_offen(m4_cb_bb[bb].marken - 1, bb, a->nr, a->serie, schlange); } while (0)
 static int hd_is;                                    // hang-dump.h, which comes behind this
 static void hd_finish(void);
 #define HF_SCHLUSS() do { zt_bremse(); hd_finish(); } while (0)
@@ -15140,10 +15550,11 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
             if (hf_weiter()) mk_lost(teil_von);
             if (hf_bau && hf_weiter() && !atomic_exchange(&hf_ohne_strahlen, 1))
                 fprintf(stderr, "winmac_metal: WEITER: rays hit nothing from now on, until the game is started again: submission %llu was lost, and it built ray tracing structures\n", teil_von);
-            if (erh_on()) erh_failed(teil_von, had_fsr4);
+            if (erh_on()) erh_failed(teil_von, fb_whose(had_fsr4 == 1, teil_von, bb_slot, prof_slot, er_code(fb.error), end));
 #ifdef WINMAC_HAVE_FSR4
-            else if (had_fsr4) atomic_store(&fsr4_failed, 1);
+            else if (had_fsr4 == 1) atomic_store(&fsr4_failed, 1);
 #endif
+            if (had_fsr4 == 2) mfx_direct_failed(mfx_direct_most(erh_on(), gpu_family), now_ns());
             if (error_word) atomic_fetch_add(error_word, 1);
             static _Atomic u64 m4_err_said;
             if (is_err && atomic_fetch_add(&m4_err_said, 1) < 10) {
@@ -15155,6 +15566,7 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
         aw_ende(nq_block != 0, aw_nr, end);
         double raw_ms = (start > 0.0 && end > start && (end - start) < 60.0) ? (end - start) * 1000.0 : 0.0;
         BOOL timed = !is_err && raw_ms > 0.0;
+        if (timed && had_fsr4 == 2) mfx_direct_stood(raw_ms);
         BOOL is_slow = (is_err || (timed && raw_ms >= pt_langsam_ms(prof_slot)));
         if (nq_block) {                             // runs beside the main queue: not part of its time
             if (timed) atomic_fetch_add(&nq_ns, (u64)((end - start) * 1e9));
@@ -15500,6 +15912,9 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         pthread_mutex_lock(&submit_lock);
         nh_look(last_serial + 1);
         nx_swap(last_serial + 1);
+#ifdef WINMAC_HAVE_FSR4
+        fb_look();                                  // fsr4-blame.h
+#endif
         id<MTL4CommandAllocator> m4_al = nil;
         id<MTL4CommandBuffer> m4_cb = nil;
         m4_acquire_pair(&m4_al, &m4_cb);
@@ -15514,6 +15929,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         const int rs_marks = rs_on || hg_turns_on() > 1;                    // whether anybody asks which orders trace rays
         int rs_last = 0;                                                // the last barrier of the open compute encoder: 1 it has the option, 2 the same and a program that traces rays has dealt with it
         u64 rs_empty = 0;                                               // RS_WORK() as that encoder began
+        u64 rs_whole = 0;                                               // 7: up to this word no encoder is parted ahead of rays (ray-front.h)
         int rs_own = 0;                                                 // it began with a program that traces rays
         u64 rs_pipe = 0;                                                // the program that was asked about last, and whether it traces rays
         int rs_rays = 0;
@@ -15585,7 +16001,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         int cur_has_raster = 0, cur_has_blend = 0, cur_has_sref = 0;
         int cur_has_vp = 0, cur_vp_n = 0, cur_has_sc = 0, cur_sc_n = 0;
         u64 cur_vp_words[48] = {0}, cur_sc_words[32] = {0};
-        int cb_had_fsr4 = 0;
+        int cb_had_fsr4 = 0;                                            // the open command buffer holds an upscaler, whose passes bb does not count: 1 FSR 4, 2 MetalFX's (mfx-direct.h)
         u64 pass_w = 0, pass_h = 0;
         u64 cur_pass_o[52] = {0};
         int cur_pass_valid = 0, m4_deferred_bar = 0;
@@ -15950,13 +16366,30 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             bb.n_ind_split++; \
             if (stats_on) atomic_fetch_add(&ind_direct_splits, 1); \
         } while (0)
+        // 7: the same, and it is a pass that is parted (ray-front.h). Behind all barriers that 5 has there, and no book forgets anything: all of them come behind it as they do with 5, wherever that is.
+#define RS_FRONT(pipe) (rs_way == 7 && !rs_own && RS_WORK() != rs_empty && !use_qbar && m4_ind_fence && !nb_enc && !nq_im && rs_front(w, at, a->words, pipe, &rs_whole))
+#define RS_PART() do { \
+            [ce4 updateFence:m4_ind_fence afterEncoderStages:m4_compute_stages(m4_c_used)]; \
+            [ce4 endEncoding]; \
+            ce4 = [m4_cb computeCommandEncoder]; \
+            atomic_fetch_add(&enc_compute, 1); \
+            bb.n_comp_enc++; \
+            pl_begin(OP_COMPUTE, m4_bb_counts(&bb, OP_COMPUTE))->waits = PL_PARTED; \
+            RS_FRESH(); \
+            [ce4 waitForFence:m4_ind_fence beforeEncoderStages:M4_COMP_STAGES]; \
+            [ce4 barrierAfterEncoderStages:M4_COMP_STAGES beforeEncoderStages:M4_COMP_STAGES visibilityOptions:MTL4VisibilityOptionDevice]; \
+            [ce4 setArgumentTable:m4_arg_c]; \
+            cur_cpipe = 0; \
+        } while (0)
         // ray-start.h. Behind the barriers of the program that comes next, before its pipeline is set. What the books of the barriers say stays as it is: this only adds waiting.
 #define M4_RAY_START(pipe) do { \
             if (rs_marks && RS_RAYS(pipe)) { \
                 hg_rays = 1;                                                /* handoff-gate.h, WINMAC_M4_TURNS=2 */ \
+                const int _rs_new = RS_FRONT(pipe); \
+                if (_rs_new) RS_PART(); \
                 if (RS_WORK() == rs_empty) rs_own = 1; \
                 if (rs_on) tr_ray(rs_last == 1, RS_WORK() == rs_empty); \
-                if (rs_way && (rs_last == 1 || (rs_way >= 5 && !rs_last && RS_WORK() == rs_empty)) && ((m4_c_dirty && rs_way != 4) || rs_step(ce4, m4_arg_c, rs_way == 4))) { \
+                if (rs_way && (rs_last == 1 || (rs_way >= 5 && !rs_last && RS_WORK() == rs_empty)) && ((m4_c_dirty && rs_way != 4 && !_rs_new) || rs_step(ce4, m4_arg_c, rs_way == 4))) { \
                     if (rs_way != 3 || use_qbar || !m4_ind_fence || nb_enc || nq_im) { \
                         [ce4 barrierAfterEncoderStages:m4_compute_stages(m4_c_dirty | MTLStageDispatch) beforeEncoderStages:m4_compute_stages(MTLStageDispatch) visibilityOptions:(rs_way == 2 ? M4_VIS : MTL4VisibilityOptionDevice)]; \
                         cur_cpipe = 0; \
@@ -16093,6 +16526,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         // Pre-scan stream to size scratch, TLAB (including all inline constant pushes since MTL4 has no setBytes:),
         // rect expansion scratch, and RT build scratch in one pass.
         u64 indirect = 0, scratch_bytes = clamp_head, tlab_bytes = 4096;
+        gk_begin();
         u64 rect_expands = 0, rect_scratch_bytes = 0;
         u64 rt_scratch_bytes = 0, rt_scratch_one = 0, *rt_scratch_serial_slot = NULL;
         for (u64 i = 0; i < a->words;) {
@@ -16103,6 +16537,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             } else if (k == K_ARGS && l == 6) {
                 tlab_bytes += (w[i + 3] + 15ull) & ~15ull;
             } else if (k == K_INDIRECT && l == 17) {
+                if (direct_ind_c > 0) gk_see(i, w + i + 1, indirect);
                 indirect++;
                 u64 rec_bytes = (w[i + 1] == 4 || w[i + 1] == 5) ? 32 : 20;
                 scratch_bytes += ((w[i + 5] * rec_bytes + 15ull) & ~15ull) + sizeof(struct clamp_job);
@@ -16130,12 +16565,15 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             } else if (k == K_SPATIAL_UPSCALE || k == K_SYNC_DEPTH || k == K_WIRE_RESOLVE) {
                 tlab_bytes += 48;
             } else if (k == K_TEMPORAL_UPSCALE) {
-                tlab_bytes += 192 + 48;                                  // the last for cloud-motion.h
+                tlab_bytes += 192 + 48 + 32 + 32;                        // the last three for cloud-motion.h, mfx-motion.h and mfx-drops.h
             } else if (k == K_AMBIENT && l == 10) {
-                tlab_bytes += (w[i + 9] + 15ull) & ~15ull;
+                tlab_bytes += (sizeof(struct ambient_words) + 15ull) & ~15ull;
+            } else if (k == K_DRAIN && l == 2 && w[i + 1]) {
+                gk.will_wait = i + l;
             }
             i += l;
         }
+        gk_look();                                                      // group-check.h
 
         u64 done_serial = atomic_load_explicit(&m4_done_serial, memory_order_acquire);
         int rt_scratch_standalone = 0;
@@ -16378,7 +16816,10 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                         if (RS_PARTS(o[8])) M4_IND_SPLIT();
                     }
                     const int row_first = ir_first(w, a->words, at, &ind_row_end);
-                    int direct = direct_ind_c > 0 && o[5] == 0 && records == 1 && o[1];
+                    int direct = direct_ind_c > 0 && o[5] == 0 && records == 1 && o[1] && !gk_looks(k);
+                    uint32_t groups[3];
+                    const int told = direct ? gk_told(at, o, k, groups) : GK_AS_IT_IS;      // group-check.h
+                    if (told == GK_LOOK) direct = 0;
                     if (direct) {
                         off = 0;
                     } else if (clamped_at && clamped_at[k]) {
@@ -16389,7 +16830,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                             u64 sh = w[si], sl = (sh >> 16) & 0xffff, skind = sh & 0xffff;
                             if (sl == 0) break;
                             if (skind == K_INDIRECT && sl == 17 && w[si + 1] == 2) {
-                                int sdirect = direct_ind_c > 0 && w[si + 6] == 0 && w[si + 5] == 1;
+                                int sdirect = direct_ind_c > 0 && w[si + 6] == 0 && w[si + 5] == 1 && !gk_looks(sk);
                                 if (!clamped_at[sk] && w[si + 5] && w[si + 2] && !sdirect) { n_jobs++; jobs_end = si + sl; }
                                 sk++;
                             } else if (skind != K_DISPATCH) {
@@ -16407,7 +16848,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                 if (sl == 0) break;
                                 if (skind == K_INDIRECT && sl == 17 && w[si + 1] == 2) {
                                     const u64 *co = w + si + 1;
-                                    int sdirect = direct_ind_c > 0 && co[5] == 0 && co[4] == 1;
+                                    int sdirect = direct_ind_c > 0 && co[5] == 0 && co[4] == 1 && !gk_looks(sk);
                                     if (!clamped_at[sk] && co[4] && co[1] && !sdirect) {
                                         u64 out_off = scratch_used;
                                         scratch_used += (co[4] * 20ull + 15ull) & ~15ull;
@@ -16441,7 +16882,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                             // processor (CDM) waits before fetching clamped args from `scratch`.
                             // Under m4-fence mode, isolate the CDM encoder split via m4_ind_fence across
                             // M4_COMP_STAGES so Blit/AS stay transitively ordered without triggering M4_TBDR_RESET().
-                            if (ind_limit) M4_IND_SPLIT();
+                            if (ind_limit || gk.any) M4_IND_SPLIT();
                             else if (!use_qbar && m4_ind_fence) {
                                 MTLStages prev_used = m4_c_used;
                                 [ce4 updateFence:m4_ind_fence afterEncoderStages:m4_compute_stages(prev_used ? prev_used : M4_COMP_STAGES)];
@@ -16535,12 +16976,14 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                         }
                         m4_set_addr(m4_arg_c, 4, 2, ga);
                     }
-                    if (hd_is > 0) hd_told(at, o, &bb, prof_slot, direct ? NULL : (const uint8_t *)scratch.contents + off);
+                    if (hd_is > 0 && told != GK_NOTHING) hd_told(at, o, &bb, prof_slot, direct ? gk_given(told) : (const uint8_t *)scratch.contents + off);
                     if (direct) {
                         MTLGPUAddress ia = m4_bmeta_lookup(o[1], NULL) + o[2];
                         const uint8_t *const here = m4_bmeta_cpu(o[1]);
-                        gc_note(here ? here + o[2] : NULL, ia, o[8], o[7]);
-                        [ce4 dispatchThreadgroupsWithIndirectBuffer:ia threadsPerThreadgroup:MTLSizeMake(o[13], o[14], ind_tz)];
+                        if (told != GK_NOTHING) gc_note(told == GK_KNOWN ? gk_given(told) : here ? here + o[2] : NULL, ia, o[8], o[7]);
+                        if (told == GK_AS_IT_IS) [ce4 dispatchThreadgroupsWithIndirectBuffer:ia threadsPerThreadgroup:MTLSizeMake(o[13], o[14], ind_tz)];
+                        else if (told == GK_KNOWN && groups[0] && groups[1] && groups[2])
+                            [ce4 dispatchThreadgroups:MTLSizeMake(groups[0], groups[1], groups[2]) threadsPerThreadgroup:MTLSizeMake(o[13], o[14], ind_tz)];
                     } else {
                         MTLGPUAddress sbase = scratch_gpu ? scratch_gpu : scratch.gpuAddress;
                         if (ind_limit && o[1] && records == 1) {        // what the title's memory says, for the log
@@ -16776,6 +17219,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 if (!kst || kst.textureType != MTLTextureType2D || kst.sampleCount != 1) break;
                 if (hdr_kept(kst) != kst.pixelFormat) break;        // with HDR the displays are a picture of their own, and this copy cannot change the format
                 if (!cb_retain) cb_retain = [NSMutableArray new];
+                fn_apart(&fg_curr_color, &fg_curr_w, &fg_curr_h, &fg_curr_fmt, &fg_curr_usage);
                 id<MTLTexture> kdt = mfx_ensure_private_tex(&fg_curr_color, &fg_curr_w, &fg_curr_h, &fg_curr_fmt, &fg_curr_usage,
                                                             kst.width, kst.height, kst.pixelFormat, fg_color_usage, cb_retain);
                 if (!kdt) break;
@@ -16874,6 +17318,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 id<MTLTexture> src_tex = OBJ(o[0]);
                 id<MTLTexture> dst_tex = OBJ(o[1]);
                 if (!src_tex || !dst_tex) { ok = 0; break; }
+                atomic_store_explicit(&picture_world, 1, memory_order_relaxed);
                 int dst_rgb9e5 = (dst_tex.pixelFormat == MTLPixelFormatR32Uint);
                 id<MTLTexture> src_view = (src_tex.pixelFormat == MTLPixelFormatR32Uint)
                     ? [src_tex newTextureViewWithPixelFormat:MTLPixelFormatRGB9E5Float]
@@ -16912,6 +17357,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 id<MTLTexture> reactive_tex = o[4] ? OBJ(o[4]) : nil;
                 id<MTLTexture> dst_tex = o[5] ? OBJ(o[5]) : nil;
                 if (!color_tex || !dst_tex) { ok = 0; break; }
+                atomic_store_explicit(&picture_world, 1, memory_order_relaxed);
                 uint32_t in_w = (uint32_t)(o[6] & 0xffffffffull);
                 uint32_t in_h = (uint32_t)(o[6] >> 32);
                 uint32_t out_w = (uint32_t)(o[7] & 0xffffffffull);
@@ -17015,28 +17461,63 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 if (umode == 0 && depth_tex && motion_tex && [MTLFXTemporalScalerDescriptor supportsDevice:device]
                     && mfx_temporal_allowed()) {
                     int title_wants_auto = ((uflags & 0x20ull) != 0) || !exp_tex;
-                    id<MTLTexture> unit_exp = (!env_auto_exp && title_wants_auto) ? ensure_mfx_unit_exp() : nil;
+                    id<MTLTexture> unit_exp = (!env_auto_exp && title_wants_auto) ? ensure_mfx_unit_exp((uflags & 0x20ull) != 0) : nil;
                     int auto_exp = title_wants_auto && (env_auto_exp || !unit_exp);
                     int disp_mv = (uflags & 0x2ull) != 0;
                     int jit_mv = (uflags & 0x4ull) != 0;
                     int dyn_res = ((uflags & 0x40ull) != 0) || in_w != color_view.width || in_h != color_view.height;
                     int use_reactive = reactive_tex != nil && reactive_tex.width >= in_w && reactive_tex.height >= in_h;
+                    // WINMAC_METALFX_DROPS (mfx-drops.h): where MetalFX is the scaler it gets a depth of its own, in which a raindrop is as far away as what is behind it.
+                    id<MTLTexture> deep = depth_tex;
+#ifdef WINMAC_HAVE_FSR4
+                    const int mfx_alone = !fsr4_requested() || atomic_load(&fsr4_failed);
+#else
+                    const int mfx_alone = 1;
+#endif
+                    const int deep_r32f = depth_tex.pixelFormat == MTLPixelFormatR32Float;
+                    struct drop_args da;
+                    if (mfx_alone && (deep_r32f || mfx_is_depth_format(depth_tex.pixelFormat)) && (depth_tex.usage & MTLTextureUsageShaderRead) != 0 && (motion_tex.usage & MTLTextureUsageShaderRead) != 0
+                        && drop_fit(&da, uflags, in_w, in_h, depth_tex.width, depth_tex.height, motion_tex.width, motion_tex.height, mvx, mvy, cam_near) && drop_on(&da)) {
+                        if (!cb_retain) cb_retain = [NSMutableArray new];
+                        id<MTLTexture> laid = cloud_texture(&drop_depth_laid, depth_tex.width, depth_tex.height, MTLPixelFormatR32Float, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite, cb_retain);
+                        MTLGPUAddress dga = laid ? m4_tlab_push(tlab, tlab_ptr, &tlab_used, tlab_cap, &da, sizeof(da)) : 0;
+                        if (dga) {
+                            m4_ensure_resident(laid);
+                            M4_COMPUTE;
+                            M4_C_BARRIER(MTLStageDispatch);
+                            [ce4 setComputePipelineState:drop_pso[deep_r32f ? 1 : 0]];
+                            M4_RESET_COMPUTE_CACHE(); m4_inval_arg_c();
+                            [m4_arg_c setTexture:depth_tex.gpuResourceID atIndex:0];
+                            [m4_arg_c setTexture:motion_tex.gpuResourceID atIndex:1];
+                            [m4_arg_c setTexture:laid.gpuResourceID atIndex:2];
+                            [m4_arg_c setAddress:dga atIndex:0];
+                            [ce4 dispatchThreadgroups:MTLSizeMake((in_w + 7) / 8, (in_h + 7) / 8, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+                            if (prof_slot >= 0) { prof_c_ops++; prof_c_other++; }
+                            m4_c_dirty |= MTLStageDispatch;
+                            m4_c_used |= MTLStageDispatch;
+                            M4_C_BARRIER(MTLStageDispatch);
+                            deep = laid;
+                        }
+                    }
+                    // WINMAC_METALFX_DIRECT (mfx-direct.h): MetalFX works inside this order, as FSR 4 does. Queue barriers it does not know, only the fence.
+                    const int direct = mfx_alone && !use_qbar && mfx_direct_on();
                     struct mfx_temporal_key want;
                     memset(&want, 0, sizeof(want));
                     want.color_fmt = color_view.pixelFormat;
-                    want.depth_fmt = depth_tex.pixelFormat;
+                    want.depth_fmt = deep.pixelFormat;
                     want.motion_fmt = motion_tex.pixelFormat;
                     want.reactive_fmt = use_reactive ? reactive_tex.pixelFormat : MTLPixelFormatInvalid;
                     want.in_w = color_view.width;
                     want.in_h = color_view.height;
                     want.out_w = out_w;
                     want.out_h = out_h;
-                    want.cfg_flags = (uint64_t)((auto_exp ? 1u : 0u) | (disp_mv ? 2u : 0u) | (jit_mv ? 4u : 0u) | (dyn_res ? 8u : 0u) | (use_reactive ? 16u : 0u));
+                    want.cfg_flags = (uint64_t)((auto_exp ? 1u : 0u) | (disp_mv ? 2u : 0u) | (jit_mv ? 4u : 0u) | (dyn_res ? 8u : 0u) | (use_reactive ? 16u : 0u) | (direct ? MFX_DIRECT_KEY : 0u));
                     int just_created = 0;
                     if (!mfx_temporal || memcmp(&mfx_temporal_k, &want, sizeof(want)) != 0) {
                         if (mfx_temporal) {
                             if (!cb_retain) cb_retain = [NSMutableArray new];
                             [cb_retain addObject:mfx_temporal];
+                            if (mfx_temporal_k.cfg_flags & MFX_DIRECT_KEY) og_refuse(@[ mfx_temporal ]);        // orders of earlier pictures may still use it, so it stays until the next one is done even if this one is refused
                             mfx_temporal = nil;
                         }
                         MTLFXTemporalScalerDescriptor *md = [MTLFXTemporalScalerDescriptor new];
@@ -17063,7 +17544,13 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                             ((void (*)(id, SEL, BOOL))objc_msgSend)(md, @selector(setOutputResolutionMotionVectorsEnabled:), YES);
                         if (jit_mv && [md respondsToSelector:@selector(setJitteredMotionVectorsEnabled:)])
                             ((void (*)(id, SEL, BOOL))objc_msgSend)(md, @selector(setJitteredMotionVectorsEnabled:), YES);
-                        mfx_temporal = mfx_refused(&want) ? nil : [md newTemporalScalerWithDevice:device];
+                        if (!mfx_refused(&want)) {
+                            if (direct) mfx_temporal = mfx_direct_make(md);
+                            if (!mfx_temporal) {
+                                mfx_temporal = [md newTemporalScalerWithDevice:device];
+                                if (mfx_temporal && direct) { mfx_direct_refuse(); want.cfg_flags &= ~(uint64_t)MFX_DIRECT_KEY; }
+                            }
+                        }
                         if (mfx_temporal) { mfx_temporal_k = want; just_created = 1; say_mfx_temporal(auto_exp, dyn_res); }
                         else mfx_refuse(&want);
                     }
@@ -17076,7 +17563,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                 req_reactive = ((MTLTextureUsage (*)(id, SEL))objc_msgSend)(mfx_temporal, @selector(reactiveTextureUsage));
                         }
                         int usage_ok = ((color_view.usage & mfx_temporal.colorTextureUsage) == mfx_temporal.colorTextureUsage)
-                            && ((depth_tex.usage & mfx_temporal.depthTextureUsage) == mfx_temporal.depthTextureUsage)
+                            && ((deep.usage & mfx_temporal.depthTextureUsage) == mfx_temporal.depthTextureUsage)
                             && ((motion_tex.usage & mfx_temporal.motionTextureUsage) == mfx_temporal.motionTextureUsage)
                             && (!use_reactive || (reactive_tex.usage & req_reactive) == req_reactive);
                         if (!cb_retain) cb_retain = [NSMutableArray new];
@@ -17119,7 +17606,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                 }
                             }
                             mfx_temporal.colorTexture = color_view;
-                            mfx_temporal.depthTexture = depth_tex;
+                            mfx_temporal.depthTexture = deep;
                             mfx_temporal.motionTexture = motion_tex;
                             mfx_temporal.outputTexture = out_tex;
                             mfx_temporal.exposureTexture = auto_exp ? nil : exp_r16;
@@ -17169,7 +17656,34 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                             m4_prev_fsr4 = encoded_fsr4;
                             m4_prev_pres = current;
 #endif
-                            if (!encoded_fsr4) {
+                            // WINMAC_METALFX_MOTION_SHARP (mfx-motion.h): what moves is sharpened on the way into the title's target, so MetalFX writes beside it.
+                            struct mfx_motion_args mm;
+                            int moves = !encoded_fsr4 && mfx_motion_on(&mm, mfx_temporal, motion_tex, dst_tex, env_sharp, use_sharp, uflags, mfx_temporal.reset,
+                                                                       mfx_exposure((uflags & 0x20ull) != 0 || exp_tex) / mfx_temporal.preExposure, in_w, in_h, out_w, out_h,
+                                                                       mfx_temporal.motionVectorScaleX, mfx_temporal.motionVectorScaleY, direct_dst);
+                            if (moves && direct_dst) {
+                                id<MTLTexture> beside = ensure_mfx_out(out_w, out_h, out_usage, cb_retain);
+                                if (beside) {
+                                    m4_ensure_resident(beside);
+                                    mfx_temporal.outputTexture = out_tex = beside;
+                                    direct_dst = 0;
+                                } else moves = 0;
+                            }
+                            if (!encoded_fsr4 && (mfx_temporal_k.cfg_flags & MFX_DIRECT_KEY)) {
+                                if (so_offen) M4_COMPUTE;               // the fence does not cover the pixels of a pass that still draws beside this: an encoder waits for them
+                                M4_END_COMPUTE;
+                                M4_END_RENDER;
+                                // Everything it reads and writes is resident already: the title's pictures since they were made, the bridge's own since above. Registered here once more they would stay for good, for
+                                // nobody takes them out again and the list holds what is in it: after a change of size the title's old pictures, and every new view of its color.
+                                const int from = m4_prof_stamp(prof_slot, m4_cb);
+                                FM(fm_set, (struct fm_mark){ .behind = (uint16_t)pl_open.all });
+                                mfx_direct_encode(mfx_temporal, m4_cb, m4_fence);
+                                cb_had_fsr4 = 2;
+                                const int to = m4_prof_stamp(prof_slot, m4_cb);
+                                m4_prof_record(prof_slot, 4, from, to, out_w, out_h, 1, MFX_DIRECT_PASS);
+                                FM(fm_set, (struct fm_mark){ .behind = (uint16_t)pl_open.all, .scaled = 2 });
+                                if (tbdr_ov) { m4_r_comp_synced = 0; M4_TBDR_RESET(); }
+                            } else if (!encoded_fsr4) {
                                 u64 wait_v = 0;
                                 M4_FLUSH_FOR_M3(wait_v);
                                 // Ordered via m4_handoff_event across q4 <-> Metal 3 queue; do not mix Metal 3 fence.
@@ -17200,18 +17714,21 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                             if (direct_dst) {
                                 did_mfx = 1;
                             } else {
-                                int fast_pack = fsr4_pack_opt && dst_rgb9e5 && use_sharp <= 0.001f &&
+                                int fast_pack = !moves && fsr4_pack_opt && dst_rgb9e5 && use_sharp <= 0.001f &&
                                                 out_tex.pixelFormat == MTLPixelFormatRGBA16Float;
-                                id<MTLComputePipelineState> fp = mfx_finish_pipeline(fast_pack ? 3 : (dst_rgb9e5 ? 1 : 0));
+                                id<MTLComputePipelineState> fp = moves ? mfx_motion_pso[dst_rgb9e5 ? 1 : 0] : mfx_finish_pipeline(fast_pack ? 3 : (dst_rgb9e5 ? 1 : 0));
                                 if (fp) {
                                     struct mfx_finish_args fa = { out_w, out_h, use_sharp, 0.0f };
-                                    MTLGPUAddress fga = m4_tlab_push(tlab, tlab_ptr, &tlab_used, tlab_cap, &fa, sizeof(fa));
+                                    MTLGPUAddress fga = moves ? m4_tlab_push(tlab, tlab_ptr, &tlab_used, tlab_cap, &mm, sizeof(mm))
+                                                              : m4_tlab_push(tlab, tlab_ptr, &tlab_used, tlab_cap, &fa, sizeof(fa));
                                     if (!fga) { ok = 0; break; }
                                     M4_COMPUTE;
                                     [ce4 setComputePipelineState:fp];
                                     M4_RESET_COMPUTE_CACHE(); m4_inval_arg_c();
                                     [m4_arg_c setTexture:out_tex.gpuResourceID atIndex:0];
                                     [m4_arg_c setTexture:dst_tex.gpuResourceID atIndex:1];
+                                    // Written before the scaler, which reads it too: this encoder waits for the scaler (the fence, or its order), and the scaler for all before it.
+                                    if (moves) [m4_arg_c setTexture:motion_tex.gpuResourceID atIndex:2];
                                     [m4_arg_c setAddress:fga atIndex:0];
                                     if (fast_pack) {
                                         [ce4 dispatchThreadgroups:MTLSizeMake((out_w + 31) / 32, (out_h + 7) / 8, 1)
@@ -18608,8 +19125,9 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     groups.height = (groups.height + 3) / 4;
                     threads = MTLSizeMake(32, 32, 1);
                 }
-                MTLGPUAddress aga = m4_tlab_push(tlab, tlab_ptr, &tlab_used, tlab_cap, (const void *)(uintptr_t)o[7], o[8]);
-                if (o[8] && !aga) { ok = 0; break; }
+                const struct ambient_words aw = ambient_set((const void *)(uintptr_t)o[7], o[8]);
+                MTLGPUAddress aga = m4_tlab_push(tlab, tlab_ptr, &tlab_used, tlab_cap, aw.word, sizeof aw.word);
+                if (!aga) { ok = 0; break; }
                 M4_COMPUTE;
                 M4_C_BARRIER(MTLStageDispatch);
                 [ce4 setComputePipelineState:ap];
@@ -19205,6 +19723,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     const u64 since = now_ns();
                     const int through = hg_drained(m4_drain_event, dv, 5000000000ull);
                     dc_waited(now_ns() - since);        // only counts it, for a line a minute
+                    gk_waited(at + len, through, drain_bb_slot);        // what tells the program behind it how many groups to run can be looked at now (group-check.h)
                     if (through != 1 && spaet++ < 8)
                         fprintf(stderr, through ? "winmac_metal: WINMAC_DRAIN_BEFORE: the GPU has done all it got, but the signal behind it got lost with an error (the event is at %llu, it waits for %llu), %.1f s: the work goes on\n"
                                                 : "winmac_metal: WINMAC_DRAIN_BEFORE: the GPU was not through (the event is at %llu, it waits for %llu) after %.1f s: the work goes on all the same\n",
@@ -19498,6 +20017,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             if (nb_l.an) { nb.offen = 1; nb.voll = 1; }
             if (aw_art()) kt_d.antwort = 7;                             // the waits in the buffer thrown away here never happen
             hg_rays = 0;                                                // nor do its programs run: the next order is not one with rays for them (WINMAC_M4_TURNS=2)
+            if (cb_had_fsr4 == 2) atomic_store(&erh_mfx_anew, 1);       // nor does MetalFX's scaler: it would go on from a picture that is missing, so its next one begins without a past
             if (rt_scratch_standalone && rt_scratch) {
                 m4_defer_unresident_rt(rt_scratch);
                 if (atomic_load_explicit(&cb_inflight, memory_order_seq_cst) == 0) {
@@ -19748,6 +20268,7 @@ static NTSTATUS submit(void *p)
         // shared buffers in one pass so dispatches/draws use `setBufferOffset:`
         // instead of per-call `setBytes:`.
         u64 indirect = 0, scratch_bytes = 16, tlab_bytes = 0;
+        gk_begin();
         u64 rect_expands = 0, rect_scratch_bytes = 0;
         u64 rt_scratch_bytes = 0, rt_scratch_one = 0, *rt_scratch_serial_slot = NULL;
         for (u64 i = 0; i < a->words;) {
@@ -19758,6 +20279,7 @@ static NTSTATUS submit(void *p)
             } else if (k == K_ARGS && l == 6) {
                 tlab_bytes += (w[i + 3] + 15) & ~15ull;
             } else if (k == K_INDIRECT && l == 17) {
+                if (direct_ind_c > 0) gk_see(i, w + i + 1, indirect);
                 indirect++;
                 u64 rec_bytes = (w[i + 1] == 4 || w[i + 1] == 5) ? 32 : 20;
                 scratch_bytes += ((w[i + 5] * rec_bytes + 15) & ~15ull) + sizeof(struct clamp_job);
@@ -19770,9 +20292,12 @@ static NTSTATUS submit(void *p)
                 u64 need = (w[i + 3] + 255) & ~255ull;
                 rt_scratch_bytes += need;
                 if (need > rt_scratch_one) rt_scratch_one = need;
+            } else if (k == K_DRAIN && l == 2 && w[i + 1]) {
+                gk.will_wait = i + l;
             }
             i += l;
         }
+        gk_look();                                                      // group-check.h
         if (rt_scratch_bytes) {
             // One private buffer for the submission's builds, reused once the GPU has finished the submission before.
             static u64 rt_serial[8];
@@ -19892,7 +20417,10 @@ static NTSTATUS submit(void *p)
                 if (o[0] == 2) {
                     COMPUTE
                     const int row_first = ir_first(w, a->words, at, &ind_row_end);
-                    int direct = direct_ind_c > 0 && o[5] == 0 && records == 1 && o[1];
+                    int direct = direct_ind_c > 0 && o[5] == 0 && records == 1 && o[1] && !gk_looks(k);
+                    uint32_t groups[3];
+                    const int told = direct ? gk_told(at, o, k, groups) : GK_AS_IT_IS;      // group-check.h
+                    if (told == GK_LOOK) direct = 0;
                     if (direct) {
                         if (direct_ind_c == 2 && compute_wrote_since_enc && (ind_c_saw_barrier || (cur_cpipe && cur_cpipe != o[8]))) {
                             END_COMPUTE
@@ -19910,7 +20438,7 @@ static NTSTATUS submit(void *p)
                             if (sl == 0) break;
                             if (skind == K_INDIRECT && sl == 17 && w[si + 1] == 2) {
                                 // One the direct path takes needs no clamped copy.
-                                int sdirect = direct_ind_c > 0 && w[si + 6] == 0 && w[si + 5] == 1;
+                                int sdirect = direct_ind_c > 0 && w[si + 6] == 0 && w[si + 5] == 1 && !gk_looks(sk);
                                 if (!clamped_at[sk] && w[si + 5] && w[si + 2] && !sdirect) n_jobs++;
                                 sk++;
                             } else if (skind != K_DISPATCH) {
@@ -19928,7 +20456,7 @@ static NTSTATUS submit(void *p)
                                 if (sl == 0) break;
                                 if (skind == K_INDIRECT && sl == 17 && w[si + 1] == 2) {
                                     const u64 *co = w + si + 1;
-                                    int sdirect = direct_ind_c > 0 && co[5] == 0 && co[4] == 1;
+                                    int sdirect = direct_ind_c > 0 && co[5] == 0 && co[4] == 1 && !gk_looks(sk);
                                     if (!clamped_at[sk] && co[4] && co[1] && !sdirect) {
                                         u64 out_off = scratch_used;
                                         scratch_used += (co[4] * 20 + 15) & ~15ull;
@@ -20005,10 +20533,14 @@ static NTSTATUS submit(void *p)
                         [compute setBytes:(const void *)(uintptr_t)o[11] length:o[12] atIndex:2];
                         cur_ctlab = 0;
                     }
-                    if (direct)
-                        [compute dispatchThreadgroupsWithIndirectBuffer:OBJ(o[1]) indirectBufferOffset:o[2]
-                                                 threadsPerThreadgroup:MTLSizeMake(o[13], o[14], o[15] & 0xffffffffull)];
-                    else for (u64 r = 0; r < records; r++)
+                    if (direct) {
+                        if (told == GK_AS_IT_IS)
+                            [compute dispatchThreadgroupsWithIndirectBuffer:OBJ(o[1]) indirectBufferOffset:o[2]
+                                                     threadsPerThreadgroup:MTLSizeMake(o[13], o[14], o[15] & 0xffffffffull)];
+                        else if (told == GK_KNOWN && groups[0] && groups[1] && groups[2])
+                            [compute dispatchThreadgroups:MTLSizeMake(groups[0], groups[1], groups[2])
+                                    threadsPerThreadgroup:MTLSizeMake(o[13], o[14], o[15] & 0xffffffffull)];
+                    } else for (u64 r = 0; r < records; r++)
                         [compute dispatchThreadgroupsWithIndirectBuffer:scratch indirectBufferOffset:off + 20 * r
                                                  threadsPerThreadgroup:MTLSizeMake(o[13], o[14], o[15] & 0xffffffffull)];
                     compute_dirty = 1;
@@ -20163,6 +20695,7 @@ static NTSTATUS submit(void *p)
                 id<MTLTexture> src_tex = OBJ(o[0]);
                 id<MTLTexture> dst_tex = OBJ(o[1]);
                 if (!src_tex || !dst_tex) { ok = 0; break; }
+                atomic_store_explicit(&picture_world, 1, memory_order_relaxed);
                 int dst_rgb9e5 = (dst_tex.pixelFormat == MTLPixelFormatR32Uint);
                 id<MTLTexture> src_view = (src_tex.pixelFormat == MTLPixelFormatR32Uint)
                     ? [src_tex newTextureViewWithPixelFormat:MTLPixelFormatRGB9E5Float]
@@ -20197,6 +20730,7 @@ static NTSTATUS submit(void *p)
                 id<MTLTexture> reactive_tex = o[4] ? OBJ(o[4]) : nil;
                 id<MTLTexture> dst_tex = o[5] ? OBJ(o[5]) : nil;
                 if (!color_tex || !dst_tex) { ok = 0; break; }
+                atomic_store_explicit(&picture_world, 1, memory_order_relaxed);
                 uint32_t in_w = (uint32_t)(o[6] & 0xffffffffull);
                 uint32_t in_h = (uint32_t)(o[6] >> 32);
                 uint32_t out_w = (uint32_t)(o[7] & 0xffffffffull);
@@ -20256,10 +20790,10 @@ static NTSTATUS submit(void *p)
                 if (umode == 0 && depth_tex && motion_tex && [MTLFXTemporalScalerDescriptor supportsDevice:device]
                     && mfx_temporal_allowed()) {
                     // Use explicit title exposure when supplied without AUTO_EXPOSURE;
-                    // otherwise default to a 1x1 unit R16Float exposure (autoExposureEnabled=NO)
+                    // otherwise default to a 1x1 R16Float exposure with a fixed number (mfx_exposure; autoExposureEnabled=NO)
                     // because MetalFX auto-exposure blacks out frames containing any +Inf texel.
                     int title_wants_auto = ((uflags & 0x20ull) != 0) || !exp_tex;
-                    id<MTLTexture> unit_exp = (!env_auto_exp && title_wants_auto) ? ensure_mfx_unit_exp() : nil;
+                    id<MTLTexture> unit_exp = (!env_auto_exp && title_wants_auto) ? ensure_mfx_unit_exp((uflags & 0x20ull) != 0) : nil;
                     int auto_exp = title_wants_auto && (env_auto_exp || !unit_exp);
                     int disp_mv = (uflags & 0x2ull) != 0;
                     int jit_mv = (uflags & 0x4ull) != 0;
@@ -20422,15 +20956,23 @@ static NTSTATUS submit(void *p)
                             atomic_fetch_add(&cb_inflight, 1);
                             [mfx_cb commit];
                             // Copy / sharpen / RGB9E5-pack MetalFX output into the title's destination texture.
-                            id<MTLComputePipelineState> fp = mfx_finish_pipeline(dst_rgb9e5 ? 1 : 0);
+                            // WINMAC_METALFX_MOTION_SHARP (mfx-motion.h): and sharpen what moves.
+                            struct mfx_motion_args mm;
+                            const int moves = !encoded_fsr4 && mfx_motion_on(&mm, mfx_temporal, motion_tex, dst_tex, env_sharp, use_sharp, uflags, mfx_temporal.reset,
+                                                                             mfx_exposure((uflags & 0x20ull) != 0 || exp_tex) / mfx_temporal.preExposure, in_w, in_h, out_w, out_h,
+                                                                             mfx_temporal.motionVectorScaleX, mfx_temporal.motionVectorScaleY, 0);
+                            id<MTLComputePipelineState> fp = moves ? mfx_motion_pso[dst_rgb9e5 ? 1 : 0] : mfx_finish_pipeline(dst_rgb9e5 ? 1 : 0);
                             if (fp) {
                                 struct mfx_finish_args fa = { out_w, out_h, use_sharp, 0.0f };
-                                COMPUTE
+                                COMPUTE                                      // waits for the fence: for the scaler, and for what wrote the motion before it
                                 [compute setComputePipelineState:fp];
                                 RESET_COMPUTE_CACHE();
                                 [compute setTexture:out_tex atIndex:0];
                                 [compute setTexture:dst_tex atIndex:1];
-                                [compute setBytes:&fa length:sizeof(fa) atIndex:0];
+                                if (moves) {
+                                    [compute setTexture:motion_tex atIndex:2];
+                                    [compute setBytes:&mm length:sizeof(mm) atIndex:0];
+                                } else [compute setBytes:&fa length:sizeof(fa) atIndex:0];
                                 [compute dispatchThreadgroups:MTLSizeMake((out_w + 7) / 8, (out_h + 7) / 8, 1)
                                         threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
                                 [compute memoryBarrierWithScope:MTLBarrierScopeTextures];
@@ -21188,7 +21730,8 @@ static NTSTATUS submit(void *p)
                 RESET_COMPUTE_CACHE();
                 [compute setBuffer:ambient_cells offset:0 atIndex:0];
                 [compute setBuffer:ambient_points offset:0 atIndex:1];
-                [compute setBytes:(const void *)(uintptr_t)o[7] length:o[8] atIndex:2];
+                const struct ambient_words aw = ambient_set((const void *)(uintptr_t)o[7], o[8]);
+                [compute setBytes:aw.word length:sizeof aw.word atIndex:2];
                 if (o[1]) [compute setTexture:OBJ(o[1]) atIndex:0];
                 if (o[2]) [compute setTexture:OBJ(o[2]) atIndex:1];
                 if (o[3]) [compute setTexture:OBJ(o[3]) atIndex:2];
@@ -21400,7 +21943,10 @@ static NTSTATUS submit(void *p)
                 if (len != 2) { ok = 0; break; }
                 id<MTLCommandBuffer> drain_prev = commands;
                 FLUSH_PRE_MFX();
-                if (o[0] && drain_prev != commands) [drain_prev waitUntilCompleted];
+                if (o[0] && drain_prev != commands) {
+                    [drain_prev waitUntilCompleted];
+                    gk_waited(at + len, 1, -1);                         // group-check.h
+                }
                 break;
             }
             case K_RT_SIZE: {
@@ -21955,7 +22501,8 @@ static id<MTLTexture> alloc_private_texture(MTLTextureDescriptor *d)
 // metal/governor.rs): what is allocated now and the working set macOS recommends. `target` (in) is what the caller
 // aims to stay under, 0 for none: above it the empty heaps of every pool are given back here and at every release.
 // With `detail` set the pools' sizes and what is used of them are counted too (a walk of every heap: the caller
-// asks for it once a minute). `pruned` is the bytes of empty heaps given back since the start.
+// asks for it once a minute). `pruned` is the bytes of empty heaps given back since the start. `detail` comes back with how
+// many orders were lost with "out of memory" (tight-memory.h).
 struct memory_args { u64 target, detail, allocated, working_set, pruned, tex, tex_used, rt, rt_used, buf, buf_used, residency, phys_footprint; };
 _Static_assert(sizeof(struct memory_args) == 104, "memory_args size");
 static void pool_bytes_locked(NSMutableArray<id<MTLHeap>> *pool, u64 *size, u64 *used)
@@ -21973,6 +22520,10 @@ static NTSTATUS memory(void *p)
         atomic_store(&governor_target, a->target);
         a->allocated = device.currentAllocatedSize;
         a->working_set = device.recommendedMaxWorkingSetSize;
+#if defined(__MAC_26_0)
+        const u64 voll = atomic_load(&hf_fehler_voll);
+        tm_look(a->target, a->allocated, voll);
+#endif
         u64 fp = (a->detail || footprint_brake_on() || footprint_empty_heaps_on()) ? task_phys_footprint_bytes() : 0;
         if (fp) atomic_store_explicit(&last_phys_footprint, fp, memory_order_relaxed);
         a->phys_footprint = fp;
@@ -22000,6 +22551,9 @@ static NTSTATUS memory(void *p)
             os_unfair_lock_lock(&buf_heap_lock);
             pool_bytes_locked(buf_heaps, &a->buf, &a->buf_used);
             os_unfair_lock_unlock(&buf_heap_lock);
+#if defined(__MAC_26_0)
+            a->detail = tm_answer(voll);
+#endif
         }
     }
     return 0;
@@ -22328,7 +22882,7 @@ static NTSTATUS make_buffer_view(void *p)
         if (!t) return 0;
         a->resource_id = t.gpuResourceID._impl;
         a->handle = hand_out(t);
-        a->ok = 1;
+        a->ok = 1 | 2;          // 2: its release leaves the residency set alone, so it may go before its buffer (release_handle)
     }
     return 0;
 }
@@ -22635,6 +23189,36 @@ static NTSTATUS set_thread_qos(void *p)
     return 0;
 }
 
+// WINMAC_METAL_MEMSPLIT: whose the process's memory is, once a minute (memory-posts.h), or less often where the walk would cost more than half
+// a percent of one core. From a thread of its own: nothing waits for it. Not in a session without a log (WINMAC_METAL_MEMLOG=0).
+#include "memory-posts.h"
+static void mp_tick(void)
+{
+    static _Atomic u64 began, next;
+    static _Atomic int walking;
+    const char *wanted = getenv("WINMAC_METAL_MEMLOG");
+    if (wanted && !strcmp(wanted, "0")) return;
+    const u64 now = now_ns();
+    u64 none = 0;
+    atomic_compare_exchange_strong(&began, &none, now);
+    if (now < atomic_load(&next) || atomic_exchange(&walking, 1)) return;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ WM_X86_ORDER
+        struct mp_sum sum;
+        const u64 from = mp_cpu_ns();
+        const int walked = mp_walk(&sum, 500);
+        const u64 took = mp_cpu_ns() - from;
+        task_vm_info_data_t vm;
+        mach_msg_type_number_t n = TASK_VM_INFO_COUNT;
+        if (walked && task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&vm, &n) == KERN_SUCCESS) {
+            char line[640];
+            mp_line(line, sizeof line, &sum, vm.phys_footprint, vm.ledger_tag_graphics_footprint, (unsigned)((now - atomic_load(&began)) / 60000000000ull), took / 1e6);
+            fprintf(stderr, "%s\n", line);
+        }
+        atomic_store(&next, now + (took * 200 > 60000000000ull ? took * 200 : 60000000000ull));
+        atomic_store(&walking, 0);
+    });
+}
+
 // WINMAC_METAL_MEMSPLIT: the two lines of say_memory for what its kinds leave out (`m4_ring_look`), and what the kernel charges this process
 // with: `graphics` is what lies in Metal's own memory; wrapped title memory is not in it.
 static void m4_say_memsplit(void)
@@ -22660,6 +23244,7 @@ static void m4_say_memsplit(void)
         fprintf(stderr, "winmac_metal: task: footprint %.0f MiB (most %.0f), of it graphics %.0f (pressed %.0f); resident %.0f, internal %.0f, external %.0f, pressed %.0f; device %.0f MiB\n",
                 vm.phys_footprint / M, vm.ledger_phys_footprint_peak / M, vm.ledger_tag_graphics_footprint / M, vm.ledger_tag_graphics_footprint_compressed / M,
                 vm.resident_size / M, vm.internal / M, vm.external / M, vm.compressed / M, device.currentAllocatedSize / M);
+    mp_tick();
 }
 
 // 22: Metal acceleration structures (WINMAC_METAL_RT, crates/winmac-gpu/src/metal/rt.rs). Original Mac work.
@@ -22735,7 +23320,7 @@ static NTSTATUS structure(void *p)
 }
 
 // 23: the mouse look's input since the last call (`install_mouse_monitor_main`): relative
-// motion and the wheel's notches (down positive) summed, buttons held or pressed since (bit 0 left, 1 right, 2 middle), whether the cursor is
+// motion and the wheel's notches (down positive) summed, buttons held or pressed since (bit 0 left, 1 right, 2 middle, 3 and 4 at the side), whether the cursor is
 // captured; and the click's trackpad pressure (WINMAC_TRACKPAD_PRESSURE): its last pressure 0..1 and stage, and
 // `pressure_seen` 1 once this click had a pressure event, `pressure_capable` 1 when its mouse down came from a pressure
 // device. `ok` 0 until the window's monitor is in.

@@ -19,6 +19,7 @@ mod opus;
 pub mod population;
 mod registry;
 pub mod runtime;
+pub mod seat;
 pub mod settings;
 #[cfg(test)]
 mod test_heap;

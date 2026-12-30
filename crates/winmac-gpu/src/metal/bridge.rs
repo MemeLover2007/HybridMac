@@ -131,9 +131,11 @@ pub(crate) fn flush_archive_at_exit() {
     tracing::info!(status, ok = args.ok, dirty = args.dirty, pending = args.pending, "metal archive exit flush");
 }
 
-/// `wm_dualsense_call`'s strictly typed 4-opcode payload (ABI 29, index 24).
-/// `op`: `0` = poll (`flags`: [`crate::MetalPads`]), `1` = 4-motor rumble,
-/// `2` = shutdown, `3` = lightbar/resistance config.
+/// `wm_dualsense_call`'s strictly typed 5-opcode payload (ABI 29, index 24).
+/// `op`: `0` = poll (`flags`: [`crate::MetalPads`]; back come in `flags` from bit 8 on what the controller is, and in
+/// `buttons` from bit 32 on the ones that the title's pad has no place for), `1` = 4-motor rumble,
+/// `2` = shutdown, `3` = lightbar/resistance config, `4` = what the triggers do (a word for the left one in `connected`,
+/// for the right one in `buttons`).
 /// Must match `tools/macos/dualsense.m::wm_dualsense_args` byte-for-byte (88 bytes).
 #[repr(C)]
 #[derive(Default, Clone, Copy, Debug)]
@@ -162,7 +164,7 @@ pub(crate) struct DualSenseArgs {
 const _: () = assert!(size_of::<DualSenseArgs>() == 88);
 
 /// `poll_mouse`'s: the AppKit mouse look's input since the last call: relative motion
-/// and the wheel's notches (`scroll_y`, down positive) summed, `buttons` held or pressed since (bit 0 left, 1 right, 2 middle), whether the cursor is captured;
+/// and the wheel's notches (`scroll_y`, down positive) summed, `buttons` held or pressed since (bit 0 left, 1 right, 2 middle, 3 and 4 at the side), whether the cursor is captured;
 /// the click's Force Touch pressure (`WINMAC_TRACKPAD_PRESSURE`): last `pressure` 0..1 and `stage`, `pressure_seen`
 /// 1 once the click held had a pressure event, `pressure_capable` 1 when its mouse down came from a pressure device
 /// (a Force Touch trackpad; a plain mouse sends none). `ok` 0 until the window's monitor is in.
@@ -384,12 +386,13 @@ pub(crate) struct LayerArgs {
 #[derive(Default)]
 pub(crate) struct PresentArgs {
     pub(crate) frame: u64,
-    /// The lowest bit; from bit 8 on which planes hold PQ codes (`crate::hdr`).
+    /// The lowest bit; then what the picture shows, and from bit 8 on which planes hold PQ codes (`crate::frame::refit_word`).
     pub(crate) refit: u64,
     /// A texture handle to show, or 0 for the placeholder clear.
     pub(crate) texture: u64,
     /// A texture blended over it by its alpha, or 0.
     pub(crate) overlay: u64,
+    /// The lowest byte; the next one is for `crate::live::presented`.
     pub(crate) ok: u64,
     pub(crate) width: u64,
     pub(crate) height: u64,

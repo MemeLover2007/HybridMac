@@ -55,6 +55,9 @@ OBJC
 } > "$tmp/check.m"
 clang -fobjc-arc -Wall -Werror -framework Foundation -o "$tmp/check" "$tmp/check.m"
 "$tmp/check" 2>/dev/null
-[ "$(grep -c 'mfx_refused(&want) ? nil : \[md newTemporalScalerWithDevice:device\]' "$bridge")" = 2 ]
+# Both ways through the bridge ask first. On the Metal 4 way two kinds are asked for, and both only where the size was not refused.
+[ "$(grep -c 'mfx_refused(&want) ? nil : \[md newTemporalScalerWithDevice:device\]' "$bridge")" = 1 ]
+[ "$(sed -n '/^ *if (!mfx_refused(&want)) {$/,/^                        }$/p' "$bridge" | grep -c 'mfx_direct_make(md);\|\[md newTemporalScalerWithDevice:device\];')" = 2 ]
+[ "$(grep -c 'mfx_direct_make(md);\|newTemporalScalerWithDevice:device\]' "$bridge")" = 3 ]
 [ "$(grep -c 'else mfx_refuse(&want);' "$bridge")" = 2 ]
 echo 'Refused scaler checks passed'

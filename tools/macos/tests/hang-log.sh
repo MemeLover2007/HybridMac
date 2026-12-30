@@ -46,6 +46,8 @@ static ssize_t took(int fd, const void *p, size_t n)
 static void wk_report(char kind, u64 frame, double end, u64 seen) { (void)kind; (void)frame; (void)end; (void)seen; }
 static void al_pair_over(char art, u64 count, double from, double to, int well) { (void)art; (void)count; (void)from; (void)to; (void)well; }
 static void sp_order(char kind, u64 picture, double from, double to, int well) { (void)kind; (void)picture; (void)from; (void)to; (void)well; }
+static double chip_works;                          // what the pace of the title is told of the chip's work
+static void fn_works(double from, double to) { chip_works += to - from; }
 OBJC
     cat "$root/tools/metal/bridge/error-reason.h"
     sed -n '/^static int m4_pass_profile_on(void)/,/^}/p; /^static int m4_prof_log(void)/,/^}/p' "$bridge"
@@ -55,11 +57,13 @@ OBJC
     sed -n '/^static void tm_mfx(/,/^}/p' "$bridge"
     sed -n '/^static void hf_sag(.*)  *\/\/ past/,/^}/p' "$bridge"
     sed -n '/^#define M4_PROF_PASS_MAX_PIPES/p; /^struct m4_prof_pass {/,/^};/p' "$bridge"
+    sed -n '/^#define MFX_DIRECT_PASS /p' "$root/tools/metal/bridge/mfx-direct.h"
     sed -n '/^\/\/ ---- begin marken/,/^\/\/ ---- end marken/p' "$bridge"
     cat "$root/tools/metal/bridge/group-counts.h"
     cat "$root/tools/metal/bridge/program-marks.h"
     cat "$root/tools/metal/bridge/order-programs.h"
     sed -n '/^struct m4_cb_blackbox {/,/^static struct m4_cb_blackbox/p; /^static inline void m4_bb_note_[cr]s/,/^}/p' "$bridge"
+    echo 'static void rl_say(int place, u64 submission, const char *queue) { (void)place; (void)submission; (void)queue; }      // ray-last.sh'
     sed -n '/^static _Atomic u64 m4_bb_err_dumps/p; /^static void m4_dump_slow_cb_blackbox(/,/^}/p' "$bridge"
     sed -n '/^static void hf_programme(/,/^}/p; /^static void hf_letzte(/,/^}/p' "$bridge"
     cat <<'OBJC'
@@ -233,6 +237,7 @@ static void orders(void)
     tm_mfx(7, 1, 0, 3);
     tm_mfx(7, 1, 3, 3);
     assert(!strcmp(said, "GPUCLOCK mfx 7 1 2000000000 3000000000 4000000000\n"));
+    assert(chip_works > 4.999);                     // every order of both kinds, also one that failed
     now = then;
 
     // The brake: no error at all, one order stays open.

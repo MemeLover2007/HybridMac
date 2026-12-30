@@ -109,6 +109,13 @@ struct LogSheet: View {
             if let trouble = starter.trouble { WentWrong(trouble) }
             if let notice = starter.notice { WentWrong(notice) }        // something here did not work. The window itself may only say so once this sheet is gone
             Text(log.line).fontWeight(.bold).monospacedDigit().padding(.top, -2.pt)
+            if let photos = starter.photos, let photo = photos.photo {
+                HStack {
+                    Worked(photos.text)
+                    Spacer()
+                    Button("Show photos") { NSWorkspace.shared.activateFileViewerSelecting([photo]) }
+                }
+            }
             VStack(alignment: .leading, spacing: Look.Sheet.between) {
                 HStack {
                     Text("Where was it?").lettering(.label).accessibilityHidden(true)

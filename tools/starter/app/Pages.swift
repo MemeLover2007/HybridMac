@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
-// The five pages of the window: which card lies where, in a window with room for two columns and in one with three. The bar with the tabs,
+// The six pages of the window: which card lies where, in a window with room for two columns and in one with three. The bar with the tabs,
 // the message above a page and the room around it belong to Window.swift. While something is running only the button that stops it can be used.
 import SwiftUI
 
@@ -15,25 +15,58 @@ struct GamePage: View {
             if let version { VersionCard(option: version).column(0, ofThree: next) }       // only next to the original WinMac
             GameCard(status: status).column(version == nil ? 0 : 1, ofThree: version == nil ? next : next + 1)
             ProfileCard(status: status).column(1, ofThree: next)
-            PlayCard(options: status.options(on: "game", but: ["version", "engine"]), fixed: status.fixed, brief: version != nil).column(1, ofThree: next + 1)
+            PlayCard(options: status.options(on: "game", but: ["version", "engine"]), fixed: status.fixed, isBrief: version != nil).column(1, ofThree: next + 1)
             if !steps, !status.notes.isEmpty { NotesCard(notes: status.notes).column(0, ofThree: 2) }        // one thing after the other
         }
         .disabled(starter.busy)
     }
 }
 
-struct PicturePage: View {
+struct ControlsPage: View {
     @Environment(Starter.self) private var starter
-    private let world = ["draw_distance", "pedestrians", "traffic"], own = ["raytracing", "frame_rate", "frame_generation", "frame_rate_shown", "anti_lag", "hdr"]
+    @Environment(\.isTold) private var told
 
     var body: some View {
         Page { status in
-            SizeCard(status: status, options: status.options(on: "picture", but: world + own)).column(0, ofThree: 0)
-            WorldCard(options: world.compactMap(status.option), fixed: status.fixed).column(1, ofThree: 1)
+            let controls = starter.controls
+            ControlsCard(controls: controls).columns(0...1, ofThree: 0...2)
+            if controls.part == .settings { settings(controls, status) }
+        }
+    }
+
+    /// The sticks beside all of the others: their card is the highest. So this part fits into a window too.
+    @ViewBuilder private func settings(_ controls: Controls, _ status: Status) -> some View {
+        let isKeys = controls.shown == .keys
+        if case .pad(let kind) = controls.shown, status.controller != nil {
+            let paddles = kind.hasPaddles || controls.hub.hasPaddles(kind)
+            SticksCard(kind: kind, controls: controls).column(0, ofThree: 0)
+            FeelCard(kind: kind, controls: controls).columns(1...1, ofThree: 1...(kind.hasLight || kind == .nintendo || paddles ? 1 : 2))
+            if kind.hasLight { LightCard(kind: kind, controls: controls).column(1, ofThree: 2) }
+            if kind == .nintendo { LettersCard(controls: controls).column(1, ofThree: 2) }
+            if paddles { PaddlesCard(kind: kind, controls: controls).column(1, ofThree: 2) }
+        }
+        if isKeys, status.keys?.change != nil {
+            KeysCard(controls: controls).column(0, ofThree: 0)
+            let mouse = status.options(on: "mouse")
+            if !mouse.isEmpty { MouseCard(options: mouse).disabled(starter.busy).column(1, ofThree: 1) }
+        }
+        PlayCard(options: status.options(on: "controls"), fixed: status.fixed, isWide: !isKeys, isBrief: told).disabled(starter.busy).columns(0...1, ofThree: isKeys ? 2...2 : 1...2)
+    }
+}
+
+struct PicturePage: View {
+    @Environment(Starter.self) private var starter
+    private let world = ["draw_distance", "pedestrians", "traffic"], own = ["raytracing", "frame_rate", "frame_generation", "redstone_neural", "frame_rate_shown", "anti_lag", "hdr"]
+    private let effects = ["heat_haze", "distance_blur", "depth_of_field", "vignette"]
+
+    var body: some View {
+        Page { status in
+            SizeCard(status: status, options: status.options(on: "picture", but: world + own + effects)).column(0, ofThree: 0)
+            WorldCard(options: world.compactMap(status.option), effects: effects.compactMap(status.option), fixed: status.fixed).column(1, ofThree: 1)
             if let rays = status.option("raytracing") { SwitchCard(option: rays, fixed: status.fixed).column(1, ofThree: 1) }
             if let hdr = status.option("hdr") { SwitchCard(option: hdr, fixed: status.fixed).column(1, ofThree: 1) }
             if let rate = status.option("frame_rate") { ChoiceCard(option: rate, fixed: status.fixed).column(0, ofThree: 2) }
-            if let frames = status.option("frame_generation") { SwitchCard(option: frames, fixed: status.fixed, more: status.option("frame_rate_shown"), small: status.option("anti_lag")).column(1, ofThree: 2) }
+            if let frames = status.option("frame_generation") { SwitchCard(option: frames, fixed: status.fixed, below: status.option("redstone_neural"), more: status.option("frame_rate_shown"), small: status.option("anti_lag")).column(1, ofThree: 2) }
         }
         .disabled(starter.busy)
     }

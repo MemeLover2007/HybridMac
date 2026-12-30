@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
-// The one window: the sky with the name, this Mac and the big button, the bar with the five tabs, and the open page. What there is to
+// The one window: the sky with the name, this Mac and the big button, the bar with the six tabs, and the open page. What there is to
 // say stands in one strip above its cards. The cards are in Pages.swift.
 import SwiftUI
 
-/// The tabs in their order, which is also that of Command-1 to Command-5.
+/// The tabs in their order, which is also that of Command-1 to Command-6.
 enum PageName: String, CaseIterable, Identifiable {
-    case game, picture, shaders, performance, mac
+    case game, controls, picture, shaders, performance, mac
     var id: Self { self }
 
     var title: String {
         switch self {
         case .game: "Game"
+        case .controls: "Controls"
         case .picture: "Picture"
         case .shaders: "Shaders"
         case .performance: "Performance"
@@ -21,7 +22,8 @@ enum PageName: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
-        case .game: "gamecontroller.fill"
+        case .game: "play.fill"
+        case .controls: "gamecontroller.fill"
         case .picture: "display"
         case .shaders: "wand.and.stars"
         case .performance: "gauge.with.needle"
@@ -55,6 +57,7 @@ struct MainWindow: View {
         .ignoresSafeArea()              // the sky goes up to the edge, behind the three buttons of the window
         .task { await starter.open() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in Task { await starter.comeBack() } }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in Task { await starter.screensChanged() } }
         .dropDestination(for: URL.self) { urls, _ in
             guard let url = urls.first, !starter.busy, starter.installer.page != .question else { return false }
             if starter.installer.page == .steps { starter.installer.choose(toolkit: url) } else if url.hasDirectoryPath { starter.use(privateFolder: url) } else { starter.choose(game: url) }
@@ -66,6 +69,7 @@ struct MainWindow: View {
                presenting: starter.notice) { notice in
             if let session = notice.unsaved { Button("Save log") { starter.saveLog(of: session) } }
             if notice.setup { Button("Run Setup", action: starter.runSetup) }
+            if let photo = notice.photo { Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([photo]) } }
             Button("OK", role: .cancel) {}
         } message: { Text($0.text) }
         .confirmationDialog("Switch to the new version now?", isPresented: Binding { starter.switchTo != nil } set: { if !$0 { starter.switchTo = nil } },
@@ -76,6 +80,7 @@ struct MainWindow: View {
         .modifier(Asking(question: starter.question, answer: starter.answer))
         .sheet(item: $starter.importing) { ImportSheet(model: $0) }
         .sheet(item: $starter.goingBack) { BackSheet(choice: $0) }
+        .modifier(OpenKeys())
         .modifier(OpenPopup())
     }
 }
@@ -214,6 +219,7 @@ struct PlayButton: View {
 
 /// Every visit begins at the top of a page, and nothing half done waits on the others.
 private struct OpenPage: View {
+    @Environment(Starter.self) private var starter
     @Environment(\.isLow) private var low
     @Held private var scrolled = false
     let page: PageName
@@ -226,12 +232,14 @@ private struct OpenPage: View {
                 StatusStrip(page: page, status: status)
                 switch page {
                 case .game: GamePage()
+                case .controls: ControlsPage()
                 case .picture: PicturePage()
                 case .shaders: ShadersPage()
                 case .performance: PerformancePage()
                 case .mac: MacPage()
                 }
             }
+            .environment(\.isTold, starter.topic(on: page) != nil)
             .frame(width: width).padding(.top, low ? Look.Head.pageLow : Look.gap).padding(.bottom, low ? Look.endLow : Look.end)
             .padding(.leading, left).frame(maxWidth: .infinity, alignment: .leading)        // not in the middle: a scroll bar would push it to the left
         }

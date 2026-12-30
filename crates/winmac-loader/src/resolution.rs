@@ -29,6 +29,7 @@
 //! instructions are checked to be the ones this is written for ([`fits`]),
 //! and every site is compared with the image before anything is written.
 
+use crate::shape::{Picture, Size, size};
 #[cfg(windows)]
 use winmac_pe::ImageInfo;
 
@@ -174,10 +175,7 @@ pub fn fits(table: &Table) -> Result<(), &'static str> {
 /// Says why where it is refused.
 pub fn wanted(value: &str, table: &Table) -> Result<(u32, u32), String> {
     let modes = || table.modes.iter().map(|(w, h)| format!("{w}x{h}")).collect::<Vec<_>>().join(", ");
-    value
-        .trim()
-        .split_once(['x', 'X'])
-        .and_then(|(w, h)| Some((w.trim().parse::<u32>().ok()?, h.trim().parse::<u32>().ok()?)))
+    size(value)
         .filter(|size| table.modes.contains(size))
         .ok_or_else(|| format!("{SWITCH}={value}: not one of the title's display modes ({})", modes()))
 }
@@ -339,11 +337,21 @@ fn pool_choice(code: &[u8]) -> Option<([usize; 2], u32)> {
     found
 }
 
-/// The memory for the interface's plane and a world of `width` x `height`: the title's own for two planes (`own`) has room
-/// for a world of 1920x1080. A larger one gets what three pictures of it are larger, in steps of 8 MiB.
-fn both_planes(own: u32, width: u32, height: u32) -> u32 {
-    let more = (u64::from(width) * u64::from(height)).saturating_sub(1920 * 1080) * 4 * 3;
-    own + (more.div_ceil(8 << 20) << 23) as u32
+/// The memory for the interface's `plane` and a world of `width` x `height`: the title's own for two planes (`own`) has room
+/// for a world of 1920x1080 and for [`PLANE_SIZE`]. Larger ones get what three pictures of them are larger, in steps of 8 MiB.
+/// With another plane, which a picture in another shape has, never less than both take ([`in_blocks`]).
+fn both_planes(own: u32, (width, height): (u32, u32), plane: [u32; 2]) -> u32 {
+    let points = |w: u32, h: u32| u64::from(w) * u64::from(h);
+    let world = points(width, height).saturating_sub(1920 * 1080);
+    let more = (world + points(plane[0], plane[1]).saturating_sub(points(PLANE_SIZE[0], PLANE_SIZE[1]))) * 4 * 3;
+    let room = own + (more.div_ceil(8 << 20) << 23) as u32;
+    if plane == PLANE_SIZE { room } else { room.max((in_blocks((width, height)) + in_blocks((plane[0], plane[1]))).next_multiple_of(8 << 20)) }
+}
+
+/// What the title takes for the two pictures of a plane: each in blocks of 128 x 128 points of four bytes, whole ones at its
+/// right and lower edge too.
+fn in_blocks((width, height): (u32, u32)) -> u32 {
+    2 * width.div_ceil(128) * height.div_ceil(128) * (64 << 10)
 }
 
 /// How many pages of 64 KiB the title takes for the pool its render targets share, as a Series S and as a Series X
@@ -424,7 +432,7 @@ fn plane_fields(code: &[u8], width_field: u32) -> Vec<u32> {
     code.windows(21).filter_map(field).collect()
 }
 
-/// The size of the interface's plane.
+/// The size of the interface's plane, except in another shape ([`crate::shape`]).
 const PLANE_SIZE: [u32; 2] = [3840, 2160];
 
 /// Whether what the settings hold there ([`plane_fields`]) can be those two: a yes or no, and no size or a picture's.
@@ -450,15 +458,17 @@ fn calling_code(rva: u32, b: Block, enter: u64) -> Vec<u8> {
 /// The title's own second plane, asked for in its settings.
 #[cfg(windows)]
 mod plane {
-    use super::PLANE_SIZE;
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicU8, Ordering};
 
-    /// The output size, and where the settings keep it and what they say of the plane ([`super::plane_fields`]).
+    /// The output size, and where the settings keep it and what they say of the plane ([`super::plane_fields`]), and that
+    /// plane's size.
     pub struct Asked {
         pub size: [u32; 2],
         pub at: [u32; 2],
         pub plane: u32,
+        pub plane_size: [u32; 2],
+        pub back: Option<super::Back>,
     }
     pub static ASKED: OnceLock<Asked> = OnceLock::new();
 
@@ -567,25 +577,26 @@ mod plane {
     unsafe extern "system" fn write(settings: *mut u8) {
         let Some(asked) = ASKED.get() else { return };
         let at = |field: u32| settings.wrapping_add(field as usize);
-        // SAFETY: the title's settings, which its output block has in `rsi`: it reads both fields itself.
-        unsafe {
-            at(asked.at[0]).cast::<u32>().write_unaligned(asked.size[0]);
-            at(asked.at[1]).cast::<u32>().write_unaligned(asked.size[1]);
-        }
         let (shown, size) = (at(asked.plane), at(asked.plane + 4).cast::<[u32; 2]>());
-        // SAFETY: fields of the same settings, before the ones above.
-        let done = unsafe {
-            super::plausible(shown.read(), size.read_unaligned()) && {
-                size.write_unaligned(PLANE_SIZE);
+        // SAFETY: fields of the title's settings, which its output block has in `rsi`, before the ones below.
+        let known = unsafe { super::plausible(shown.read(), size.read_unaligned()) };
+        let back = asked.back.as_ref().filter(|_| !known || super::shape_lost().is_some());
+        let why = "the title's settings do not hold the plane of its interface where they should";
+        let (output, plane) = back.map_or((asked.size, asked.plane_size), |back| (back.go(why), super::PLANE_SIZE));
+        // SAFETY: as above: the block reads both fields itself.
+        unsafe {
+            at(asked.at[0]).cast::<u32>().write_unaligned(output[0]);
+            at(asked.at[1]).cast::<u32>().write_unaligned(output[1]);
+            if known {
+                size.write_unaligned(plane);
                 shown.write(1);
-                true
             }
-        };
+        }
         // The title comes here more than once while it starts.
         static SAID: AtomicU8 = AtomicU8::new(0);
-        let now = 1 + u8::from(done);
+        let now = 1 + u8::from(known);
         if SAID.swap(now, Ordering::Relaxed) != now {
-            let line = if done {
+            let line = if known {
                 "the title's settings now ask for it"
             } else {
                 "left out: the title's settings do not hold it where they should, so the interface comes out larger"
@@ -595,15 +606,15 @@ mod plane {
     }
 }
 
-/// The title's choice of the shown planes' memory in the image mapped at `base`, changed so that the interface's plane and a
-/// world of `width` x `height` have room, whichever of its two sizes the title takes. Gives both sites and the new size in bytes.
+/// The title's choice of the shown planes' memory in the image mapped at `base`, changed so that the interface's `plane` and a
+/// world of `size` have room, whichever of its two sizes the title takes. Gives both sites and the new size in bytes.
 #[cfg(windows)]
-fn room_for_both(base: u64, width: u32, height: u32, table: &Table) -> Result<([Site; 2], u32), String> {
+fn room_for_both(base: u64, size: (u32, u32), plane: [u32; 2], table: &Table) -> Result<([Site; 2], u32), String> {
     let first = table.pool_check.0.checked_sub(POOL_REACH).ok_or("the pool check is too near the image's start")?;
     // SAFETY: code of the mapped image, which ends at the pool check.
     let code = unsafe { std::slice::from_raw_parts((base + u64::from(first)) as *const u8, POOL_REACH as usize) };
     let (sizes, own) = pool_choice(code).ok_or("the title's choice of the planes' memory was not found")?;
-    let bytes = both_planes(own, width, height);
+    let bytes = both_planes(own, size, plane);
     Ok((sizes.map(|at| (first + at as u32, code[at..at + 4].to_vec(), bytes.to_le_bytes().to_vec())), bytes))
 }
 
@@ -623,20 +634,29 @@ pub fn patch_beside_plane(
     let mut sites = sites(table, width, height)?;
     let more = u64::from(width) * u64::from(height) > 1920 * 1080;
     if more {
-        sites.extend(room_for_both(base, width, height, table)?.0);
+        sites.extend(room_for_both(base, (width, height), PLANE_SIZE, table)?.0);
     }
     let mut heap = None;
     if more || larger {
-        let found: Vec<u32> = code_of(base, info).filter_map(|(rva, code)| Some(rva + pages_choice(code)? as u32)).collect();
-        let [at] = found[..] else { return Err("the title's choice of its pool's pages was not found".into()) };
-        sites.push((at, PAGES[0].to_le_bytes().to_vec(), PAGES[1].to_le_bytes().to_vec()));
-        let found: Vec<_> = data_of(base, info).filter_map(|(rva, data)| Some((rva, target_heap(data)?))).collect();
-        let [(rva, (at, small, large))] = found[..] else { return Err("the title's list of its heaps was not found".into()) };
-        sites.push((rva + at as u32, small.to_le_bytes().to_vec(), large.to_le_bytes().to_vec()));
-        heap = Some((small / MIB, large / MIB));
+        let (memory, sizes) = room_for_targets(base, info)?;
+        sites.extend(memory);
+        heap = Some(sizes);
     }
     place(base, &sites)?;
     Ok(heap)
+}
+
+/// What gives a Series S the memory that a Series X has for its render targets: the pool whose pages they share
+/// ([`pages_choice`]) and the heap of those that share none ([`target_heap`]), with that heap's size in MiB before and after.
+#[cfg(windows)]
+fn room_for_targets(base: u64, info: &ImageInfo) -> Result<([Site; 2], (u64, u64)), String> {
+    let found: Vec<u32> = code_of(base, info).filter_map(|(rva, code)| Some(rva + pages_choice(code)? as u32)).collect();
+    let [at] = found[..] else { return Err("the title's choice of its pool's pages was not found".into()) };
+    let pages = (at, PAGES[0].to_le_bytes().to_vec(), PAGES[1].to_le_bytes().to_vec());
+    let found: Vec<_> = data_of(base, info).filter_map(|(rva, data)| Some((rva, target_heap(data)?))).collect();
+    let [(rva, (at, small, large))] = found[..] else { return Err("the title's list of its heaps was not found".into()) };
+    let heap = (rva + at as u32, small.to_le_bytes().to_vec(), large.to_le_bytes().to_vec());
+    Ok(([pages, heap], (small / MIB, large / MIB)))
 }
 
 /// Whether a section holds code (`true`) or data. Neither, if nothing may be read there, or only while the image is loaded:
@@ -674,25 +694,193 @@ fn sections_of(base: u64, info: &ImageInfo, code: bool) -> impl Iterator<Item = 
 /// thread runs. Gives the planes' memory in MiB.
 #[cfg(windows)]
 pub fn patch_with_plane(base: u64, info: &ImageInfo, width: u32, height: u32, table: &Table) -> Result<u32, String> {
+    place_with_plane(base, info, (width, height), PLANE_SIZE, Vec::new(), None, table)
+}
+
+/// [`patch_with_plane`] for an interface's plane of `plane_size`, with `more` sites that are placed with the others or not at
+/// all, and what is to happen where the title's settings turn out not to hold that plane (`back`).
+#[cfg(windows)]
+fn place_with_plane(
+    base: u64,
+    info: &ImageInfo,
+    (width, height): (u32, u32),
+    plane_size: [u32; 2],
+    more: Vec<Site>,
+    back: Option<Back>,
+    table: &Table,
+) -> Result<u32, String> {
     let mut sites = sites(table, width, height)?;
     let b = block(table.output.0, &table.output.1)?;
     let fields: Vec<u32> = code_of(base, info).flat_map(|(_, code)| plane_fields(code, b.width_field)).collect();
     let [plane] = fields[..] else {
         return Err(format!("{} places in the title's code ask for the second plane, not one", fields.len()));
     };
-    let (room, bytes) = room_for_both(base, width, height, table)?;
+    let (room, bytes) = room_for_both(base, (width, height), plane_size, table)?;
     sites.extend(room);
-    let asked = plane::Asked { size: [width, height], at: [b.width_field, b.height_field], plane };
+    sites.extend(more);
+    let asked = plane::Asked { size: [width, height], at: [b.width_field, b.height_field], plane, plane_size, back };
+    if plane::ASKED.get().is_some() {
+        return Err("asked for twice".into());
+    }
     let enter = plane::enter_addr().map_err(|e| e.to_string())?;
-    plane::ASKED.set(asked).map_err(|_| "asked for twice")?;
     sites[0].2 = calling_code(table.output.0, b, enter);
     place(base, &sites)?;
+    // Only now, so that a run in which this was refused can still ask for another size. No title thread runs yet.
+    let _ = plane::ASKED.set(asked);
     Ok(bytes >> 20)
+}
+
+/// How far apart the rows of the title's list of its display modes are, in bytes. Each begins with a width and a height.
+const MODE_ROW: usize = 16;
+
+/// Every place in the title's data that has the list of its display modes: a row for each of `modes`, in whatever order.
+fn mode_lists(data: &[u8], modes: &[(u32, u32)]) -> Vec<usize> {
+    let mode = |at: usize| data.get(at..at + 8).map(|b| (le32(b, 0), le32(b, 4))).filter(|mode| modes.contains(mode));
+    let whole = |at: usize| {
+        mode(at).is_some() && modes.len() > 1 && {
+            let rows: Vec<_> = (0..modes.len()).filter_map(|i| mode(at + i * MODE_ROW)).collect();
+            modes.iter().all(|mode| rows.contains(mode))
+        }
+    };
+    let (mut found, mut at) = (Vec::new(), 0);
+    while at < data.len() {
+        if whole(at) {
+            found.push(at);
+            at += modes.len() * MODE_ROW;
+        } else {
+            at += 4;
+        }
+    }
+    found
+}
+
+/// What makes `size` one of the title's display modes: every row of their list with as many points or more gets it, and the
+/// two largest in any case, so that neither the largest one nor the one the title falls back on (2560x1440) is of another
+/// shape. The rows keep what else is in them. `data`: where each part of the title's data begins, and its bytes. Refused
+/// unless there is exactly one such list, and for a size larger than all in it.
+fn mode_sites<'a>(
+    data: impl Iterator<Item = (u32, &'a [u8])>,
+    modes: &[(u32, u32)],
+    size: (u32, u32),
+) -> Result<Vec<Site>, String> {
+    let lists: Vec<_> = data.flat_map(|(rva, data)| mode_lists(data, modes).into_iter().map(move |at| (rva, data, at))).collect();
+    let [(rva, data, first)] = lists[..] else {
+        return Err(format!("the title's data has {} lists of its display modes, not one", lists.len()));
+    };
+    let points = |(w, h): (u32, u32)| u64::from(w) * u64::from(h);
+    let mut sizes: Vec<u64> = modes.iter().copied().map(points).collect();
+    sizes.sort_unstable();
+    let [.., second, largest] = sizes[..] else { return Err("the title has no two display modes".into()) };
+    if points(size) > largest {
+        return Err(format!("every display mode of the title is smaller than {}x{}", size.0, size.1));
+    }
+    let rows = (0..modes.len()).map(|i| first + i * MODE_ROW);
+    Ok(rows
+        .filter(|&at| points((le32(data, at), le32(data, at + 4))) >= points(size).min(second))
+        .map(|at| (rva + at as u32, data[at..at + 8].to_vec(), [size.0.to_le_bytes(), size.1.to_le_bytes()].concat()))
+        .collect())
+}
+
+/// The picture that [`patch_shape`] has placed, in another shape than the title's own.
+static PLACED: std::sync::OnceLock<Picture> = std::sync::OnceLock::new();
+/// The 16:9 output that took its place while the title started, and what it is rendered at ([`Back`]).
+static LOST: std::sync::OnceLock<(Size, Size)> = std::sync::OnceLock::new();
+
+/// The title's picture in this run as the loader has placed it, if it has another shape than its own.
+pub fn shape_placed() -> Option<Picture> {
+    PLACED.get().copied()
+}
+
+/// The output the title has in the place of [`shape_placed`]'s, and what it is to render at behind it, where that one did not
+/// go after all.
+pub fn shape_lost() -> Option<(Size, Size)> {
+    LOST.get().copied()
+}
+
+/// The way back to 16:9 for a picture in another shape. Whether the title's settings hold the plane of its interface where its
+/// code says they do is seen only when the title comes there. If they do not, its interface would be drawn too wide or too
+/// high over the picture. So the title then gets its display modes back and the 16:9 output of the same step. [`give_shape_up`]
+/// goes it before the title starts.
+#[cfg_attr(not(windows), allow(dead_code))]
+struct Back {
+    /// Where the title's image is mapped.
+    base: u64,
+    /// The rows of its display modes, as they were placed.
+    modes: Vec<Site>,
+    output: Size,
+    render: Size,
+}
+
+#[cfg(windows)]
+impl Back {
+    /// Goes back, the first time, and gives the output. `why`: for the log.
+    fn go(&self, why: &str) -> [u32; 2] {
+        let ((w, h), _) = *LOST.get_or_init(|| {
+            let modes: Vec<Site> = self.modes.iter().map(|(at, old, new)| (*at, new.clone(), old.clone())).collect();
+            // Without its own modes back the title still has 1920x1080, which no shape takes the place of.
+            let output = if place(self.base, &modes).is_ok() { self.output } else { crate::shape::OWN.outputs[0].size };
+            println!("{}: {why} ({})", left_out(Some(output), Some(self.render)), crate::shape::SWITCH);
+            (output, self.render)
+        });
+        [w, h]
+    }
+}
+
+/// Takes the picture back that [`patch_shape`] has placed, if it has: the title starts with its own display modes and the 16:9
+/// output of the same step. For a caller that could not do its part of it, and says `why`.
+#[cfg(windows)]
+pub fn give_shape_up(why: &str) {
+    if let Some(back) = plane::ASKED.get().and_then(|asked| asked.back.as_ref()) {
+        back.go(why);
+    }
+}
+
+/// The beginning of the one line in the log that says a picture in another shape did not go, and what there is instead.
+/// HybridMac looks for these words.
+pub fn left_out(output: Option<Size>, render: Option<Size>) -> String {
+    let size = |before: &str, size: Option<Size>| size.map(|(w, h)| format!("{before}{w}x{h}")).unwrap_or_default();
+    format!("picture shape  left out, the picture is 16:9{}{}", size(", ", output), size(" from ", render))
+}
+
+/// What [`patch_shape`] did: how many of the title's display modes were changed, the planes' memory in MiB, and as a Series S
+/// the heap of the render targets in MiB, before and after.
+#[cfg(windows)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Placed {
+    pub modes: usize,
+    pub planes: u32,
+    pub heap: Option<(u64, u64)>,
+}
+
+/// Has the title in the image mapped at `base` make `picture`, which has another shape than its own (`crate::shape`), as
+/// [`patch_with_plane`] does for one of its own sizes: also as a Series S, whose interface has a plane of 16:9 otherwise, and
+/// which gets the memory of a Series X for its render targets. The title gives up a size that is not in its list of display
+/// modes for one that is, so the list gets it too ([`mode_sites`]). Every site or none, before any title thread runs.
+///
+/// That is all it takes: the title sets its cameras by its output, and lays its interface out for the plane it has.
+#[cfg(windows)]
+pub fn patch_shape(base: u64, info: &ImageInfo, picture: Picture, series_s: bool, table: &Table) -> Result<Placed, String> {
+    let output = picture.output;
+    let modes = mode_sites(data_of(base, info), &table.modes, output.size)?;
+    let changed = modes.len();
+    let (own, render) = crate::shape::own(output.size, Some(picture.render));
+    let back = Back { base, modes: modes.clone(), output: own, render: render.unwrap_or(picture.render) };
+    let mut more = modes;
+    let mut heap = None;
+    if series_s {
+        let (memory, sizes) = room_for_targets(base, info)?;
+        more.extend(memory);
+        heap = Some(sizes);
+    }
+    let planes = place_with_plane(base, info, output.size, output.plane, more, Some(back), table)?;
+    let _ = PLACED.set(picture);
+    Ok(Placed { modes: changed, planes, heap })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shape::SHAPES;
 
     #[test]
     fn the_built_in_table_fits() {
@@ -933,7 +1121,7 @@ mod tests {
     fn both_planes_have_room_for_a_larger_world() {
         let own = 48 << 20;
         for (w, h, want) in [(1280, 720, 48), (1920, 1080, 48), (2560, 1440, 72), (3840, 2160, 120)] {
-            assert_eq!(both_planes(own, w, h) >> 20, want, "{w}x{h}");
+            assert_eq!(both_planes(own, (w, h), PLANE_SIZE) >> 20, want, "{w}x{h}");
         }
     }
 
@@ -965,6 +1153,186 @@ mod tests {
         assert_eq!((c[24], plain[22]), (0x8b, 0x8b));
         assert_eq!(target(*rva, &c, 30), target(*rva, &plain, 28));
         assert!(c[52..].iter().all(|&b| b == 0xcc));
+    }
+
+    /// The bytes were taken from this file before there was another shape than 16:9, for the title made up above.
+    #[test]
+    fn in_16_9_every_byte_written_is_as_before_there_were_shapes() {
+        #[rustfmt::skip]
+        let block_before = [
+            0xb8, 0, 0, 0, 0, 0x89, 0x86, 0x30, 0, 0, 0, 0xbf, 0, 0, 0, 0, 0x89, 0xbe, 0x34, 0, 0, 0,
+            0x8b, 0x2d, 0xe8, 0x7f, 0, 0, 0x89, 0xc1, 0x89, 0xfa, 0xe8, 0xdb, 0x3f, 0, 0, 0x39, 0xfd, 0x74, 0x14,
+            0xb1, 0x01, 0xe8, 0xd0, 0x4f, 0, 0, 0xeb, 0x0b, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+        ];
+        #[rustfmt::skip]
+        let calling_before = [
+            0x48, 0xb8, 1, 2, 3, 4, 5, 6, 7, 8, 0xff, 0xd0, 0x8b, 0x86, 0x30, 0, 0, 0, 0x8b, 0xbe, 0x34, 0, 0, 0,
+            0x8b, 0x2d, 0xe6, 0x7f, 0, 0, 0x89, 0xc1, 0x89, 0xfa, 0xe8, 0xd9, 0x3f, 0, 0, 0x39, 0xfd, 0x74, 0x12,
+            0xb1, 0x01, 0xe8, 0xce, 0x4f, 0, 0, 0xeb, 0x09, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+        ];
+        let t = table();
+        assert_eq!(t.modes, built_in().modes);
+        let memory = [((1280, 720), 82), ((1664, 936), 82), ((1920, 1080), 82), ((2560, 1440), 106), ((3840, 2160), 154)];
+        assert_eq!(memory.map(|(size, _)| size)[..], t.modes);
+        for ((w, h), mib) in memory {
+            assert_eq!(wanted(&format!("{w}x{h}"), &t), Ok((w, h)));
+            let mut block = block_before;
+            block[1..5].copy_from_slice(&w.to_le_bytes());
+            block[12..16].copy_from_slice(&h.to_le_bytes());
+            let want: [Site; 4] = [
+                (t.output.0, t.output.1.clone(), block.to_vec()),
+                (t.pool_check.0, t.pool_check.1.clone(), vec![0x48, 0x3d, 0xff, 0xff, 0x1f, 0, 0xeb, 0x01, 0xcc]),
+                (
+                    t.padding.0,
+                    t.padding.1.clone(),
+                    vec![0x8b, 0x8f, 0x0c, 0x01, 0, 0, 0x85, 0xc9, 0x75, 0x02, 0xb1, 0x01, 0xf7, 0xf1, 0xc3, 0xcc],
+                ),
+                (t.divide.0, t.divide.1.clone(), vec![0xe8, 0xfb, 0x0f, 0, 0, 0x90]),
+            ];
+            assert_eq!(sites(&t, w, h).unwrap(), want, "{w}x{h}");
+            assert_eq!(both_planes(82 << 20, (w, h), PLANE_SIZE), mib << 20, "{w}x{h}");
+        }
+        let b = block(t.output.0, &t.output.1).unwrap();
+        assert_eq!(calling_code(t.output.0, b, u64::from_le_bytes([1, 2, 3, 4, 5, 6, 7, 8])), calling_before);
+        assert_eq!(PLANE_SIZE, [3840, 2160]);
+        // And no size of another shape is a display mode of the title's, so none is taken without the switch.
+        for (w, h) in SHAPES.iter().flat_map(|shape| shape.outputs).map(|out| out.size) {
+            assert!(wanted(&format!("{w}x{h}"), &t).unwrap_err().contains("not one of the title's display modes"), "{w}x{h}");
+        }
+        assert_eq!((shape_placed(), shape_lost()), (None, None));
+    }
+
+    #[test]
+    fn both_planes_have_room_in_every_shape() {
+        // The title's own memory for two planes, and what it has them for.
+        let own = 82 << 20;
+        assert!(in_blocks((1920, 1080)) + in_blocks((3840, 2160)) <= own);
+        let outputs: Vec<_> = SHAPES.iter().flat_map(|shape| shape.outputs).collect();
+        for out in &outputs {
+            let [w, h] = out.plane;
+            let room = both_planes(own, out.size, out.plane);
+            assert!(in_blocks(out.size) + in_blocks((w, h)) <= room, "{out:?}");
+            assert!(room % (1 << 20) == 0 && room < 256 << 20, "{out:?}: whole MiB, and no more than it takes");
+            // As much as the 16:9 output that may take its place in the end.
+            assert!(both_planes(own, crate::shape::own(out.size, None).0, PLANE_SIZE) <= room, "{out:?}");
+            assert!(plausible(1, out.plane), "the title comes there again and finds it");
+        }
+        assert_eq!(outputs.iter().map(|out| both_planes(own, out.size, out.plane) >> 20).collect::<Vec<_>>(), [98, 122, 162, 122, 154, 162]);
+        // Blocks at the edges count whole, and a title with less of its own gets what both take all the same.
+        assert_eq!(in_blocks((3440, 1440)), 2 * 27 * 12 * (64 << 10));
+        for out in &outputs {
+            let [w, h] = out.plane;
+            assert!(in_blocks(out.size) + in_blocks((w, h)) <= both_planes(16 << 20, out.size, out.plane), "{out:?}");
+        }
+    }
+
+    /// The program places the shape first and the size it is rendered at much later. Without that size the title would take two
+    /// thirds of the output by itself, which no one has looked at in another shape.
+    #[test]
+    fn the_program_goes_back_where_the_render_size_was_not_set() {
+        let (run, hooks) = (include_str!("../../../apps/winmac/src/run.rs"), include_str!("../../../apps/winmac/src/hooks.rs"));
+        let at = |text: &str, part: &str| {
+            assert_eq!(text.matches(part).count(), 1, "{part}");
+            text.find(part).unwrap()
+        };
+        let places = [
+            "if !picture_shape(image.base()",
+            "crate::hooks::render_mode(image.base(), title_hash.as_str());",
+            "if !crate::hooks::render_size_set() {\n        winmac_loader::resolution::give_shape_up(",
+            "Arc::new(image).spawn_main(dlls)",
+        ];
+        assert!(places.map(|place| at(run, place)).is_sorted());
+        // It counts as set only where every detour is in its place.
+        let [size, temporal] = [
+            "RENDER_SCALE.set(scale).is_ok() && place_group(base, &group) {\n            RENDER_SET.store(true, Ordering::Relaxed);",
+            "    if place_group(base, &group) {\n        RENDER_SET.store(true, Ordering::Relaxed);",
+        ];
+        assert!(at(hooks, size) < at(hooks, temporal) && hooks.matches("RENDER_SET.store(").count() == 2);
+    }
+
+    #[test]
+    fn what_did_not_go_is_said_with_what_there_is_instead() {
+        assert_eq!(left_out(Some((1920, 1080)), Some((1280, 720))), "picture shape  left out, the picture is 16:9, 1920x1080 from 1280x720");
+        assert_eq!(left_out(Some((2560, 1440)), None), "picture shape  left out, the picture is 16:9, 2560x1440");
+        assert_eq!(left_out(None, None), "picture shape  left out, the picture is 16:9");
+    }
+
+    /// The title's list of its display modes: each with two more numbers, made up here.
+    fn list(modes: &[(u32, u32)]) -> Vec<u8> {
+        modes.iter().enumerate().flat_map(|(i, &(w, h))| [w, h, 7 + i as u32, 9]).flat_map(u32::to_le_bytes).collect()
+    }
+
+    #[test]
+    fn the_list_of_display_modes_is_found_by_what_is_in_it() {
+        let modes = built_in().modes;
+        let good = list(&modes);
+        let around = |list: &[u8]| [&[0x55; 20][..], list, &[0xaa; 36]].concat();
+        assert_eq!(mode_lists(&good, &modes), [0]);
+        assert_eq!(mode_lists(&around(&good), &modes), [20]);
+        assert_eq!(mode_lists(&good[..good.len() - 8], &modes), [0], "what follows the last size may be missing");
+        let mut turned = modes.clone();
+        turned.reverse();
+        assert_eq!(mode_lists(&around(&list(&turned)), &modes), [20], "in another order");
+        assert_eq!(mode_lists(&[around(&good), good.clone()].concat(), &modes), [20, 136], "two are not one");
+        assert_eq!(mode_lists(&[good.clone(), good.clone()].concat(), &modes), [0, 80], "one right behind the other");
+        // One mode short, one twice and so another missing, sizes without the other numbers, off by a byte.
+        assert!(mode_lists(&good[..good.len() - 9], &modes).is_empty());
+        for i in 0..modes.len() {
+            let mut other = modes.clone();
+            other[i] = modes[(i + 1) % modes.len()];
+            assert!(mode_lists(&around(&list(&other)), &modes).is_empty(), "row {i}");
+            other[i] = (modes[i].0, modes[i].1 + 1);
+            assert!(mode_lists(&around(&list(&other)), &modes).is_empty(), "row {i}");
+        }
+        let bare: Vec<u8> = modes.iter().flat_map(|&(w, h)| [w, h]).flat_map(u32::to_le_bytes).collect();
+        assert!(mode_lists(&around(&bare), &modes).is_empty());
+        assert!(mode_lists(&[&[0; 1][..], &good].concat(), &modes).is_empty());
+        assert!(mode_lists(&[], &modes).is_empty());
+        // No list by nothing or by a single size.
+        assert!(mode_lists(&good, &[]).is_empty() && mode_lists(&good, &modes[..1]).is_empty());
+    }
+
+    #[test]
+    fn a_size_takes_the_place_of_every_mode_with_as_many_points() {
+        let modes = built_in().modes;
+        let good = [&[0; 8][..], &list(&modes)].concat();
+        let parts = |parts: &[(u32, &[u8])], size| mode_sites(parts.iter().copied(), &modes, size);
+        let sites = parts(&[(0x4000, &[1; 64]), (0x7000, &good)], (1920, 1200)).unwrap();
+        // 1280x720, 1664x936 and 1920x1080 stay, 2560x1440 and 3840x2160 do not.
+        assert_eq!(sites.iter().map(|site| site.0).collect::<Vec<_>>(), [0x7000 + 8 + 3 * 16, 0x7000 + 8 + 4 * 16]);
+        let mut now = good.clone();
+        for (rva, old, new) in &sites {
+            let at = (rva - 0x7000) as usize;
+            assert_eq!((old.len(), new.len()), (8, 8), "a width and a height, nothing behind them");
+            assert_eq!(now[at..at + 8], old[..]);
+            now[at..at + 8].copy_from_slice(new);
+        }
+        let mut want = modes.clone();
+        want[3..].fill((1920, 1200));
+        assert_eq!(now[8..], list(&want));
+        assert_eq!(parts(&[(0, &good)], (1280, 720)).unwrap().len(), 5);
+        assert!(parts(&[(0, &good)], (3840, 2400)).is_err(), "larger than all of them");
+        // Every size of every shape takes the place of the same two, the largest and the one the title falls back on.
+        for (w, h) in SHAPES.iter().flat_map(|shape| shape.outputs).map(|out| out.size) {
+            let sites = parts(&[(0x7000, &good)], (w, h)).unwrap();
+            assert_eq!(sites.iter().map(|site| site.0).collect::<Vec<_>>(), [0x7000 + 8 + 3 * 16, 0x7000 + 8 + 4 * 16], "{w}x{h}");
+            assert!(sites.iter().all(|site| (le32(&site.2, 0), le32(&site.2, 4)) == (w, h)));
+        }
+    }
+
+    #[test]
+    fn no_list_or_two_of_them_change_nothing_and_say_so() {
+        let modes = built_in().modes;
+        let (one, none) = (list(&modes), vec![0; 400]);
+        let twice = [one.clone(), one.clone()].concat();
+        let refused = |parts: &[&[u8]]| {
+            mode_sites(parts.iter().enumerate().map(|(i, &data)| (0x1000 * i as u32, data)), &modes, (1920, 1200)).unwrap_err()
+        };
+        assert!(refused(&[]).contains("has 0 lists"));
+        assert!(refused(&[&none]).contains("has 0 lists"));
+        assert!(refused(&[&twice]).contains("has 2 lists"));
+        assert!(refused(&[&one, &none, &one]).contains("has 2 lists"), "in two parts of the data");
+        assert!(refused(&[&one[..40], &one[40..]]).contains("has 0 lists"), "none reaches from one part into the next");
     }
 
     /// A made-up image with the block and the code around it, patched and run.

@@ -6373,7 +6373,7 @@ pub(crate) fn traced(title: Option<u64>, k: u8) -> Option<(u64, u64, Option<Kept
     Some((e.data.gpu, e.data.gpu + array_at(1) as u64, None))
 }
 
-/// The counters' line, once a second while the hooks are in place (called at each present).
+/// What each present needs of this module while the hooks are in place: the frame time the compacting goes by, the builds that are done, the tidying up.
 pub(crate) fn tick() {
     if !crate::bvh::hooked() {
         return;
@@ -6395,17 +6395,33 @@ pub(crate) fn tick() {
     }
     settle();
     tidy::look();
-    static LAST: Mutex<Option<(Instant, Vec<u64>)>> = Mutex::new(None);
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    let now = Instant::now();
-    let c = crate::rt::counts();
-    let Some((at, before)) = last.as_ref() else {
-        *last = Some((now, c.to_vec()));
-        return;
-    };
-    if now.duration_since(*at) < Duration::from_secs(1) {
+}
+
+/// Whether the counters' lines are due so long after the last ones. The first come after a second, so that the log of a short session has them too (`said`: there were some already),
+/// the others every ten seconds. Up to 2026-12-29 they came once a second, on the thread that shows the picture and ahead of it: 1.15 ms each time in the mean, one time in a hundred
+/// more than 11 ms and once 166 ms (measured, 36,954 times in the logs of players and of my own drives). A switch that looks for something (`often`) still has them every second.
+fn lines_due(since: Duration, said: bool, often: bool) -> bool {
+    since >= Duration::from_secs(if said && !often { 10 } else { 1 })
+}
+
+/// The counters' lines, while the hooks are in place (called at each present, once the picture is shown).
+pub(crate) fn lines() {
+    if !crate::bvh::hooked() {
         return;
     }
+    static LAST: Mutex<Option<(Instant, Vec<u64>, bool)>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    let Some((at, before, said)) = last.as_ref() else {
+        *last = Some((now, crate::rt::counts().to_vec(), false));
+        return;
+    };
+    use crate::mac_switches::{metal_rt_check, metal_rt_tlas_unchanged_diag, metal_rt_view};
+    let often = rt_diag_on() || rt_tf_diag_on() || metal_rt_view() || metal_rt_check() || metal_rt_tlas_unchanged_diag();
+    if !lines_due(now.duration_since(*at), *said, often) {
+        return;
+    }
+    let c = crate::rt::counts();
     let d = |i: usize| c[i] - before[i];
     let by_why = |base: usize| -> String {
         let named: Vec<String> = Refusal::ALL.iter().enumerate().filter(|(i, _)| c[base + i] > 0).map(|(i, r)| format!("{} {}", r.name(), c[base + i])).collect();
@@ -6460,7 +6476,7 @@ pub(crate) fn tick() {
         c[C_CALL_COPIES],
         by_why(C_PREBUILD_REFUSED),
     );
-    *last = Some((now, c.to_vec()));
+    *last = Some((now, c.to_vec(), true));
     if rt_tf_diag_on() {
         static LAST_TF: Mutex<Option<Instant>> = Mutex::new(None);
         let mut g_tf = LAST_TF.lock().unwrap_or_else(|e| e.into_inner());
@@ -6723,6 +6739,17 @@ mod tests {
             changed[i] += 1;
             assert_eq!(layout(&words) != layout(&changed), matches!(i, 2 | 3 | 6 | 7 | 8 | 9), "word {i}");
         }
+    }
+
+    #[test]
+    fn the_counters_lines_come_after_a_second_and_then_every_ten() {
+        let ms = Duration::from_millis;
+        assert!(!lines_due(ms(999), false, false));
+        assert!(lines_due(ms(1000), false, false));
+        assert!(!lines_due(ms(9999), true, false));
+        assert!(lines_due(ms(10_000), true, false));
+        assert!(!lines_due(ms(999), true, true));
+        assert!(lines_due(ms(1000), true, true));
     }
 
     #[test]

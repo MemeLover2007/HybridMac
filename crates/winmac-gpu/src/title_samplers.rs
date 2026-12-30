@@ -11,6 +11,8 @@
 //! How much of the second one counts is up to the texture: three bits of its description, "perf mod" in the same
 //! handbooks, give a share of it, from nothing to all. A view of memory the title placed itself ends in four words that
 //! D3D12 does not know. The share should be among them; which one it is nobody has told us, so the log shows all four.
+//! The last one fits: read as a number from -4 to 3 it would be those three bits, -4 for nothing and 3 for all. Which
+//! textures are not like most, the log says with their sizes, so that one can find them in a picture.
 //!
 //! Samplers in the code of a program are not counted here. They have the second field too, but its bits are 0 in all we
 //! have seen, and a value that goes with the size of the picture cannot stand in a program.
@@ -137,14 +139,19 @@ fn samples_from(words: &[u32; 13], most: Most) -> u32 {
 const NAMED: usize = 16;
 
 /// How many have which value.
-#[derive(Default)]
-struct Values {
-    by: BTreeMap<u32, u32>,
+struct Values<K = u32> {
+    by: BTreeMap<K, u32>,
     others: u32,
 }
 
-impl Values {
-    fn add(&mut self, value: u32) {
+impl<K> Default for Values<K> {
+    fn default() -> Self {
+        Self { by: BTreeMap::new(), others: 0 }
+    }
+}
+
+impl<K: Ord + Copy> Values<K> {
+    fn add(&mut self, value: K) {
         if self.by.len() < NAMED || self.by.contains_key(&value) {
             *self.by.entry(value).or_default() += 1;
         } else {
@@ -157,7 +164,7 @@ impl Values {
     }
 
     /// "4 (-1.5 x3, -0.5 x1)", each value as `name` says it.
-    fn text(&self, name: impl Fn(u32) -> String) -> String {
+    fn text(&self, name: impl Fn(K) -> String) -> String {
         let all = self.all();
         let mut each: Vec<String> = self.by.iter().map(|(&value, n)| format!("{} x{n}", name(value))).collect();
         if self.others > 0 {
@@ -220,19 +227,24 @@ impl Asked {
     }
 }
 
-/// Kinds of texture views by the last four words of their descriptions, and by their format.
+/// A texture's width, height, depth or number of layers, and number of levels.
+type Size = [u32; 4];
+
+/// Kinds of texture views by the last four words of their descriptions, and by their format and size.
 #[derive(Default)]
 struct Ends {
-    by: BTreeMap<[u32; 4], Values>,
+    by: BTreeMap<[u32; 4], (Values, Values<Size>)>,
     others: u32,
     /// In the last line: how many ends, how many kinds that end in other words than most, how many in all.
     told: [u32; 3],
 }
 
 impl Ends {
-    fn add(&mut self, format: u32, end: [u32; 4]) {
+    fn add(&mut self, format: u32, size: Size, end: [u32; 4]) {
         if self.by.len() < NAMED || self.by.contains_key(&end) {
-            self.by.entry(end).or_default().add(format);
+            let (formats, sizes) = self.by.entry(end).or_default();
+            formats.add(format);
+            sizes.add(size);
         } else {
             self.others += 1;
         }
@@ -241,8 +253,8 @@ impl Ends {
     /// The line, if there is a new end, or there are twice as many as in the last one: a title loads new textures all the
     /// time, and the log is not to fill with this.
     fn line(&mut self) -> Option<String> {
-        let (most, common) = self.by.iter().max_by_key(|(_, kinds)| kinds.all())?;
-        let all = self.by.values().map(Values::all).sum::<u32>() + self.others;
+        let (most, (common, _)) = self.by.iter().max_by_key(|(_, (formats, _))| formats.all())?;
+        let all = self.by.values().map(|(formats, _)| formats.all()).sum::<u32>() + self.others;
         let now = [self.by.len() as u32, all - common.all(), all];
         let [ends, unlike, kinds] = self.told;
         if now[0] == ends && now[1] < 2 * unlike.max(8) && all < 2 * kinds.max(512) {
@@ -250,8 +262,12 @@ impl Ends {
         }
         self.told = now;
         let mut line = format!("{} of {all} kinds of texture views end in the words {most:?}", common.all());
-        for (end, kinds) in self.by.iter().filter(|(end, _)| *end != most) {
-            line += &format!("; in {end:?} {}", kinds.text(|format| format!("format {format}")));
+        for (end, (formats, sizes)) in self.by.iter().filter(|(end, _)| *end != most) {
+            line += &format!("; in {end:?} {}", formats.text(|format| format!("format {format}")));
+            // Few are unlike most, so their sizes find them. With many ends the words mean something else.
+            if self.by.len() <= 4 {
+                line += &format!(", sizes {}", sizes.text(|[w, h, layers, levels]| format!("{w}x{h}x{layers}/{levels}")));
+            }
         }
         if self.others > 0 {
             line += &format!("; in others {}", self.others);
@@ -282,8 +298,9 @@ pub(crate) fn note(view: &View) {
     asked.get_or_insert_default().0.add(bias, anisotropic);
 }
 
-/// A kind of placed view that is new: its resource (`D3D12_RESOURCE_DESC`, the format is word 8), and the last four words of
-/// its description. Counted if it is read as a texture.
+/// A kind of placed view that is new: its resource (`D3D12_RESOURCE_DESC`: the width is word 4, the height 6, the layers and
+/// levels are the halves of 7, the format is 8), and the last four words of its description. Counted if it is read as a
+/// texture.
 pub(crate) fn note_placed(unordered: bool, resource: &[u32; 14], end: [u32; 4]) {
     if unordered || resource[0] == 1 {
         return;
@@ -291,7 +308,8 @@ pub(crate) fn note_placed(unordered: bool, resource: &[u32; 14], end: [u32; 4]) 
     #[cfg(test)]
     COUNTED.with_borrow_mut(|c| c.push(end));
     let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
-    asked.get_or_insert_default().1.add(resource[8], end);
+    let size = [resource[4], resource[6], resource[7] & 0xffff, resource[7] >> 16];
+    asked.get_or_insert_default().1.add(resource[8], size, end);
 }
 
 /// With the frame summary: what is new.
@@ -426,7 +444,7 @@ mod tests {
         let mut lines = [0; 2];
         for k in 0..20_000 {
             asked.add([0, (-1.0 - k as f32 / 32768.0).to_bits()], None);
-            ends.add(k % 7, [k % 3, 0, 0, 0]);
+            ends.add(k % 7, [k, 64, 1, 7], [k % 3, 0, 0, 0]);
             lines[0] += u32::from(asked.line(Second::Off, Most::Asked).is_some());
             lines[1] += u32::from(ends.line().is_some());
         }
@@ -439,28 +457,30 @@ mod tests {
         let mut ends = Ends::default();
         assert_eq!(ends.line(), None, "nothing seen");
         for k in 0..100 {
-            ends.add(90 + k % 9, [7, 0, 0, 0]);
+            ends.add(90 + k % 9, [1 << (k % 9), 64, 1, 7], [7, 0, 0, 0]);
         }
         assert_eq!(ends.line().as_deref(), Some("100 of 100 kinds of texture views end in the words [7, 0, 0, 0]"));
         assert_eq!(ends.line(), None, "nothing new");
         for format in [83, 83, 98] {
-            ends.add(format, [0, 0, 0, 0]);
+            ends.add(format, [64, format, 1, 7], [0, 0, 0, 0]);
         }
-        let line = "100 of 103 kinds of texture views end in the words [7, 0, 0, 0]; in [0, 0, 0, 0] 3 (format 83 x2, format 98 x1)";
+        let line = "100 of 103 kinds of texture views end in the words [7, 0, 0, 0]; in [0, 0, 0, 0] 3 (format 83 x2, format 98 x1), \
+                    sizes 3 (64x83x1/7 x2, 64x98x1/7 x1)";
         assert_eq!(ends.line().as_deref(), Some(line));
-        ends.add(83, [0, 0, 0, 0]);
+        ends.add(83, [64, 83, 1, 7], [0, 0, 0, 0]);
         assert_eq!(ends.line(), None, "one more of the same");
         for _ in 0..12 {
-            ends.add(83, [0, 0, 0, 0]);
+            ends.add(83, [64, 83, 1, 7], [0, 0, 0, 0]);
         }
-        assert!(ends.line().unwrap().ends_with("; in [0, 0, 0, 0] 16 (format 83 x15, format 98 x1)"), "many more that are unlike most");
+        assert!(ends.line().unwrap().contains("; in [0, 0, 0, 0] 16 (format 83 x15, format 98 x1), sizes 16 ("), "many more that are unlike most");
         for _ in 0..1000 {
-            ends.add(98, [7, 0, 0, 0]);
+            ends.add(98, [64, 64, 1, 7], [7, 0, 0, 0]);
         }
         assert!(ends.line().unwrap().starts_with("1100 of 1116 kinds "), "many more in all");
         for k in 0..20 {
-            ends.add(98, [1, k, 0, 0]);
+            ends.add(98, [64, 64, 1, 7], [1, k, 0, 0]);
         }
-        assert!(ends.line().unwrap().ends_with("; in others 6"));
+        let line = ends.line().unwrap();
+        assert!(line.ends_with("; in others 6") && !line.contains("sizes"), "{line}");
     }
 }

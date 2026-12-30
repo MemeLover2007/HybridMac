@@ -11,6 +11,7 @@ import mmap
 import os
 import re
 import struct
+import subprocess as sp
 import sys
 from pathlib import Path
 
@@ -30,7 +31,9 @@ KLEINER = "a smaller picture than the title's own"      # das sagt nur ein Progr
 OHNE_REDSTONE = 'Needs a file from AMD, which may not be part of this project. Setup gets it: "%s".'      # so heisst der Knopf von Setup, siehe lage.py
 DURCHGEFALLEN_REDSTONE = 'It did not pass its test on this graphics chip. "%s" tries it once more.'
 ALT_REDSTONE = 'The Redstone files on this Mac belong to another version. Run Setup once, it makes them anew without a download.'
+OHNE_GROESSE_REDSTONE = 'The Redstone files on this Mac make no pictures of %d × %d.'
 UMWANDLER = Path(__file__).resolve().parents[2]/'macos/redstone/convert.py'
+NEURAL = UMWANDLER.with_name('neural.py')
 REPO, UPDATES = Path(__file__).resolve().parents[3], Path(__file__).resolve().parents[2]/'update/changes.json'
 OHNE_LAUFZEIT = 'Not on this Mac yet. MetalFX is used.'      # eine Zeile auch in der schmalsten Karte. Wer es holt, sagt der Knopf darunter
 
@@ -83,6 +86,29 @@ def redstone_stand(ordner):
         return 'alt' if umwandler_fassung() not in (None, d['made_by']) else 'durchgefallen' if probe.get('ok') is False else 'gut'
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return 'fehlt'
+
+
+def redstone_groessen(ordner):
+    """{(Breite, Hoehe)} der Bilder, fuer die der Plan darin Schritte hat, None = nicht zu lesen. Die Liste steht nur dort: Der Umwandler schreibt sie (layout.DISPLAYS), die
+    Bruecke fragt sie genauso."""
+    try:
+        return {tuple(int(n) for n in name.split('x')) for name in json.loads((ordner/'plan.json').read_bytes())['displays']} or None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def neural_stand(ordner, groesse, chip, build):
+    """('gut', ''), ('nein', warum) oder ('offen', ''): die beiden Netze fuer die Neural Engine, die Setup fuer eine Ausgabe schreibt und auf diesem Chip mit diesem macOS probt (tools/einrichten,
+    "neural"). Ob die Dateien noch die sind, die es schrieb, und zu dieser Fassung gehoeren, prueft derselbe Schreiber wie dort: rund 0,1 s, und nur, wo jemand die Neural Engine will."""
+    try:
+        probe = json.loads((ordner/'neural'/groesse/'redstone.json').read_text(encoding='utf-8')).get('tested')
+        if not isinstance(probe, dict) or not chip or not build or (probe.get('chip'), probe.get('build')) != (chip, build):
+            return 'offen', ''
+        if sp.run([sys.executable, '-E', '-s', '-B', str(NEURAL), '--check', str(ordner), groesse], stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL, timeout=60).returncode:
+            return 'offen', ''
+        return ('gut', '') if probe.get('ok') is True else ('nein', str(probe.get('why') or 'the test did not go well')[:200])
+    except (OSError, ValueError, AttributeError, sp.SubprocessError):
+        return 'offen', ''
 
 
 def bauart(datei):
@@ -215,6 +241,11 @@ class Fassung:
         """Eine Bruecke von frueher, zu der jemand zurueckgeht, uebergeht den Schalter fuer AMDs Zwischenbilder ohne ein Wort."""
         return '' if self.bruecke is None or kennt(self.so, 'WINMAC_REDSTONE_FG') else AELTER
 
+    def ohne_neural(self):
+        """AMDs Netze auf der Neural Engine: Das kann eine Bruecke erst, wenn sie den Schalter kennt und ihre Bibliothek dafuer neben ihr liegt. Unter Rosetta gibt macOS die Neural Engine
+        niemandem, dafuer baut Setup keine (tools/macos/redstone/engine.sh)."""
+        return '' if self.bruecke is None or kennt(self.so, 'WINMAC_REDSTONE_NEURAL') and (self.so.parent/'redstone-engine.dylib').is_file() else AELTER
+
     def ohne_hdr(self):
         """Dazu gehoeren unser Programm und die Bruecke. Kennt es eines der beiden nicht, bliebe das Bild ohne ein Wort, wie es war."""
         alt = self.exe and not kennt(self.exe, 'WINMAC_HDR') or self.bruecke and not kennt(self.so, 'WINMAC_HDR_SCREEN')
@@ -228,8 +259,25 @@ class Fassung:
         """Die Bruecke davor zeigt dunkle Stellen in HDR zu dunkel. Waehlen kann man es dort, von selbst geht es nicht an (umstieg.py)."""
         return '' if self.bruecke is None or kennt(self.so, 'WINMAC_HDR_LOOK') else AELTER
 
+    def bildformate(self, namen):
+        """Welche dieser Bildformate, alle ausser 16:9, hier gehen. Dazu gehoeren beide, das Programm fuer das Bild und die Bruecke fuer das Fenster und die Balken, und jedes muss den
+        Schalter kennen und den Satz, den es dazu ins Protokoll schreibt. Der Satz des Programms nennt die Form (shape.rs, said): So geht auch nur eine davon. Was hier fehlt, bietet der
+        Starter nirgends an (lage.bietet). Ohne ein eingerichtetes Programm ist es nichts: Dann weiss es niemand. Die Bruecke zuerst, sie ist viel kleiner."""
+        schalter, form = 'WINMAC_PICTURE_ASPECT', 'picture shape '
+        if not self.exe or not self.bruecke or len(kennt(self.so, schalter, 'picture shape: picture')) < 2:
+            return set()
+        da = kennt(self.exe, schalter, *(form+n for n in namen))
+        return {n for n in namen if {schalter, form+n} <= da}
+
     def ohne_bildgrenze(self):
         return '' if self.exe is None or kennt(self.exe, 'WINMAC_FRAME_HZ_SHOWN') else AELTER
+
+    def ohne_schaerfe(self):
+        """Ob das Spiel die Ferne weich zeichnen darf, weiss erst ein neueres Programm."""
+        return '' if self.exe is None or kennt(self.exe, 'WINMAC_DISTANCE_BLUR') else AELTER
+
+    def ohne_vignette(self):
+        return '' if self.exe is None or kennt(self.exe, 'WINMAC_VIGNETTE') else AELTER
 
     def ohne_anti_lag(self):
         """Dazu gehoeren unser Programm (wann das Spiel liest) und die Bruecke (wie lange es wartet)."""
@@ -248,8 +296,18 @@ class Fassung:
     def ohne_ichperspektive(self):
         return '' if self.exe is None or kennt(self.exe, 'WINMAC_FIRST_PERSON') else AELTER
 
-    def ohne_knopfsymbole(self):
-        return '' if self.exe is None or kennt(self.exe, 'WINMAC_PROMPTS') else AELTER
+    def ohne_knopfsymbole(self, nintendo=False):
+        """Die von Nintendo kennt das Programm erst mit diesem Schalter. Ein aelteres liesse die Zeichen dann alle weg."""
+        return '' if self.exe is None or kennt(self.exe, 'WINMAC_PROMPTS_FOLLOW' if nintendo else 'WINMAC_PROMPTS') else AELTER
+
+    def ohne_eigene_tasten(self):
+        return '' if self.exe is None or kennt(self.exe, 'WINMAC_KEY_BINDINGS') else AELTER
+
+    def ohne_mausregler(self, schalter):
+        return '' if self.exe is None or kennt(self.exe, schalter) else AELTER
+
+    def ohne_controller(self):
+        return '' if self.exe is None or kennt(self.exe, 'WINMAC_PAD_SETTINGS') else AELTER
 
     def ohne_groessen(self, series_s=False, klein=False):
         """Ein aelteres Programm uebergeht einen Schalter, den es nicht kennt, ohne ein Wort. Dann stuende im Fenster eine Groesse, die es nicht gibt.
@@ -328,6 +386,13 @@ class Orte:
         if not isinstance(daten, dict):
             raise ValueError('pfade.json is not readable.')
         return cls(daten, datei.parent)
+
+    @property
+    def fotos(self):
+        """Wohin die Bilder aus dem Fotomodus des Spiels kommen (tools/metal/bridge/photo-file.h). Angelegt wird der Ordner erst mit dem ersten Foto. None = so, wie er heisst,
+        kann ihn der Zaun nicht nennen, oder dort liegt ein Verweis: Das Spiel darf in genau diesen Ordner schreiben und in keinen, auf den jemand von dort zeigt"""
+        p = (Path.home()/'Pictures').resolve()/'HybridMac'
+        return p if p.resolve() == p and not any(z in str(p) for z in '\\"\n\r') else None
 
     def eigenes(self):
         """Namen der Teile, die der Mensch mitgebracht hat. Den Raytracing-Satz mit dieser Marke hat das Einrichten hier selbst gebaut."""

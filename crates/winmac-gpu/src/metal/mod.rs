@@ -9,6 +9,7 @@
 
 pub(crate) mod answers;
 pub(crate) mod bridge;
+pub(crate) mod ended;
 pub(crate) mod format;
 pub(crate) mod governor;
 pub(crate) mod gate;
@@ -29,6 +30,9 @@ pub(crate) mod recovery;
 // `WINMAC_METAL_RT`: Metal acceleration structures beside the console's.
 pub(crate) mod rt;
 pub(crate) mod stream;
+pub(crate) mod targets;
+// `WINMAC_METAL_TIGHT`: what goes when the graphics chip's memory is nearly full.
+pub(crate) mod tight;
 // `WINMAC_SUBMIT_TRACE`: when a submission passes each stage on its way to the GPU.
 pub(crate) mod submit_trace;
 pub(crate) mod texture;
@@ -160,6 +164,8 @@ fn make() -> Result<Metal, String> {
     crate::ray_skip::announce();
     crate::alpha_light::announce();
     crate::exposure_rate::announce();
+    crate::screen_effects::announce();
+    crate::vignette::announce();
     crate::texback::announce();
     Ok(Metal { bridge, presenting: Mutex::new(Presenting::default()) })
 }
@@ -643,6 +649,9 @@ impl Metal {
         if a.ok == 0 {
             return None;
         }
+        if a.ok & 2 != 0 {
+            crate::descriptor::metal::aging::RELEASES_ALONE.store(true, Ordering::Relaxed);
+        }
         // MTLTextureTypeTextureBuffer.
         crate::view_kinds::made(a.resource_id, 9, format);
         Some(Object { handle: a.handle, resource_id: a.resource_id })
@@ -698,6 +707,8 @@ struct Presenting {
     cpu_ns: u64,
     since: Option<Instant>,
     size: (u64, u64),
+    /// What the last frame showed, by its draws.
+    shows: crate::frame::Shows,
     /// The frame before's present, the longest frame and the frames longer
     /// than [`hitch_ms`] since the last report, and what the pipelines made
     /// and the wraps counted at the frame before (for a long frame's line).
@@ -852,7 +863,14 @@ impl Metal {
     /// present's), and the options the settings menu asked for
     /// (`crate::live`). On the presenting thread, under its lock.
     fn panels(&self, size: (u64, u64)) {
-        for (slot, value) in crate::live::take() {
+        let options = crate::live::take();
+        // Before the layout that they belong to; whoever asks for both asks for them first.
+        if let Some(words) = crate::live::take_guide_keys() {
+            let mut args = PanelArgs { op: 6, pixels: words.as_ptr() as u64, value: words.len() as u64, ..Default::default() };
+            // SAFETY: the entry's struct; the bridge reads the words before the call returns, and one that does not know them does nothing.
+            unsafe { self.bridge.call(Call::Panel, &mut args) };
+        }
+        for (slot, value) in options {
             let mut args = PanelArgs { op: 2, slot, value, ..Default::default() };
             // SAFETY: the entry's struct.
             unsafe { self.bridge.call(Call::Panel, &mut args) };
@@ -900,6 +918,22 @@ impl Metal {
         // SAFETY: the entry's struct.
         unsafe { self.bridge.call(Call::Panel, &mut a) };
         (a.ok != 0).then_some(a.value)
+    }
+
+    /// The bridge's part of a photo (`crate::photo`), on the thread that asks: `what` 0 takes one and writes the name of its file
+    /// to `name`, 1 waits at most `wait_ms` until the last one is written. `ok`, and else why not.
+    pub(crate) fn photo(&self, what: u64, wait_ms: u64, name: &mut [u8]) -> (u64, u64) {
+        let mut a = PanelArgs {
+            op: 5,
+            slot: what,
+            pixels: name.as_mut_ptr() as u64,
+            pitch: name.len() as u64,
+            value: wait_ms,
+            ..Default::default()
+        };
+        // SAFETY: the entry's struct; `name` lives until the call returns.
+        unsafe { self.bridge.call(Call::Panel, &mut a) };
+        (a.ok, a.value)
     }
 
     /// The mouse look's input since the last call (`bridge::PollMouseArgs`); `None` until the window's monitor
@@ -1020,13 +1054,14 @@ impl Metal {
             p.rt_diag_err_seen = errs;
             rt::note_frame_gpu_telemetry(frame, delta_gpu_ns, new_err);
         }
-        // `WINMAC_METAL_RT`: its counters' line, once a second.
+        // `WINMAC_METAL_RT`: what it needs at each present.
         rt::tick();
         // `WINMAC_HEAP_PROFILE`: its lines, every ten seconds.
         crate::heapprof::tick();
+        let shows = p.shows.frame(crate::queue::last_presented().1);
         let mut args = PresentArgs {
             frame,
-            refit: u64::from(!event_refit() && frame % REFIT == 0) | marks << 8,
+            refit: crate::frame::refit_word(!event_refit() && frame % REFIT == 0, shows, marks),
             texture,
             overlay,
             pipes_left: crate::pipeline::making(),
@@ -1119,7 +1154,11 @@ impl Metal {
         }
         if args.ok != 0 {
             p.size = (args.width, args.height);
+            // Its next byte: whether AMD Redstone could make this picture (`crate::live`). A bridge of before says 0.
+            crate::live::presented((args.ok >> 8) as u32 & 0xFF);
         }
+        // `WINMAC_METAL_RT`: its counters' lines, every ten seconds. Behind the present, so that writing them holds no picture back.
+        rt::lines();
         let elapsed = now - since;
         if elapsed >= REPORT {
             let frames = p.frames.max(1) as f64;

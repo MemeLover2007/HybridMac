@@ -481,6 +481,112 @@ pub struct Prompts {
     pub icons: std::collections::BTreeMap<String, String>,
 }
 
+/// `[prompts_live]`: what symbols need that change while they are on the screen. Without it a symbol stays what it was when the
+/// title loaded it. It is a section of its own because a version from before 29 December 2026 refuses a `[prompts]` with more in
+/// it than it knows, and passes over a section it does not know: whoever goes back to one keeps the symbols.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PromptsLive {
+    /// The function that finds a class of the interface by its name (detoured): its first whole instructions, which hold no
+    /// place that depends on where they lie. Its place is here and not in `[functions]`: if it is not right, only this is given
+    /// up.
+    pub search: Code,
+    /// The number of a symbol that is `other` in `[prompts]`, and the way of the direction pad it shows.
+    pub ways: std::collections::BTreeMap<String, String>,
+}
+
+/// `[seat]` (`WINMAC_SEAT`, `crates/winmac-hle` `seat.rs`): how to see in the title whether the player sits at the wheel.
+/// Its places are here and not in `[globals]`: they are checked when it is placed, so that one which is not right costs
+/// this section alone and not the whole profile.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Seat {
+    /// The function that runs in every frame while the title's map is open (detoured): its first whole instructions, which
+    /// do nothing but put registers aside.
+    pub map: Code,
+    /// Bytes of the title's data that are all 0 while it is being played, and the pointer to the player's figure.
+    pub stopped: Vec<u32>,
+    pub player: u32,
+    /// In anything of the title's world: the byte that says what kind of thing it is, and the 32 bits that name it.
+    pub kind_at: usize,
+    pub handle_at: usize,
+    /// In such a name: the bits of its number, and those of the table it is in.
+    pub number: u32,
+    pub table: u32,
+    pub people: Things,
+    pub vehicles: Things,
+    /// The parts of a person that say which vehicle it is in, the usual one first.
+    pub riding: Vec<Riding>,
+    /// The byte that says which part of a vehicle its seats are.
+    pub seats: u32,
+    /// In that part: the byte with the number of the seat at the wheel, who sits on each seat, and how many seats that can be.
+    pub driver_at: usize,
+    pub sitting_at: usize,
+    pub sitting: usize,
+    /// Pointers to where all people are, the second for a moment in which the first is null, and there how large one is.
+    pub everybody: Vec<u32>,
+    pub size_at: usize,
+    /// In a vehicle: the pointer to its model. In a model: the byte whose bits say that it is one of a vehicle.
+    pub model_at: usize,
+    pub model_kind_at: usize,
+    pub model_kind_bits: u8,
+    pub model_kind: u8,
+    /// In such a model: the class of the vehicle, and the classes that fly.
+    pub class_at: usize,
+    pub aircraft: Vec<u32>,
+}
+
+/// `[pad_effects]` (`WINMAC_DUALSENSE_TRIGGERS`, `apps/winmac` `pad_effects.rs`): where the title hands its pad the effects
+/// it has for the pad's parts, those for the triggers too. Checked when it is placed, as `[seat]` is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PadEffects {
+    /// The pointer to the function that takes them, in the title's fixed data, and that function (detoured).
+    pub slot: u32,
+    pub function: u32,
+    /// The numbers of the left and the right trigger among the parts of a pad.
+    pub left: u32,
+    pub right: u32,
+    pub kinds: EffectKinds,
+}
+
+/// The numbers of the kinds of effects (`winmac_hle::modules::gameinput::triggers::Sort` says what each is).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EffectKinds {
+    pub off: u32,
+    pub push: u32,
+    pub point: u32,
+    pub buzz: u32,
+    pub push_zones: u32,
+    pub slope: u32,
+    pub buzz_zones: u32,
+}
+
+/// One kind of thing in the title's world, and where the pointers and numbers of its tables are (`winmac_hle::seat`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Things {
+    pub kind: u8,
+    /// Its table, as a name has it.
+    pub table: u32,
+    /// How many parts each can have, in which place each part of it is, and those places.
+    pub width: u32,
+    pub slots: u32,
+    pub parts: u32,
+}
+
+/// A part of a person that says which vehicle it is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Riding {
+    pub part: usize,
+    /// The byte and its bit that say whether it is in one, and the pointer to it.
+    pub bit_at: usize,
+    pub bit: u8,
+    pub vehicle_at: usize,
+}
+
 /// `[console_sync]` (`WINMAC_RAGE_SYNC_CLEAR_OPT`, `WINMAC_METAL_ENHANCED_BARRIER_OPT`): the flags of the console's
 /// pipeline syncs that only renew caches Apple GPUs keep whole by themselves.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

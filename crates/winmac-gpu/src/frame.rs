@@ -206,6 +206,47 @@ impl World {
 
 static WORLD: Mutex<World> = Mutex::new(World { there: false, against: 0 });
 
+/// A picture while the title loads has fewer draws than this, and so has black. In 129 logs, once the world had come, the
+/// pictures while loading had 16 at most, and those of the menu and of all else that stands still 77 or more, each time as the
+/// mean of five seconds.
+const LOADING_DRAWS: u64 = 32;
+/// So many pictures in a row with more in them end loading, unless it is the world: that does it at once. The logs do not say
+/// whether one among those of loading has more, and the bars would go and come back with it.
+const LOADED_AFTER: u32 = 3;
+
+/// What a picture shows, told from its draws: bits of `PresentArgs.refit` ([`refit_word`]). The bridge goes by them where the
+/// title draws in another shape than 16:9 (`winmac_loader::shape`; `picture_follow` in tools/macos/metal-bridge.sh).
+#[derive(Debug, Default)]
+pub(crate) struct Shows {
+    world: World,
+    loading: bool,
+    /// Pictures in a row that say otherwise.
+    against: u32,
+}
+
+impl Shows {
+    /// The world, for [`WORLD_AFTER`] pictures in a row.
+    pub(crate) const WORLD: u64 = 1 << 1;
+    /// Loading, for [`GONE_AFTER`] pictures in a row, up to the first of the world or [`LOADED_AFTER`] others.
+    pub(crate) const LOADING: u64 = 1 << 2;
+
+    /// The next picture, by its `draws`.
+    pub(crate) fn frame(&mut self, draws: u64) -> u64 {
+        self.against = if (draws < LOADING_DRAWS) == self.loading { 0 } else { self.against + 1 };
+        if self.against >= if !self.loading { GONE_AFTER } else if draws < WORLD_DRAWS { LOADED_AFTER } else { 1 } {
+            (self.loading, self.against) = (!self.loading, 0);
+        }
+        let loading = if self.loading { Self::LOADING } else { 0 };
+        loading | if self.world.frame(draws) { Self::WORLD } else { 0 }
+    }
+}
+
+/// `PresentArgs.refit`: whether the bridge is to look at the window's size again, what the picture `shows` ([`Shows`]) and which
+/// of its planes hold PQ codes (`marks`, `crate::hdr`).
+pub(crate) fn refit_word(look: bool, shows: u64, marks: u64) -> u64 {
+    u64::from(look) | shows | marks << 8
+}
+
 /// A frame with this many draws was presented: the clock's rate for the next ones (`WINMAC_FRAME_HZ`,
 /// `WINMAC_FRAME_HZ_SHOWN`).
 /// `ready`: what is counted in frames after the start is over (`metal::memory`, the sweep of unused
@@ -542,6 +583,56 @@ mod tests {
         assert!(!frames(6, 1), "a menu again");
         assert!(!frames(WORLD_DRAWS - 1, 500));
         assert!(frames(WORLD_DRAWS, WORLD_AFTER));
+    }
+
+    #[test]
+    fn the_bridge_hears_with_every_picture_what_it_shows() {
+        let mut shows = Shows::default();
+        let mut pictures = |draws: u64, n: u32| (0..n).map(|_| shows.frame(draws)).last().unwrap();
+        // The start, then the title's menu and its map.
+        assert_eq!(pictures(4, GONE_AFTER - 1), 0);
+        for draws in [0, 4, 16, 30] {
+            assert_eq!(pictures(draws, 500), Shows::LOADING, "{draws}");
+        }
+        for draws in [77, 86, 870] {
+            // Up to two among them with more in them do not have the bars go and come back.
+            for n in [1, 2] {
+                assert_eq!(pictures(draws, n), Shows::LOADING, "{n} of {draws}");
+                assert_eq!(pictures(12, 1), Shows::LOADING, "after {n} of {draws}");
+            }
+            assert_eq!(pictures(draws, LOADED_AFTER), 0, "{draws}");
+            assert_eq!(pictures(draws, 500), 0, "{draws}");
+            assert_eq!(pictures(12, GONE_AFTER), Shows::LOADING);
+        }
+        assert_eq!(pictures(77, LOADED_AFTER), 0);
+        // The world, whether anything of it is scaled up or not. A cut to black in it is none, nor is a menu loading.
+        assert_eq!(pictures(2_700, WORLD_AFTER - 1), 0);
+        assert_eq!(pictures(2_700, 1), Shows::WORLD);
+        assert_eq!(pictures(3, GONE_AFTER - 1), Shows::WORLD);
+        assert_eq!(pictures(2_700, 1), Shows::WORLD);
+        assert_eq!(pictures(86, GONE_AFTER), 0);
+        // Loading again later, and the world's first picture ends it.
+        assert_eq!(pictures(11, GONE_AFTER - 1), 0);
+        assert_eq!(pictures(11, 1), Shows::LOADING);
+        assert_eq!(pictures(2_700, 1), 0);
+
+        // Each has its own bits of the word, and the bridge has the same.
+        for (look, shows, marks) in [(false, 0, 0), (true, Shows::WORLD, 0), (false, Shows::LOADING, 3), (true, Shows::LOADING, 2)] {
+            let word = refit_word(look, shows, marks);
+            assert_eq!((word & 1, word & 0xfe, word >> 8), (u64::from(look), shows, marks));
+        }
+        let (present, bridge) = (include_str!("metal/mod.rs"), include_str!("../../../tools/macos/metal-bridge.sh"));
+        let places = [
+            (present, "let shows = p.shows.frame(crate::queue::last_presented().1);"),
+            (present, "refit: crate::frame::refit_word(!event_refit() && frame % REFIT == 0, shows, marks),"),
+            (bridge, "enum { SHOWS_WORLD = 1 << 1, SHOWS_LOADING = 1 << 2 };"),
+            (bridge, "if ((a->refit & 1) && !event_refit_on()) fit_layer();"),
+            (bridge, "if (shape_asked()) picture_follow(a->texture ? OBJ(a->texture) : nil, a->overlay ? OBJ(a->overlay) : nil, a->refit);"),
+            (bridge, "hdr_layer_for(a->refit >> 8);"),
+        ];
+        for (source, place) in places {
+            assert_eq!(source.matches(place).count(), 1, "{place}");
+        }
     }
 
     #[test]

@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use options::{SETTINGS, Setting, Target};
 
-pub use menu::{BACK, CONFIRM, DOWN, LEFT, NEXT_PAGE, PREV_PAGE, RIGHT, TOGGLE, UP, input};
+pub use menu::{BACK, CONFIRM, DOWN, Hand, LEFT, NEXT_PAGE, PREV_PAGE, RIGHT, TOGGLE, UP, input};
 
 /// An option's value: one of its choices, or `None`, its default (what its
 /// environment variable says).
@@ -151,8 +151,42 @@ fn ours(target: Target, value: Option<f64>) {
         Target::FirstPerson => crate::first_person::set(number.map_or_else(|| std::env::var("WINMAC_FIRST_PERSON").as_deref() == Ok("1"), |n| n != 0)),
         Target::HdrLook => live::ask(Live::HdrLook, number),
         Target::AntiLag => live::ask(Live::AntiLag, number),
+        Target::Effect(effect) => winmac_gpu::screen_effects::ask(effect, number.map(|n| n != 0)),
+        Target::Vignette => winmac_gpu::vignette::ask(value),
         Target::Control(control) => crate::modules::gameinput::controls::set(control, value),
     }
+}
+
+/// `known`: this version of the title has a program that is known. `ended`: an error of the graphics chip ended it. `none_here`: the title
+/// itself has none at the moment.
+fn vignette_status(known: bool, ended: bool, none_here: bool, percent: u32) -> String {
+    match percent {
+        _ if !known => "Not here: this version of the game has other programs for it.".to_owned(),
+        100 => "As the game does it.".to_owned(),
+        _ if ended => "As the game does it until the next start: the graphics chip had an error.".to_owned(),
+        _ if none_here => "The game has none here at the moment, so nothing changes.".to_owned(),
+        0 => "None.".to_owned(),
+        percent => format!("{percent}% of what the game does."),
+    }
+}
+
+/// What the menu picks reaches the picture, `default` is the launcher's again, and the menu says how it stands.
+#[test]
+fn the_vignette_is_what_the_menu_picks() {
+    let pick = |value| {
+        ours(Target::Vignette, value);
+        winmac_gpu::vignette::percent()
+    };
+    let launchers = pick(None);
+    let s = SETTINGS.iter().find(|s| s.target == Target::Vignette).unwrap();
+    assert_eq!(s.choices.iter().map(|c| pick(Some(c.value))).collect::<Vec<_>>(), (0..=10).map(|n| n * 10).collect::<Vec<_>>());
+    assert_eq!((pick(Some(0.3)), pick(None)), (30, launchers));
+
+    let status = [(true, false, 0), (true, false, 40), (true, false, 100), (true, true, 40), (true, true, 100), (false, false, 40)].map(|(k, e, p)| vignette_status(k, e, false, p));
+    assert!([0, 40].iter().all(|&p| vignette_status(true, false, true, p).starts_with("The game has none here")));
+    assert_eq!([vignette_status(true, false, true, 100), vignette_status(true, true, true, 40)], [status[2].clone(), status[3].clone()]);
+    assert_eq!((&status[0][..], &status[1][..], &status[2][..]), ("None.", "40% of what the game does.", "As the game does it."));
+    assert!(status[3].starts_with("As the game does it until the next start") && status[4] == status[2] && status[5].starts_with("Not here"));
 }
 
 /// How an option stands, where it can say: a line for the menu, empty
@@ -164,12 +198,14 @@ fn ours_status(target: Target) -> String {
         Target::FrameGeneration => match live::state(Live::FrameGeneration) {
             Some((_, true)) if winmac_gpu::hdr::told() && !winmac_gpu::hdr::with_frame_generation() => "Off: HDR is on, and made pictures have 8 bits only.".to_owned(),
             Some((_, false)) => "Not on this Mac: needs macOS 26 and a graphics chip MetalFX offers it for.".to_owned(),
+            Some((0, true)) if live::redstone_cannot() => "Off: Redstone cannot make this picture here, and MetalFX makes none on this Mac.".to_owned(),
             Some((0, true)) if live::refused(Live::FrameGeneration) => "Off: not here yet. HybridMac's window gets Redstone for you, on the page Picture.".to_owned(),
             Some((1.., true)) if winmac_gpu::hdr::told() && winmac_gpu::hdr::interface_in_picture() => {
                 "Off: with HDR it needs the displays as a picture of their own.".to_owned()
             }
+            Some((1, true)) if live::redstone_cannot() => "On, by MetalFX: Redstone cannot make this picture here. The log says why.".to_owned(),
             Some((1, true)) => "On, by MetalFX: needs the temporal upscaler, and shows while the world is drawn.".to_owned(),
-            Some((2, true)) => "On, by Redstone: 1080p, 1440p and 4K only, and shows while the world is drawn.".to_owned(),
+            Some((2, true)) => "On, by Redstone, and shows while the world is drawn.".to_owned(),
             Some((_, true)) => "Off.".to_owned(),
             None => String::new(),
         },
@@ -183,6 +219,16 @@ fn ours_status(target: Target) -> String {
         Target::FirstPerson if !crate::first_person::available() => "Not here: it needs the title notes that HybridMac's Setup can get.".to_owned(),
         Target::FirstPerson => if crate::first_person::on() { "On." } else { "Off." }.to_owned(),
         Target::FrameCounter => String::new(),
+        Target::Effect(effect) => match (winmac_gpu::screen_effects::known(effect), winmac_gpu::screen_effects::there(effect)) {
+            (false, _) => "Not here: this version of the game has other programs for it.",
+            (true, true) => "On.",
+            (true, false) => "Off.",
+        }
+        .to_owned(),
+        Target::Vignette => {
+            use winmac_gpu::vignette::{ended, known, none_here, percent};
+            vignette_status(known(), ended(), none_here(), percent())
+        }
         Target::AntiLag => match live::state(Live::AntiLag) {
             Some((0, _)) => "Off.".to_owned(),
             Some((_, _)) => "On, while the world is drawn.".to_owned(),

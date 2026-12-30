@@ -37,7 +37,7 @@ typedef int NTSTATUS;
 static id<MTLTexture> panel_tex[PANELS], rt_view_tex;
 static u64 panel_place[PANELS], panel_inset[PANELS];
 static int panels_shown, mfx_fg_env, mfx_fg_ok, fps_overlay_on, present_filter_mode;
-static void fg_turn(int kind) { (void)kind; }
+static void fg_choose(int kind) { (void)kind; }
 static int al_turn(int menu) { (void)menu; return 0; }
 static int fps_overlay_env(void) { return 0; }
 static int present_filter_env(void) { return 0; }
@@ -48,11 +48,13 @@ OBJC
             /^struct panel_args {/p
             /^struct hinweis_werte {/p
             /^static NSString \*const HI_PROGRAMM =$/,/^    @"}\\n";$/p
+            /^static _Atomic uint32_t picture_has;$/,/^}$/p
             /^static BOOL picture_fit_enabled(void)$/,/^}$/p
             /^static MTLViewport picture_viewport(/,/^}$/p
             /^static void set_picture_viewport(/,/^}$/p' "$bridge"
     cat <<'OBJC'
 #include "hdr.h"
+#include "photo-file.h"
 #include "input-guide.h"
 #include "hybrid-overlay.h"
 int wm_guide_dualsense(void) { return 0; }
@@ -277,7 +279,7 @@ int main(void) { @autoreleasepool {
     device = MTLCreateSystemDefaultDevice();
     queue = [device newCommandQueue];
     CHECK(queue && make_present_pipeline() && overlay_pipeline && panel_pipeline, "no Metal or SDR pipelines");
-    NSData *data = [[@[@"HM2", @"Page", @"0", @"0", @"0", @"1", @"A made-up menu", @"", @"0", @"",
+    NSData *data = [[@[@"HM3", @"Page", @"0", @"0", @"0", @"1", @"A made-up menu", @"", @"0", @"", @"0",
                         @"frame_counter", @"Counter", @"On", @"on"] componentsJoinedByString:@"\x1f"]
                     dataUsingEncoding:NSUTF8StringEncoding];
     struct panel_args a = { .op = 4, .width = 640, .height = 360, .pixels = (uintptr_t)data.bytes,

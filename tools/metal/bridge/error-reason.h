@@ -33,6 +33,8 @@ static long er_code(NSError *e)
     }
     return 0;
 }
+// Who looks what lay at the address when an order of this submission ended with a page fault (fault-address.h). Tests that take in the guard without that file go without.
+static void (*er_page_fault)(unsigned long long submission);
 // ", inner 3, hang", to go behind the code. Nothing if the error did not say.
 enum { ER_TEXT = 96 };
 static const char *er_text(long code, char text[ER_TEXT])

@@ -2,8 +2,10 @@
 # SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
 """Session log: Nichts Persoenliches verlaesst den Mac (mit Koederwerten), die Datei bleibt klein, die Zahlen stimmen, und der
 Auswerter liest sie.   /usr/bin/python3 -I -B test_protokoll.py"""
+import contextlib
 import csv
 import datetime as dt
+import fcntl
 import io
 import json
 import os
@@ -24,7 +26,7 @@ from unittest import mock
 HIER = Path(__file__).resolve().parent
 sys.path[:0] = [str(HIER), str(HIER.parent)]
 from bausteine import GERAET, STARTER, mac_bauen, spiel_bauen          # noqa: E402
-from kern import bericht, haengt, langsam, lauf, menue, mitrechner, monitor, nachher, nebenbei, optionen as o, privat, protokoll, rohlog, schirme, tonausgabe, umgebung, verloren, zeittafel      # noqa: E402
+from kern import bericht, haengt, langsam, lauf, menue, mitrechner, mitte, monitor, nachher, nebenbei, optionen as o, privat, protokoll, rohlog, ruckler, schirme, speicher, tonausgabe, umgebung, verloren, zeittafel      # noqa: E402
 from kern.orte import Orte                                     # noqa: E402
 
 AUSWERTER = HIER.parents[1]/'logs/analyze.py'
@@ -177,18 +179,18 @@ class MitLauf(unittest.TestCase):
     AUF = 'winmac_ton strom=%d angelegt: 48000 Hz, 2 Kanaele, 32 Bit, Ereignis 1, Takt 480 Bilder, Ring 6496 Bilder (dem Kunden gemeldet 1440)'
     HALT = 'winmac_ton strom=%d holt keinen Ton mehr, neu gestartet: %d (Geraet 81)'
 
-    def lauf(self, bilder=6000, mhz=(1600, 1600), code=0, stufe='high', name='20261224-100000-000001_Hybrid_1', muell=0, menge=6, zwischen=10**9, jedes=50, leer=.1, gehoben=0, menue=range(0), **mehr):
-        """Ein Laufordner, wie ihn eine Fahrt hinterlaesst: 20 Bilder je Sekunde, jedes 100. dauert 80 ms, die Karte rechnet 90 %, in `menge` Auftraegen je
+    def lauf(self, bilder=6000, mhz=(1600, 1600), code=0, stufe='high', name='20261224-100000-000001_Hybrid_1', muell=0, menge=6, zwischen=10**9, jedes=50, leer=.1, gehoben=0, menue=range(0), lang=80, laden=0, **mehr):
+        """Ein Laufordner, wie ihn eine Fahrt hinterlaesst: 20 Bilder je Sekunde, jedes 100. dauert `lang` ms, die Karte rechnet 90 %, in `menge` Auftraegen je
         Bild. Ab dem Bild `zwischen` steht vor jedem echten Bild ein erzeugtes (Frame generation). `jedes`: ms je Bild, ausser 50 ohne Ausreisser, `leer`: so lange davon wartet die Karte,
         `gehoben`: nach diesem Bild sagt das Programm, dass die gewaehlte Grenze jetzt gilt, `menue`: Bilder eines Menues, mit 30 je Sekunde, zwei Auftraegen und fast ohne
-        Arbeit, `mehr`: andere Einstellungen."""
+        Arbeit, `laden`: so lange dauert jedes Bild, bis die Welt geladen ist, `mehr`: andere Einstellungen."""
         run = self.w/'Laeufe.noindex'/name
         run.mkdir(parents=True)
         t, start = 10**12, 10**12
         z = random.Random(1)
         with (run/'Spiel.log').open('w') as log:
             for i in range(1, bilder+1):
-                ms = 33.34 if i in menue else 80 if i % 100 == 0 and jedes == 50 else jedes
+                ms = 33.34 if i in menue else laden if laden and i <= protokoll.wache.GELADEN else lang if i % 100 == 0 and jedes == 50 else jedes
                 log.write((1 if i in menue else menge)*('GPUCLOCK 4 %d %d %d %d %d 1\n' % (i, t+10**6, t+int(ms*(.95 if i in menue else leer)*1e6), t+int(ms*1e6)-1000, t+int(ms*1e6))))
                 t += int(ms*1e6)
                 if i >= zwischen:
@@ -196,9 +198,9 @@ class MitLauf(unittest.TestCase):
                 log.write('GPUCLOCK p %d %d %d %d %d 1\n' % (i, t-2000, t-900, t, t+10))
                 if i == gehoben:
                     log.write('2026-12-24T10:00:00Z  INFO \x1b[2mwinmac_gpu::frame\x1b[0m\x1b[2m:\x1b[0m frame interval raised \x1b[3minterval\x1b[0m\x1b[2m=\x1b[0m8.333ms\n')
-                if ms == 80:
-                    log.write('2026-12-24T10:00:00Z  WARN \x1b[2mm\x1b[0m: metal hitch: lange frame=%d ms=80 guard_wait_ms=1 submit_ms=2 gpu_ms=70 upload_ms=1 '
-                              'new_pipelines=[0, 0]\n' % i)
+                if ms == lang:
+                    log.write('2026-12-24T10:00:00Z  WARN \x1b[2mm\x1b[0m: metal hitch: lange frame=%d ms=%d guard_wait_ms=1 submit_ms=2 gpu_ms=%d upload_ms=1 '
+                              'new_pipelines=[0, 0]\n' % (i, lang, lang*7//8))
             log.write('2026-12-24T10:00:01Z  WARN x: nicht da %s/geheim und %s\n' % (HAUS, self.orte.spiel))
             for _ in range(muell):
                 log.write('%030x\n' % z.getrandbits(120)*32)
@@ -251,6 +253,66 @@ class Paket(MitLauf):
             self.assertEqual(protokoll.bericht.bild_text(s), soll)
             self.assertTrue(protokoll.bericht.bildschirm(s).startswith(kurz+', FSR 4, '), protokoll.bericht.bildschirm(s))
 
+    def test_welchen_weg_metalfx_ging(self):
+        """Ob MetalFX im Bild rechnete oder daneben, sagt das Log mit den Worten der Option "Experimental faster MetalFX", so wie es wirklich lief und nicht, wie der Schalter stand. Gibt die
+        Bruecke den Weg mitten im Spiel auf, stehen beide da, und das Log bestaetigt den Schalter nicht. Mit FSR 4 rechnet MetalFX nicht, und ein Log von frueher nennt keinen Weg"""
+        bruecke = (HIER.parents[2]/'tools/macos/metal-bridge.sh').read_text(encoding='utf-8')
+        zeile = re.search(r'fprintf\(stderr, "(winmac_metal: MetalFX temporal scaler created [^"]*)\\n"', bruecke)[1].replace('%lu', '1280').replace('%d', '0')
+        innen, daneben = (zeile % ('_M4FXTemporalScalingEffectV4', w)+'\n' for w in re.search(r'MFX_DIRECT_KEY \? "(\w+)" : "(\w+)"', bruecke).groups())
+        self.assertIn('works %s and not beside it' % nachher.WEGE[b'inside'], o.NACH_ID['metalfx_direct'].text)
+        fsr4 = 'winmac_metal: first FSR 4 frame encoded 1280x720 -> 1920x1080\n'
+        zahlen = bericht.zaehlen([(i, int(i*4e7), 40., 39., 1., 0, 5, 0) for i in range(7200)])
+        for n, (log, skalierer, weg) in enumerate(((innen, 'MetalFX', 'inside each frame'), (innen*3, 'MetalFX', 'inside each frame'), (daneben, 'MetalFX', 'beside each frame'),
+                                                   (innen+'x\n'+daneben, 'MetalFX', 'inside each frame, then beside each frame'), (daneben+fsr4, 'FSR 4', ''), (innen.replace(' way=inside', ''), 'MetalFX', ''), ('x\n', 'game', ''))):
+            run = self.lauf(name='20261224-13000%d-000001_Hybrid_1' % n, bilder=9000)
+            (run/'weg.log').write_text('davor\n'+log)
+            ja, mehr = nachher.belege(run/'weg.log', o.STANDARD)
+            self.assertEqual((mehr['skalierer'], mehr['skalierer_weg'], 'metalfx_direct' in ja), (skalierer, weg, False), log)
+            an = nachher.belege(run/'weg.log', dict(o.STANDARD, fsr4='off', metalfx_direct='on'))[0]
+            self.assertEqual(an.get('metalfx_direct'), weg == 'inside each frame' if skalierer == 'MetalFX' else None, log)
+            ende = json.loads((run/'Ende.json').read_text())
+            (run/'Ende.json').write_text(json.dumps(dict(ende, protokoll=dict(mehr, schutz=True, innen=[1280, 720]))))
+            s = protokoll.lesen(Path(protokoll.packen(run, self.orte)['path']))[0]
+            self.assertEqual((s['upscaler'], s['upscaler_way']), (skalierer, weg))
+            soll = ' upscaler %s%s' % (skalierer, ', '*bool(weg)+weg)
+            self.assertTrue(protokoll.bericht.bild_text(s).endswith(soll))
+            self.assertIn(soll+'\n', protokoll.als_text(s))
+            self.assertEqual(re.findall('(?m)^MetalFX worked (.*)$', bericht.text(s, zahlen, 'world')), [weg]*bool(weg))
+            self.assertEqual(protokoll.bericht.bild_text({n: x for n, x in s.items() if n != 'upscaler_way'}), protokoll.bericht.bild_text(dict(s, upscaler_way='')))      # ein Log von frueher
+
+    def test_welcher_hochrechner_zuletzt_lief(self):
+        """Wer unter F10 "bilinear" oder "spatial" waehlt, hat weder FSR 4 noch MetalFX "temporal" mehr. Das Log nannte trotzdem den vom Anfang. Es zaehlt die letzte Wahl, auch eine, die das
+        Spiel von frueher gemerkt hat, ausser die Bruecke sagt danach, dass wieder einer der beiden rechnet: Dann fehlt nur die Zeile dazu"""
+        quelle = lambda pfad: (HIER.parents[2]/pfad).read_text(encoding='utf-8')
+        menu, gemerkt = quelle('crates/winmac-hle/src/settings/menu.rs'), quelle('crates/winmac-hle/src/settings.rs')
+        self.assertIn('"settings       menu: {} {} -> {}, at once; {saved}"', menu)
+        self.assertRegex(gemerkt, r'"settings       \{\}: \{\}",\s+path\.display\(\),\s+if set\.is_empty\(\)')
+        self.assertIn('format!("{} of {} options set: {}", set.len(), opts.len(), set.join(", "))', gemerkt)
+        self.assertEqual(re.findall(r'c\("(\w+)", ', re.search(r'key: "upscaler",.*?choices: &\[(.*?)\]', quelle('crates/winmac-hle/src/settings/options.rs'), re.S)[1]),
+                         ['temporal', *(x.decode() for x in nachher.ANDERE)])
+        self.assertIn(nachher.ZEITLICH.decode().removeprefix('winmac_metal: '), quelle('tools/metal/bridge/cloud-motion.h'))
+        wahl = lambda alt, neu: "settings       menu: upscaler %s -> %s, at once; written to C:\\x\\y.ini\n" % (alt, neu)
+        immer, von_vorn = "default (launcher's)", 'settings       C:\\x\\y.ini: %s\n'
+        mfx, fsr4 = 'winmac_metal: MetalFX temporal scaler created 1280x720 -> 1920x1080 (cfmt=115 way=beside)\n', 'winmac_metal: first FSR 4 frame encoded 1280x720 -> 1920x1080\n'
+        wolken = nachher.ZEITLICH.decode()+'3133 of the last 3133 pictures\n'
+        weg = 'beside each frame'
+        for n, (log, soll) in enumerate((
+                (von_vorn % 'every option at default (the launcher\'s)'+mfx+wolken, ('MetalFX', weg)),
+                (mfx+wolken+wahl(immer, 'bilinear'), ('bilinear', '')),
+                (mfx+wahl(immer, 'spatial'), ('MetalFX spatial', '')),
+                (mfx+wahl(immer, 'bilinear')+wahl('bilinear', immer), ('MetalFX', weg)),
+                (mfx+wahl(immer, 'temporal')+wahl('temporal', immer)+wahl(immer, 'bilinear')+wahl('bilinear', 'temporal'), ('MetalFX', weg)),
+                (mfx+fsr4+wahl(immer, 'bilinear'), ('bilinear', '')),
+                (mfx+fsr4+wahl(immer, 'bilinear')+wahl('bilinear', 'temporal'), ('FSR 4', '')),
+                (von_vorn % '1 of 45 options set: upscaler=bilinear', ('bilinear', '')),
+                (von_vorn % '3 of 45 options set: frame_generation=redstone, upscaler=bilinear, present_filter=linear', ('bilinear', '')),
+                (von_vorn % '1 of 45 options set: upscaler=spatial'+wahl('spatial', immer)+mfx, ('MetalFX', weg)),
+                (mfx+wahl(immer, 'bilinear')+'[cut by HybridMac] 252.5 MB were left out here to save disk space.\n'+wolken, ('MetalFX', weg)))):
+            p = self.w/('hochrechner%d.log' % n)
+            p.write_text('davor\n'+log)
+            mehr = nachher.belege(p, o.STANDARD)[1]
+            self.assertEqual((mehr['skalierer'], mehr['skalierer_weg']), soll, log)
+
     def test_zahlen_stufen_und_auswerter(self):
         a = protokoll.packen(self.lauf(), self.orte, 'Es ruckelt am Strand')
         with zipfile.ZipFile(a['path']) as z:
@@ -261,7 +323,7 @@ class Paket(MitLauf):
         self.assertEqual(namen, {'summary.txt', 'summary.json', 'seconds.csv', 'frames.csv', 'threads.csv', 'buffers.csv', 'game.log'})
         self.assertAlmostEqual(s['performance']['average_fps'], 1000/50.3, 1)
         self.assertAlmostEqual(s['performance']['slowest_1pct_fps'], 12.5, 1)
-        self.assertEqual((s['performance']['limited_by'], s['stutters']['by_cause']), ('graphics chip', {'graphics chip': 45}))
+        self.assertEqual((s['performance']['limited_by'], s['stutters']['long']), ('graphics chip', dict(over_ms=50, count=45, by_cause={'graphics chip': 45})))
         self.assertEqual({b['cause'] for b in bilder if float(b['interval_ms']) > 70}, {'graphics chip'})
         for verraeter in (b'kkoeder', b'ghp_', str(self.w/'spiel').encode()):
             self.assertNotIn(verraeter, alles)
@@ -299,6 +361,19 @@ class Paket(MitLauf):
             ohne = json.loads(self.auswerten('--json', a['path']))[0]
             self.assertEqual([(x['memory_GB'], x['swap_GB'], x['graphics_GB']) for x in (mit, ohne)], [(16.0, 0.0, 11.5), (None, None, 11.5)])
             self.auswerten(a['path'])
+        # Das Original nennt weder seine Bilder noch die langen darunter und nichts ueber den Ton. Im Vergleich sah es aus, als ruckelte es dort nie
+        run = self.lauf(version='original', name='20261224-110000-000001_Hybrid_1')
+        log = run/'Spiel.log'
+        log.write_text(''.join(z for z in log.read_text().splitlines(True) if 'GPUCLOCK' not in z and 'metal hitch' not in z)
+                       + ''.join('2026-12-24T10:%02d:00Z  INFO x: metal frame summary frame=%d fps=22.5\n' % (i, 2000+i*100) for i in range(12)))
+        b = protokoll.packen(run, self.orte)
+        self.assertIn('\nSpeed after loading: 22.5 FPS on average (from its own 5-second lines)\n', b['summary'])
+        self.assertNotRegex(b['summary'], 'Stutters|Frames of 50 ms|Audio')
+        for _ in range(2):
+            x = json.loads(self.auswerten('--json', b['path']))[0]
+            self.assertEqual([x[n] for n in ('fps', 'stutters_per_minute', 'frames_over_50_per_minute', 'sound_gaps_per_minute', 'missing_sound_s')], [22.5]+[None]*4)
+            self.zip_aendern(b['path'], lambda s, teile: s.update(stutters=dict(over_ms=50, count=0, by_cause={}, worst=[]), audio=dict(missing=0, longest_gap_ms=0.)))     # so schrieb es 2026-12-28-6
+        self.auswerten(a['path'], b['path'])
 
     def test_warten_auf_eine_pipeline(self):
         """Stand ein Faden des Spiels fuer eine Pipeline still, heisst der Ruckler auch so, aber nur der des Bildes, das danach als naechstes kam: Die Nummern in beiden
@@ -336,11 +411,130 @@ class Paket(MitLauf):
             '2100': ('new pipeline', '80.8', '1'), '2200': ('graphics chip', '45.0', '0'), '2300': ('loading', '45.0', '0'), '2400': (w, '', ''), '2401': ('', '44.0', '0'),
             '2500': ('', '81.0', '0'), '2501': (w, '', ''), '2600': (p, '44.0', '0'), '2700': (p, '', ''), '2701': ('', '44.0', '0'),
             '2800': ('', '44.0', '0'), '2801': (p, '', '')})
-        self.assertEqual((s['stutters']['count'], s['stutters']['by_cause']), (12, {p: 5, w: 4, 'new pipeline': 1, 'graphics chip': 1, 'loading': 1}))
+        self.assertEqual(s['stutters']['long'], dict(over_ms=50, count=12, by_cause={p: 5, w: 4, 'new pipeline': 1, 'graphics chip': 1, 'loading': 1}))
+        self.assertEqual({x['frame']: x['cause'] for x in s['stutters']['worst']}, {1600: w, 1800: p, 2000: p})        # doppelt so lang wie die anderen, die 40 ms dauern
         self.assertEqual(s['stutters']['pipeline_waits'], dict(from_ms=40, count=13, frames=12, longest_ms=81.0, open=2))
         self.assertIn('\n  Waits for a pipeline of 40 ms or more: 13 in 12 frames, the longest 81.0 ms. After 2 of them it was still not there\n', a['summary'])
-        self.assertIn('waiting for a pipeline 4', '\n'.join(bericht.eckdaten(s)))
+        self.assertIn('waiting for a pipeline 4', a['summary'])
+        self.assertIn('waiting for a pipeline 1', '\n'.join(bericht.eckdaten(s)))
         self.assertNotIn('Waits for a pipeline', ohne['summary'])                   # ohne den Schalter schreibt das Programm nichts davon, dann sagt auch das Log nichts
+
+    def test_was_ein_ruckler_ist(self):
+        """Doppelt so lang wie das gewoehnliche Bild der letzten Minute, und nie unter 50 ms. Bis 2026-12-29 war es jedes ab 50 ms, bei 20 Bildern je Sekunde also jedes zweite"""
+        def reihe(*teile):          # (ms, so viele Bilder), jedes 100. ein Viertel laenger
+            alle = [ms*(1.25 if i % 100 == 99 else 1) for ms, n in teile for i in range(n)]
+            return list(enumerate(alle, 1))
+        langsam = ruckler.Grenze(reihe((55, 5000)))
+        self.assertEqual({langsam(n) for n in (0, 1, 700, 5000, 9999)}, {110})
+        self.assertEqual(ruckler.zaehlen(reihe((55, 5000)), [(n, ms, 'x') for n, ms in reihe((55, 5000))])[0]['count'], 0)
+        self.assertEqual(ruckler.Grenze(reihe((9, 20000)))(15000), 50)                       # ein schneller Mac: nie unter 50 ms
+        self.assertEqual([ruckler.Grenze(reihe((900, n)))(n) for n in (299, 300)], [50, 1800])
+        self.assertEqual(ruckler.Grenze([])(5), 50)
+        # Wird ein Mac langsam, bleiben die Ruckler von davor Ruckler, und danach ist nicht jedes Bild einer: nur, bis es in der letzten Minute mehr langsame gibt als andere (44 s)
+        welt = reihe((33, 20000), (90, 5000))
+        g = ruckler.Grenze(welt)
+        self.assertEqual([g(n) for n in (1, 19999, 20001, 25000)], [66, 66, 66, 180])
+        self.assertEqual(sum(ms >= g(n) for n, ms in welt), 488)
+        self.assertEqual(g.angaben(), dict(over_ms=66, over_ms_from=66, over_ms_to=180))
+        # War das Fenster zwei Minuten lang verdeckt, ist das kein gewoehnliches Bild
+        welt[10000] = 10001, 120000.
+        self.assertEqual(ruckler.Grenze(welt)(10002), 66)
+        for st, soll in ((dict(over_ms=50), '50 ms'), (dict(over_ms=66.7, over_ms_from=66.6, over_ms_to=67.9), '67 ms'), (dict(over_ms=130.2, over_ms_from=93., over_ms_to=182.4), '93 to 182 ms')):
+            self.assertEqual(ruckler.grenze_text(st), soll)
+
+    def test_ruckler_im_log(self):
+        """Die Grenze, die galt, steht dabei. Wer nur langsam ist, hat keine Ruckler, und beim Vergleich mit einem Log von frueher zaehlt fuer beide dasselbe. Wie lange die Bilder
+        dauern, bis die Welt geladen ist, hebt die Grenze danach nicht"""
+        a, b = (protokoll.packen(self.lauf(lang=lang, laden=300*n, name='20261224-1%d0000-000001_Hybrid_1' % n), self.orte) for n, lang in enumerate((80, 150)))
+        self.assertIn('\nStutters over 100 ms: 0\n  A stutter takes at least twice as long as the usual frame of the minute before it, and never less than 50 ms.\n'
+                      '  Frames of 50 ms or more: 45 (graphics chip 45)\n', a['summary'])
+        self.assertIn('\nStutters over 100 ms: 45 (graphics chip 45)\n', b['summary'])
+        s = protokoll.lesen(Path(b['path']))[0]
+        self.assertIn('Stutters   45 over 100 ms, at least twice the usual frame (graphics chip 45)', bericht.eckdaten(s))
+        schnell = ruckler.zaehlen([(i, 16.7) for i in range(9000)], [(8000, 60, 'loading')])[0]
+        self.assertIn('Stutters   1 over 50 ms (loading 1)', bericht.eckdaten(dict(s, stutters=schnell)))        # mit 60 Bildern je Sekunde sind 50 ms das Dreifache
+        self.assertEqual(s['stutters']['worst'][0], dict(ms=150, frame=6000, gpu_ms=131, cause='graphics chip', new_pipelines=0, over_ms=100.))
+        neu = [json.loads(self.auswerten('--json', x['path']))[0] for x in (a, b)]
+        self.assertEqual([(x['stutter_over_ms'], x['stutters']) for x in neu], [(100., {}), (100., {'graphics chip': 45})])
+
+        def frueher(s, teile):
+            lang = s['stutters'].pop('long')
+            s['stutters'].update(lang, worst=[{k: v for k, v in x.items() if k != 'over_ms'} for x in s['stutters']['worst']])
+            del s['stutters']['over_ms_from'], s['stutters']['over_ms_to']
+        for x in (a, b):
+            self.zip_aendern(x['path'], frueher)
+            alt = protokoll.lesen(Path(x['path']))[0]
+            self.assertIn('\nStutters over 50 ms: 45 (graphics chip 45)\n', protokoll.als_text(alt))       # so zaehlte es damals, und so steht es weiter da
+            self.assertIn('Stutters   45 over 50 ms (graphics chip 45)', bericht.eckdaten(alt))
+        self.assertEqual([json.loads(self.auswerten('--json', x['path']))[0] for x in (a, b)], neu)
+        self.zip_aendern(a['path'], lambda s, teile: teile.pop('frames.csv'))        # ohne seine Bilder laesst es sich nicht nachzaehlen: Dann ist es unbekannt
+        x = json.loads(self.auswerten('--json', a['path']))[0]
+        self.assertEqual((x['stutters_per_minute'], x['stutters'], x['frames_over_50_per_minute']), (None, {}, neu[0]['frames_over_50_per_minute']))
+        schnell = protokoll.packen(self.lauf(jedes=33.34, name='20261224-130000-000001_Hybrid_1'), self.orte)
+        self.assertIn('counted from 100 ms on in A and from 67 ms on in B', self.auswerten(b['path'], schnell['path']))
+        self.assertNotIn('Stutters are counted', self.auswerten(b['path'], b['path']))
+
+    def test_ein_ruckler_hat_eine_ursache(self):
+        """Waren Karte und Prozessor beide langsam, oder kam noch ein neuer Shader dazu, zaehlt das Bild trotzdem nur einmal: Die Ursachen ergeben zusammen die Zahl der Ruckler"""
+        run = self.lauf(bilder=3000, jedes=40)
+        faelle = ((130, 10, 0, 'graphics chip'), (106, 30, 0, 'graphics chip'), (104, 30, 0, 'processor or loading'), (75, 44, 0, 'processor or loading'), (120, 60, 0, 'loading'), (120, 60, 2, 'new pipeline'))
+        with (run/'Spiel.log').open('a') as log:        # 150 ms, davon so viele die Karte und so viele das Laden
+            for i, (gpu, hoch, neu, _) in enumerate(faelle):
+                log.write('2026-12-24T10:00:%02d.000000Z  INFO metal hitch: x frame=%d ms=150 guard_wait_ms=0 submit_ms=0 gpu_ms=%d upload_ms=%d new_pipelines=[0, 0, %d, 0] new_wraps=0\n' % (i, 1600+i, gpu, hoch, neu))
+        with zipfile.ZipFile(protokoll.packen(run, self.orte)['path']) as z:
+            st = json.loads(z.read('summary.json'))['stutters']
+        self.assertEqual({x['frame']-1600: x['cause'] for x in st['worst']}, {i: x[3] for i, x in enumerate(faelle)})
+        for x in (st, st['long']):
+            self.assertEqual((x['count'], sum(x['by_cause'].values())), (len(faelle),)*2)
+
+    def test_luecken_im_ton(self):
+        """Wie viele es waren und wie lang die laengste war. In 5 s passen 937,5 Bloecke: Ein oder zwei, die in einer Zeile fehlen, sind nur gerundet. Zusammengezaehlt waren das nach
+        80 Minuten 2 s, wo nichts fehlte"""
+        quelle = (HIER.parents[2]/'crates/winmac-hle/src/modules/audio_watch.rs').read_text(encoding='utf-8')
+        muster = re.search(r'"(\{seconds:\.2\} s; mixer .*?)"', quelle)[1]
+        self.assertIn('static MIXER_GAPS: Span = Span::new([12 * MS, 16 * MS, 24 * MS]);', quelle)
+        self.assertEqual((tonausgabe.LUECKE_MS, round(tonausgabe.BLOCK_MS*1e6)), (16, int(re.search(r'BLOCK_NS: u64 = ([\d_]+)', quelle)[1].replace('_', ''))))
+
+        def zeile(fehlen, laengste, spaet):
+            werte = iter(('%.1f' % (187.5-fehlen/5), str(fehlen), '%.1f' % laengste, spaet))
+            return '2026-12-24T10:00:00Z  INFO winmac_hle::modules::audio_watch: audio watch: '+re.sub(r'\{[^}]*\}', lambda _: next(werte), muster.replace('{seconds:.2}', '5.00'))+'; pace 1\n'
+        for n, (was, soll, gemerkt) in enumerate((
+                ([(1, 10.4, '0/0/0'), (0, 11.2, '0/0/0')]*200+[(2, 12.6, '1/0/0')], 'no gap over 16 ms, the longest 12.6 ms', (0, 12.6, 0)),
+                ([(1, 10.4, '0/0/0'), (2, 25., '1/1/1')], '1 gap over 16 ms, the longest 25.0 ms', (1, 25., 0)),
+                ([(1, 10.4, '0/0/0'), (5, 96.4, '1/1/1'), (27, 17.5, '4/2/0'), (22, 11.4, '0/0/0')], '3 gaps over 16 ms, the longest 96.4 ms. The game fell behind with its sound, 0.3 s of it is missing', (3, 96.4, 288)),
+                ([], '', None))):
+            run = self.lauf(bilder=2000, name='20261224-1%d0000-000001_Hybrid_1' % n)
+            with (run/'Spiel.log').open('a') as log:
+                log.write(''.join(zeile(*x) for x in was))
+            a = protokoll.packen(run, self.orte)
+            s = protokoll.lesen(Path(a['path']))[0]
+            self.assertEqual(([z for z in a['summary'].split('\n') if z.startswith('Audio')], s['audio']),
+                             (['Audio: '+soll]*bool(soll), dict(gaps=gemerkt[0], gaps_over_ms=16, longest_gap_ms=gemerkt[1], missing_ms=gemerkt[2], missing=round(gemerkt[2]/tonausgabe.BLOCK_MS)) if gemerkt else {}))
+            if not gemerkt:
+                break
+            # Wer nach dem Update zurueckgeht, will vielleicht gerade dieses Log melden. Dabei schreibt der Starter die Zusammenfassung neu, und so las sie jede Fassung bis 2026-12-29
+            x, st = s['audio'], s['stutters']
+            self.assertEqual(('Audio: %d missing blocks, longest gap %.1f ms' % (x['missing'], x['longest_gap_ms']), 'Stutters over %d ms: %d%s' % (
+                st['over_ms'], st['count'], ' ('+', '.join('%s %d' % y for y in st['by_cause'].items())+')' if st['count'] else '')),
+                             ('Audio: %d missing blocks, longest gap %.1f ms' % (54*(n == 2), gemerkt[1]), 'Stutters over 100 ms: 0'))
+        self.auswerten(a['path'])
+        x = json.loads(self.auswerten('--json', a['path']))[0]
+        self.assertEqual((x['sound_gaps_per_minute'], x['longest_sound_gap_ms'], x['missing_sound_s']), (None,)*3)
+        self.zip_aendern(a['path'], lambda s, teile: s.update(audio=dict(missing=401, longest_gap_ms=25.)))          # ein Log von frueher: Seine Summe war nur gerundet
+        self.assertIn('\nAudio: the longest gap 25.0 ms\n', protokoll.als_text(protokoll.lesen(Path(a['path']))[0]))
+        x = json.loads(self.auswerten('--json', a['path']))[0]
+        self.assertEqual((x['sound_gaps_per_minute'], x['longest_sound_gap_ms'], x['missing_sound_s'], x['notable']), (None, 25., None, []))
+
+    def test_der_auswerter_laesst_nichts_liegen(self):
+        """Homebrews Python legt neben jede importierte Datei eine uebersetzte, Apples nicht: So ist es hier auch mit Apples. Setup hielte den Quelltext danach fuer geaendert und baute alles neu
+        (einrichten.py, baum_kennung). Und mehr als diese zwei Dateien braucht er nicht"""
+        z = self.w/'kopie/tools'
+        for n in ('logs/analyze.py', 'starter/kern/ruckler.py', 'starter/kern/tonausgabe.py'):
+            (z/n).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(HIER.parents[1]/n, z/n)
+        r = sp.run([sys.executable, '-I', '-c', 'import runpy, sys; sys.pycache_prefix, sys.dont_write_bytecode = None, False; del sys.argv[0]; runpy.run_path(sys.argv[0], run_name="__main__")', str(z/'logs/analyze.py'), '--help'],
+                   capture_output=True, text=True)
+        self.assertEqual((r.returncode, [p.name for p in z.rglob('*.pyc')]), (0, []), r.stderr)
 
     def test_neuer_shader_nur_in_seinem_bild(self):
         """Ein Shader, der Sekunden vor einem Ruckler fertig war, hat ihn nicht gemacht. Bis zum 28.12.2026 zaehlte alles seit dem Ruckler davor"""
@@ -411,6 +605,117 @@ class Paket(MitLauf):
         ja, mehr = nachher.belege(p, dict(o.STANDARD, frame_generation='redstone'))
         self.assertEqual((ja['frame_generation'], mehr['keine_zwischenbilder']), (True, ''))
 
+    def test_redstone_auf_der_neural_engine(self):
+        """Ob AMDs Netze wirklich dort rechneten, sagt das Log der Bruecke, und wenn nicht oder nicht bis zum Ende, sagt der Starter danach, warum. Eine Pause von einer Minute zaehlt nicht"""
+        p, amd = self.w/'x.log', dict(o.STANDARD, frame_generation='redstone', redstone_neural='on')
+        ordner = Path(protokoll.__file__).parents[3]/'tools/metal/bridge'
+        quelle = {n: (ordner/n).read_text(encoding='utf-8') for n in ('fg-neural.h', 'redstone-glue.h', 'redstone-turn.h')}
+        self.assertIn('"winmac_metal: first Redstone picture made: %ux%u format %u from %ux%u, near=%.3f far=%.1f fov=%.1f (%s, both networks on the Neural Engine), the camera', quelle['fg-neural.h'])
+        self.assertIn('"winmac_metal: AMD Redstone\'s networks for %s stay on the graphics chip: %s\\n"', quelle['redstone-glue.h'])
+        for text in ('"AMD Redstone computes on the graphics chip again, for good: the Neural Engine does not come back"', '"AMD Redstone computes on the graphics chip again, for good: the Neural Engine says: %s"',
+                     '"AMD Redstone computes on the graphics chip again, for %.0f s: with the Neural Engine it was late'):
+            self.assertIn(text, quelle['redstone-turn.h'])
+        erstes = 'GPUCLOCK g 2 1 1 1 1 1\nwinmac_metal: first Redstone picture made: 1920x1080 format 70 from 1280x720, near=0.100 far=9.0 fov=60.0 (the way for M3 and M4%s), the camera fits 90 %%\n'
+        dort, zurueck = erstes % ', both networks on the Neural Engine', 'winmac_metal: AMD Redstone computes on the graphics chip again, %s: %s\n'
+        dort = "winmac_metal: AMD Redstone's networks for 1920x1080 are on the Neural Engine, opened in 1000 ms\n"+dort
+        self.assertIn('"winmac_metal: AMD Redstone\'s networks for %s are on the Neural Engine', quelle['redstone-glue.h'])
+        for log, soll, warum in ((dort, True, ''), (dort.replace(', both networks on the Neural Engine)', ')'), False, ''), (dort+zurueck % ('for 60 s', 'with the Neural Engine it was late 3 times in a row'), True, ''),
+                                 ("winmac_metal: AMD Redstone's networks for 1920x1080 stay on the graphics chip: Setup has not tested the models yet\n"+erstes % '', False, 'Setup has not tested the models yet'),
+                                 (dort+zurueck % ('for good', 'the Neural Engine does not come back'), False, 'the Neural Engine does not come back')):
+            p.write_text('davor\n'+log)
+            ja, mehr = nachher.belege(p, amd)
+            self.assertEqual((ja['frame_generation'], ja['redstone_neural'], mehr['kein_neural']), (True, soll, warum), log)
+            gesagt = []
+            with mock.patch.object(lauf.wache, 'sagen', lambda text, art=None: gesagt.append(text)):
+                lauf.abschluss(self.w, amd, dict(wache=dict(bilder=1), belege=ja, protokoll=mehr))
+            self.assertEqual([x for x in gesagt if 'Neural Engine. The log says' in x], ['The graphics chip computed AMD Redstone, not the Neural Engine. The log says: '+warum]*bool(warum))
+        for anders in (dict(amd, redstone_neural='off'), dict(amd, frame_generation='on'), {n: w for n, w in amd.items() if n != 'redstone_neural'}):       # das letzte ist ein Log von frueher
+            ja, mehr = nachher.belege(p, anders)
+            self.assertFalse('redstone_neural' in ja or 'kein_neural' in mehr)
+        # Von sich aus an, und Setups Probe sagte vor dem Start nein: Dann bekam die Bruecke den Schalter nicht, und nach jeder Sitzung noch einmal davon zu reden, nuetzt niemandem
+        p.write_text('davor\n'+erstes % '')
+        ja, mehr = nachher.belege(p, amd)
+        self.assertEqual((ja['frame_generation'], 'redstone_neural' in ja, 'kein_neural' in mehr), (True, False, False))
+
+    def test_metalfx_statt_redstone(self):
+        """Kann AMDs Verfahren die Groesse nicht, macht MetalFX die Zwischenbilder. Dann sagt der Starter nicht, es gebe keine, sondern wer sie macht und warum"""
+        p, amd = self.w/'x.log', dict(o.STANDARD, frame_generation='redstone')
+        kopf = re.search(r'fg_turn\(1, "( in place of AMD Redstone: )", why\)', (Path(protokoll.__file__).parents[3]/'tools/metal/bridge/fg-instead.h').read_text(encoding='utf-8'))
+        grund = "AMD Redstone's files on this Mac make no pictures of 2880x1800 out of 1440x900, only of 1920x1080"
+        p.write_text('winmac_metal: frame generation by MetalFX%s%s\nGPUCLOCK p 1 1 1 1 1 1\n' % (kopf[1], grund))
+        self.assertEqual(nachher.belege(p, amd)[1]['statt_redstone'], '')                # es kam auch von dort keines
+        with p.open('a') as h:
+            h.write('GPUCLOCK g 2 1 1 1 1 1\n')
+        ja, mehr = nachher.belege(p, amd)
+        self.assertEqual((ja['frame_generation'], mehr['keine_zwischenbilder'], mehr['statt_redstone']), (False, '', grund))
+        self.assertEqual(nachher.belege(p, dict(amd, frame_generation='on'))[1]['statt_redstone'], '')
+        gesagt = []
+        with mock.patch.object(lauf.wache, 'sagen', lambda text, art=None: gesagt.append(text)):
+            lauf.abschluss(self.w, amd, dict(wache=dict(bilder=1), belege=ja, protokoll=mehr))
+        self.assertIn('AMD Redstone could not make the pictures in between, so MetalFX made them. The log says: '+grund, gesagt)
+
+    def test_das_bildformat_ging_nicht(self):
+        """Nahm das Spiel das gewaehlte Format nicht, laeuft es in 16:9 weiter, in den Groessen derselben Stufe. Nach der Sitzung sagt der Starter das in einem Satz, mit dem Grund. Die Groessen
+        gelten dann als bestaetigt, und im Log stehen die, die es wirklich waren"""
+        quelle = ''.join((Path(protokoll.__file__).parents[3]/n).read_text(encoding='utf-8') for n in ('crates/winmac-loader/src/shape.rs', 'crates/winmac-loader/src/resolution.rs', 'apps/winmac/src/hooks.rs', 'apps/winmac/src/run.rs'))
+        self.assertIn('println!("{}: {why} ({})", left_out(output, render), shape::SWITCH);', quelle)
+        self.assertIn('format!("picture shape  left out, the picture is 16:9{}{}", size(", ", output), size(" from ", render))', quelle)
+        self.assertRegex(quelle, r'"\{\} on: \{w\}x\{h\} from [^;]*picture\.shape\.said,')
+        fassung, notizen, setup, sonst = ('HybridMac does not know this version of the game well enough to change the shape of its picture.', 'It needs the title notes, and they are not there. Run Setup and allow the download.',
+                                          'The parts of HybridMac are not from the same version. Run Setup once.', 'HybridMac could not change it.')
+        p = self.w/'x.log'
+        for wahl, statt, innen, grund, quelltext, warum in (
+                (dict(aspect='16x10'), '1920x1080', '1280x720', 'this version of the title is not known', None, fassung),
+                (dict(aspect='16x10', output='4k', inner='960x544'), '2560x1440', '960x544', "the title's code is not the one that is known", None, fassung),
+                (dict(aspect='21x9', output='4k', inner='1920x1080'), '3840x2160', '1920x1080', "the title's data has 2 lists of its display modes, not one", "the title's data has {} lists of its display modes, not one", fassung),
+                (dict(aspect='21x9', output='1440p', inner='2560x1440'), '2560x1440', '1920x1080', "the title's settings do not hold the plane of its interface where they should", None, fassung),
+                (dict(aspect='21x9'), '1920x1080', '1280x720', 'no [series_x_temporal] in a title profile', None, notizen),
+                (dict(aspect='16x10'), '1920x1080', '1280x720', 'its output is one of 1920x1200, not 1920x1201', 'its output is one of {sizes}, not {}', setup),
+                (dict(aspect='16x10'), '1920x1080', '1280x720', 'the pool check is too near', None, sonst)):
+            self.assertIn(quelltext or grund, quelle)
+            wahl = dict(o.STANDARD, hdr='off', **wahl)
+            for schalter in ('WINMAC_PICTURE_ASPECT', 'WINMAC_TRIAL_SHAPE'):
+                p.write_text("picture shape  left out, the picture is 16:9, %s from %s: %s (%s)\nresolution     on: the title's output is %s (WINMAC_OUTPUT, built in)\nfirst FSR 4 frame encoded at %s -> %s\n" % (
+                    statt, innen, grund, schalter, statt, innen, statt))
+                ja, mehr = nachher.belege(p, wahl)
+                self.assertEqual((ja['aspect'], ja['output'], ja['inner'], mehr['zu_klein'], mehr['format_weg'], '%dx%d' % mehr['skaliert']), (False, True, True, False, grund, statt), wahl)
+                self.assertEqual(mehr['ausgabe'], o.AUSGABE[wahl['output']])
+            gesagt = []
+            with mock.patch.object(lauf.wache, 'sagen', lambda text, art=None: gesagt.append(text)):
+                lauf.abschluss(self.w, wahl, dict(wache=dict(bilder=1), belege=dict(aspect=False, output=True), protokoll=mehr))
+            self.assertEqual([x for x in gesagt if 'hang protection' not in x], ["The game's log confirms the settings (Output).",
+                             'The picture stayed 16:9 instead of %s. %s The log says: %s' % (o.FORMATE[wahl['aspect']].name, warum, grund)])
+        # Ging es, ist es bestaetigt. Und bei 16:9 fragt niemand danach
+        p.write_text("resolution     on: the title's output is 1920x1200 (WINMAC_OUTPUT, built in)\npicture shape 16x10 on: 1920x1200 from 1280x800, 2 of the title's 9 display modes are that size now\nfirst FSR 4 frame encoded at 1280x800 -> 1920x1200\n")
+        ja, mehr = nachher.belege(p, dict(o.STANDARD, aspect='16x10'))
+        self.assertEqual((ja['aspect'], ja['output'], ja['inner'], 'format_weg' in mehr), (True, True, True, False))
+        # Die Bruecke sagt, wie sie es zeigt. Bis zur Welt und bei jedem Laden sind es Balken: Das zaehlt nicht, auch wenn es die letzte Zeile ist
+        bruecke, davor = (HIER.parents[2]/'tools/macos/metal-bridge.sh').read_text(encoding='utf-8'), p.read_text()
+        zeile = re.search(r'"(winmac_metal: picture shape: picture [^"]*)%s\\n"', bruecke)[1].replace('%lu', '1920')
+        welt, falsch, *laden = (zeile % x for x in ((8, 5), (16, 9), (16, 9), (16, 9)))
+        laden = [x+w for x, w in zip(laden, re.search(r'world \? "" : come \? "([^"]*)" : "([^"]*)"\)', bruecke).groups())]
+        for zeilen, soll in ((laden[1:], True), ((laden[1], welt), True), ((laden[1], welt, laden[0]), True), ((laden[1], falsch), False), ((laden[1], welt, falsch, laden[0]), False), ((falsch, welt), True)):
+            p.write_text(davor+'\n'.join(zeilen)+'\n')
+            self.assertEqual(nachher.belege(p, wahl)[0]['aspect'], soll, zeilen)
+        self.assertEqual([nachher.belege(p, dict(o.STANDARD, aspect=k))[0].get('aspect') for k in ('21x9', '16x9')], [False, None])
+
+    def test_das_bildformat_im_log(self):
+        """Im Log und im Bericht steht das Format, in dem jemand spielte. Nahm das Spiel es nicht, stehen dort die Groessen von 16:9 und der Grund"""
+        for n, (weg, soll, kurz) in enumerate((({}, '16:10, 1280 x 800, shown at 1920 x 1200, upscaler FSR 4', '16:10, 1280x800 -> 1920x1200, FSR 4, '),
+                                               (dict(format_weg='this version of the title is not known', ausgabe=[1920, 1080], skaliert=[1920, 1080]), '1280 x 720, shown at 1920 x 1080, upscaler FSR 4', '1280x720 -> 1920x1080, FSR 4, '))):
+            run = self.lauf(name='20261224-12000%d-000001_Hybrid_1' % n)
+            for datei, name, neu in (('Start.json', 'angaben', dict(innen=[1280, 800], ausgabe=[1920, 1200], skaliert=[1920, 1200])), ('Start.json', 'wahl', dict(o.STANDARD, aspect='16x10')),
+                                     ('Ende.json', 'protokoll', dict(schutz=True, innen=[1280, 720] if weg else [1280, 800], skalierer='FSR 4', **weg))):
+                inhalt = json.loads((run/datei).read_text())
+                (run/datei).write_text(json.dumps(dict(inhalt, **{name: neu})))
+            with zipfile.ZipFile(protokoll.packen(run, self.orte)['path']) as z:
+                s, text = json.loads(z.read('summary.json')), z.read('summary.txt').decode()
+            self.assertEqual((s['shape_left_out'], s['settings']['aspect'], s['output']), (weg.get('format_weg', ''), '16x10', [1920, 1080] if weg else [1920, 1200]))
+            self.assertIn(' '+soll+'\n', text)
+            self.assertEqual('  Stayed 16:9          this version of the title is not known\n' in text, bool(weg))
+            self.assertRegex(text, r'  Aspect ratio +16:10\n')
+            self.assertTrue(protokoll.bericht.bildschirm(s).startswith(kurz), protokoll.bericht.bildschirm(s))
+
     def test_was_es_nicht_mehr_gibt(self):
         """Ein Log von vor dem 27.12.2026 nennt einen Schalter der Zwischenbilder, den es nicht mehr gibt. Es geht weiter auf und nennt ihn, auch nach einer neuen Notiz"""
         a = protokoll.packen(self.lauf(frame_generation='on', frame_generation_cleanup='off'), self.orte)
@@ -447,21 +752,44 @@ class Paket(MitLauf):
         self.assertLess(len(text), 7000)
 
     def test_ein_haenger_bleibt_auch_aus_der_mitte(self):
-        """Dasselbe gilt fuer alles ueber verlorene Auftraege, fuer Bildschirm und Fenster, fuer Wechsel im Menue und fuer die Tonausgabe, bis zu einer Grenze: Haengt es hundertmal, soll
-        das Log nicht nur davon handeln"""
-        zeilen = ['[winmac-hang] order of submission 7 (main queue, kind 4) ended with error 1, inner 3, hang: it began\n', '[winmac-m4-slow-cb] serial=7 status=ERR(1)\n', '  [slow-cb-pass 1] compute, 12 calls\n',
-                  '[winmac-screen] 2026-12-28T10:00:00Z window on no screen, 0x0 points\n', 'settings       menu: upscaler default -> temporal, at once; written to C:\\x.ini\n',
-                  '[winmac-slow] over after 65 s and 271 pictures: picture 1861 took the GPU 30 ms\n', self.AUF % 2+'\n', self.ton('10:00:00.000', 1, 5, 500, ende=True)+'\n']
+        """Dasselbe gilt fuer alles ueber verlorene Auftraege, fuer Unsinn als Gruppenzahl, fuer Bildschirm und Fenster, fuer Wechsel im Menue und mit F7, fuer die Tonausgabe und dafuer, wem der Speicher gehoert, wann
+        jemand am Steuer sass und was aus einem Foto wurde, bis zu einer Grenze: Haengt es hundertmal, soll das Log nicht nur davon handeln"""
+        zeilen = ['[winmac-hang] order of submission 7 (main queue, kind 4) ended with error 1, inner 3, hang: it began\n', '[winmac-garbage] picture 9: GARBAGE: 9 x 9 x 9 groups\n', '[winmac-m4-slow-cb] serial=7 status=ERR(1)\n', '  [slow-cb-pass 1] compute, 12 calls\n',
+                  '[winmac-screen] 2026-12-28T10:00:00Z window on no screen, 0x0 points\n', 'settings       menu: upscaler default -> temporal, at once; written to C:\\x.ini\n', 'first person   on\n',
+                  '[winmac-slow] over after 65 s and 271 pictures: picture 1861 took the GPU 30 ms\n', self.AUF % 2+'\n', self.ton('10:00:00.000', 1, 5, 500, ende=True)+'\n',
+                  'winmac_metal: memory posts, minute 7: footprint 9000 MiB: graphics 5000, title 2500\n',
+                  '2026-12-28T10:00:00.000000Z  INFO winmac_gpu::metal::targets: metal targets: 7 (19 MiB) outside the alias pool frame=9000\n',
+                  *('2026-12-28T10:00:00.000000Z  INFO winmac_hle::modules::gameinput: seat: %s\n' % x for x in ('Wheel(Some(3))', 'Foot')),
+                  'winmac_metal: photo: saved, 3840x2160, 12.3 MB, in 612 ms\n',
+                  '2026-12-28T10:00:00.000000Z  INFO winmac_gpu::metal: photo: what the title hears photo=Ok("HybridMac 2026-12-28 at 11.00.00.png") hr=0x00000000\n',
+                  '2026-12-28T10:00:00.000000Z  WARN winmac_hle::modules::xgameruntime: runtime method not implemented area="capture" slot=0x30\n']
         fuell = ['2026-12-28T10:00:00.000000Z  INFO winmac_gpu::metal: number %d\n' % i for i in range(600)]
         lang, kurz = self.w/'lang.log', self.w/'kurz.log'
         lang.write_text(''.join(fuell[:200]+zeilen+[self.ton('10:00:00.000', 2, 5, 500)+'\n']+fuell[200:]))
         protokoll.protokoll_lesen(lang, kurz, str, (3000, 3000))
         self.assertIn(' MB left out here ...]\n'+''.join(zeilen)+'2026-', kurz.read_text())
-        self.addCleanup(setattr, protokoll, 'BLEIBT_HOECHSTENS', protokoll.BLEIBT_HOECHSTENS)
-        protokoll.BLEIBT_HOECHSTENS = 1000
-        lang.write_text(''.join(fuell[:200]+zeilen[:1]*500+fuell[200:]))
+        for grenze, z in (('AUSSETZER_HOECHSTENS', zeilen[0]), ('AUSSETZER_HOECHSTENS', zeilen[1]), ('BLEIBT_HOECHSTENS', zeilen[4])):
+            with mock.patch.object(protokoll, grenze, 1000):
+                lang.write_text(''.join(fuell[:200]+[z]*500+fuell[200:]))
+                protokoll.protokoll_lesen(lang, kurz, str, (3000, 3000))
+            self.assertEqual(kurz.read_text().count(z), 1000//len(z)+1)
+
+    def test_was_mit_der_ferne_ist(self):
+        """Ob das Spiel fuer den Dunst der Ferne das ganze Bild findet, sagt unser Programm einmal je Bildgroesse (air_whole.rs), und welche Weichzeichner fehlen, am Anfang (screen_effects.rs).
+        Was es mit den dunklen Ecken macht, sagt es, solange es sie aendert (vignette.rs).
+        Der Starter laesst Hinweise nur von den Teilen durch, die in LOG stehen. Wechselt die Groesse mitten in einer langen Sitzung, bleibt die Zeile trotzdem im Paket"""
+        durch = tuple(x[:-len('=info')]+'::' for x in umgebung.LOG.split(',') if x.endswith('=info'))
+        for name in ('air_whole.rs', 'screen_effects.rs', 'vignette.rs'):
+            quelle = (HIER.parents[2]/'crates/winmac-gpu/src'/name).read_text(encoding='utf-8')
+            self.assertEqual(re.findall(r'tracing::info!\(\s*(.{12})', quelle), ['target: LOG,']*quelle.count('tracing::info!('), name)
+            self.assertTrue(re.search(r'const LOG: &str = "(.*?)";', quelle)[1].startswith(durch), name)
+        satz = re.search(r'"(haze takes [^{]*)', (HIER.parents[2]/'crates/winmac-gpu/src/air_whole.rs').read_text(encoding='utf-8'))[1]
+        zeile = '2026-12-29T10:00:00.000000Z  INFO winmac_gpu::metal::air_whole: %s960x544, not from 480x272\n' % satz
+        fuell = ['2026-12-29T10:00:00.000000Z  INFO winmac_gpu::metal: number %d\n' % i for i in range(600)]
+        lang, kurz = self.w/'lang.log', self.w/'kurz.log'
+        lang.write_text(''.join([*fuell[:300], zeile, *fuell[300:]]))
         protokoll.protokoll_lesen(lang, kurz, str, (3000, 3000))
-        self.assertEqual(kurz.read_text().count('[winmac-hang]'), 1000//len(zeilen[0])+1)
+        self.assertIn(' MB left out here ...]\n'+zeile+'2026-', kurz.read_text())
 
     def test_bildschirme_und_fenster(self):
         """Issue 29: Das Vollbild fuellte den zweiten Bildschirm nicht, und niemand konnte sagen, welcher das war und wie gross das Fenster. Es zaehlt, was am laengsten galt"""
@@ -659,7 +987,7 @@ class Paket(MitLauf):
     def test_ordner_der_ersten_fassung(self):
         """Nach einem Absturz und einem Update liegt noch ein Laufordner der Fassung davor da. Der Knopf und der naechste Start packen auch ihn.
         Was es damals nicht gab, gilt als Vorgabe."""
-        soll = {n: x for n, x in dict(o.STANDARD, log='on', log_level='high', hdr='off').items() if n != 'm5_shaders'}      # die hat ein M5 nicht, und HDR war aus
+        soll = {n: x for n, x in dict(o.STANDARD, log='on', log_level='high', hdr='off').items() if o.gibt_es(n, 1010)}      # zwei hat ein M5 nicht, und HDR war aus
         for packen in (lambda run: protokoll.packen(run, self.orte), lambda run: lauf.nachholen(self.orte)):
             run = self.lauf(bilder=400, code=5)
             start = json.loads((run/'Start.json').read_text())
@@ -704,8 +1032,30 @@ class Teilen(MitLauf):
                            (dict(ended='error', exit_code=97), 'Game closed by itself (code 97)'), (dict(guard=dict(dropouts_survived=3)), '3 dropouts'),
                            (dict(guard=dict(dropouts_survived=1), ended='stopped by you', exit_code=58), '1 dropout'), (dict(ended='stopped by you', exit_code=58), 'Log: 29.8 FPS'),
                            (dict(ended='error', exit_code=5, guard=dict(dropouts_survived=2)), 'Game closed by itself (code 5), 2 dropouts'),
+                           (dict(ended='quit from outside', exit_code=-15), 'Log: 29.8 FPS'), (dict(ended='quit from outside', exit_code=-15, guard=dict(dropouts_survived=2)), '2 dropouts'),
                            (dict(ended='still running or lost', exit_code=None), 'Session was cut off'), (dict(benchmark_run=dict(finished=False)), 'Benchmark not finished')):
             self.assertEqual(bericht.kurz_gesagt(dict(s, **mehr)), soll+' on M4 Max, 36 GB')
+
+    def test_von_aussen_beendet(self):
+        """Signal 15 schickt die Aktivitaetsanzeige bei "Quit". Das Spiel ist dann nicht von selbst zugegangen, und niemand hoert von einem Fehler (Issue 92). Mit 9 raeumt macOS auch
+        auf, wenn der Speicher ausgeht: Das bleibt einer"""
+        for i, (code, soll) in enumerate(((-15, 'quit from outside'), (-2, 'quit from outside'), (-9, 'error'), (5, 'error'), (0, 'normal'))):
+            with self.subTest(code=code):
+                lauf = self.lauf(bilder=300, stufe='medium', code=code, name='20261224-10000%d-000001_Hybrid_1' % i)
+                a = protokoll.packen(lauf, self.orte)
+                self.assertRegex(a['summary'], r'(?m)^Ended +'+re.escape(soll))
+                gesagt = []
+                with mock.patch.object(protokoll.wache, 'sagen', lambda text, art='', **mehr: gesagt.append((text.strip(), art, mehr.get('code')))):
+                    protokoll.wache.schlusswort(lauf, dict(game_exit=code, wache={}))
+                self.assertEqual((len(gesagt), gesagt[0][1], gesagt[0][2]), (1, 'end', 0 if soll != 'error' else code))
+                self.assertEqual('quit from outside' in gesagt[0][0], soll == 'quit from outside')
+                self.assertEqual('did not end normally' in gesagt[0][0], soll == 'error')
+
+    def test_groessen_des_bildformats(self):
+        """Bei 16:10 heissen sie anders als bei 16:9, in der Meldung und in der Datei"""
+        a = protokoll.packen(self.lauf(bilder=300, stufe='medium', aspect='16x10', output='1440p'), self.orte)
+        self.assertIn('Settings   Aspect ratio 16:10, Output 1600p\n', bericht.teilen(Path(a['path']), self.orte)['text'])
+        self.assertRegex(a['summary'], r'\n  Aspect ratio +16:10\n  Output +1600p\n  Rendered at +1280 × 800\n')
 
     def test_eine_meldung_zu_jedem_log(self):
         p = Path(protokoll.packen(self.lauf(bilder=9000, stufe='medium', traffic=1.5), self.orte)['path'])
@@ -718,7 +1068,7 @@ class Teilen(MitLauf):
         self.assertEqual(r['title'], 'Log: 19.9 FPS on M5 Pro, 24 GB')
         self.assertTrue(felder['body'].startswith('**What happened?**\n<!-- '), felder['body'])
         self.assertIn('**Please drag this file into this box before you send it:** `%s`\n' % p.name, felder['body'])
-        self.assertIn('Without the file we can hardly help', felder['body'])
+        self.assertIn('Without the file I can hardly help', felder['body'])
         for satz in ('Mac        Apple M5 Pro', 'Ended      normal', 'Settings   Traffic 150 %\n', 'Speed      19.9 FPS on average, the slowest 1 % at 12.5', 'Stutters   ', 'Memory     ', 'Heat       ',
                      'Most frequent warnings and errors'):
             self.assertIn(satz, felder['body'])
@@ -757,6 +1107,48 @@ class Teilen(MitLauf):
                   ' pipes(cs=0,cs_ovf=0,rs=1,rs_ovf=0) last_cs=0x0(dxil=0000000000000000) last_rs=0x2(dxil=00000000000000bb) submission=161340 queue=main ind_splits=0'):
             v.zeile(z.encode())
         self.assertEqual([(a['submission'], a['reason'], a['words'][:59]) for a in v.auftraege], [(161340, 'hang', '4 drawing passes with 16 calls, 5 computing passes with 223')])
+
+    def test_wie_weit_die_karte_kam(self):
+        """Schon beim ersten Aussetzer, noch ohne Zeitmarken: zwischen welchen zwei Stellen mit Strahlen die Karte stand (ray-last.h). Ohne die Kennungen der Programme"""
+        satz = 'of the 9 checkpoints ahead of its rays the GPU had reached 4, the last in pass 17 of 34, ahead of program 00000000000000cc. The next is in pass 19 of 34, ahead of program pipe:0x1a2b'
+        bruecke = (HIER.parents[1]/'metal/bridge/ray-last.h').read_text(encoding='utf-8')
+        for teil in ('of the %u checkpoint%s ahead of its rays the GPU had reached"', '"pass %u of %u"', '", ahead of program"', '"%s %u, the last in %s. The next is in %s%s\\n"'):
+            self.assertIn(teil, bruecke)
+        v = verloren.Verloren()
+        for z in (self.BRUECKE[0], '[winmac-hang] order of submission 161340 (main queue): '+satz, *self.BRUECKE[2:4]):
+            v.zeile(z.encode())
+        self.assertEqual(verloren.zeilen(v.ergebnis())[2:], [' '*11+'of the 9 checkpoints ahead of its rays the GPU had reached 4, the last in pass 17 of 34. The next is in pass 19 of 34',
+                                                             ' '*11+'time marks: none yet, they come on with the first loss'])
+
+    def test_was_an_der_adresse_eines_seitenfehlers_lag(self):
+        """Das sagt macOS erst ein, zwei Sekunden spaeter (fault-address.h). Dann steht es bei dem Auftrag, auch wenn er nicht unter den ersten ist, und bei keinem anderen mit seiner Nummer"""
+        self.assertIn('"[winmac-hang] order of submission %llu: its page fault was at the address 0x%llx, says macOS. That is %s\\n"', (HIER.parents[1]/'metal/bridge/fault-address.h').read_text(encoding='utf-8'))
+        satz = 'page fault was at the address 0x1000, says macOS. That is in a buffer of 4096 bytes, 0 behind its begin, that was let go when submission 161300 came next'
+        zweiter = satz.replace('0x1000', '0x1010').replace(' 0 behind', ' 16 behind')
+        fehler = lambda nr, inner, warum, schlange='main': self.BRUECKE[0].replace('161340', str(nr)).replace('inner 3, hang', 'inner %d, %s' % (inner, warum)).replace('(main', '('+schlange)
+        v = verloren.Verloren()
+        for z in (*(fehler(n, 3, 'hang') for n in range(1, 9)), fehler(9, 11, 'page fault'), fehler(9, 5, 'innocent victim', 'second'), '[winmac-hang] order of submission 9: its '+satz,
+                  '[winmac-hang] order of submission 8: its '+satz, '[winmac-hang] order of submission 7777: its '+satz, '[winmac-hang] order of submission 9: its '+zweiter):
+            v.zeile(z.encode())
+        self.assertEqual([(a['submission'], a.get('addresses')) for a in v.ergebnis()], [(1, None), (2, None), (9, [satz, zweiter])])
+        self.assertEqual(verloren.zeilen(v.ergebnis())[-2:], [' '*11+satz, ' '*11+zweiter])
+
+    def test_in_wie_vielen_verlorenen_strahlen_waren(self):
+        """Gezaehlt wird jeder verlorene Auftrag, auch nach den ersten, die einzeln dastehen. Einer, der nur langsam war, und einer, der nie lief, zaehlen nicht. Und so steht es in der Zusammenfassung"""
+        kopf, satz = self.BRUECKE[2], self.BRUECKE[3]
+        ohne = satz.replace('3 trace rays (12 calls)', '0 trace rays')
+        nie = kopf.replace('status=ERR(1) ', 'status=ERR(1) err_dump=#0(header-only,cap=16) ')
+        self.assertNotIn(ohne, (satz, ''))
+        z = [kopf, satz, kopf.replace('status=ERR(1)', 'status=SLOW'), satz, nie, kopf, ohne, kopf, satz.replace('3 trace', '1 trace').replace('trace rays (12', 'traces rays (12')]
+        v = verloren.Verloren()
+        for x in z:
+            v.zeile(x.encode())
+        self.assertEqual(v.strahlen, dict(lost_with_rays=2, lost_without_rays=1))
+        run = self.lauf(bilder=300)
+        with (run/'Spiel.log').open('a') as h:
+            h.write('\n'.join(z)+'\n')
+        s = protokoll.lesen(Path(protokoll.packen(run, self.orte)['path']))[0]
+        self.assertEqual((s['guard']['lost_with_rays'], s['guard']['lost_without_rays']), (2, 1))
 
     def test_die_meldung_sagt_selbst_was_hing(self):
         """Eine kam ohne ihre Datei an (Issue 52). Dann soll wenigstens dastehen, welcher Auftrag es war, warum er endete, was er tat und wo die Karte stand"""
@@ -891,6 +1283,40 @@ class Teilen(MitLauf):
         x.zeile(self.LANGSAM.encode().split(b'\n')[0])
         self.assertEqual(langsam.zeilen(x.mal)[0], 'the pictures suddenly took the graphics chip 240 ms instead of 30 ms, and it was not over when the log ended')
 
+    def test_wessen_speicher_immer_mehr_wird(self):
+        """Manche Sitzung brauchte mit jeder Minute mehr, und kein Protokoll sagte, wer. Zusammenfassung und Meldung nennen, was seit der vierten Minute am meisten zunahm"""
+        def zeilen(minuten, je, posten=True):
+            for m in minuten:
+                eigen, ziele = 1000+je*m, 600+5*m
+                yield from ('2026-12-24T10:%02d:30.000000Z  INFO x: weiter' % m, 'winmac_metal: memory at periodic: device 7.5 GiB allocated of 11.8 GiB working set; residency set 7.4 GiB in 900 allocations',
+                            'winmac_metal: by kind: wraps 5.24 GiB, buffers 0.50 GiB, textures 0.10 GiB, tex heaps 9 (1.00 GiB, 0.90 used), rt heaps 3 (%.4f GiB, 0.18 used), buf heaps 4 (1.50 GiB, 1.12 used), '
+                            'as heaps 2 (0.50 GiB, 0.40 used)' % (ziele/1024),
+                            'winmac_metal: task: footprint %d MiB (most 16000), of it graphics %d (pressed 0); resident 2635, internal 1331, external 1304, pressed 0; device 7680 MiB' % (8000+eigen+ziele, 4000+ziele))
+                if posten:
+                    yield ('winmac_metal: memory posts, minute %d: footprint %d MiB: graphics %d, title 2500, low 100, our heap %d, native heap 700, translator 300, stacks 40, high 60, other 90 (name 33: 60), rest %d; '
+                           'of these pressed 9999; 41000 regions in 310 ms' % (m, 8000+eigen+ziele, 4000+ziele, eigen, 210-m))
+
+        def fahrt(n, *worte):
+            run = self.lauf(bilder=3000, stufe='low', name='20261224-100000-00001%d_Hybrid_1' % n)
+            p = run/'Spiel.log'
+            p.write_text('\n'.join(['2026-12-24T10:00:00.000000Z  INFO x: los', *zeilen(*worte)])+'\n'+p.read_text())
+            r = bericht.teilen(Path(protokoll.packen(run, self.orte)['path']), self.orte)
+            return protokoll.lesen(Path(r['log']['path']))[0]['memory'], r
+        k, r = fahrt(0, range(50), 20)
+        satz = 'grew from 9.5 to 10.5 GB in 45 minutes (24 MB a minute), the most by HybridMac\'s own data: +860 MB, pictures the game draws into: +215 MB\n'
+        self.assertRegex(r['text'], r'\nMemory  .*\n           it '+re.escape(satz))
+        self.assertIn('Memory of the game '+satz, r['log']['summary'])
+        self.assertEqual((k['device_GB'], [(t['what'], t['to_MB']-t['from_MB']) for t in k['growth']['parts']][:2], k['growth']['parts'][-1]['what']), (7.5, [('our heap', 860), ('targets', 215)], 'rest'))
+        k, r = fahrt(1, range(50), 20, False)       # ohne die Zeile je Minute: nur, dass es nicht die Karte ist
+        self.assertIn('the most by all but the graphics: +860 MB, pictures', r['text'])
+        self.assertEqual(fahrt(2, range(12), 100)[0]['growth'], {})     # zu kurz
+        kopf = (HIER.parents[2]/'tools/metal/bridge/memory-posts.h').read_text(encoding='utf-8')     # aendert die Bruecke ihre Zeile, faende das Log sie nicht mehr
+        self.assertIn(speicher.POSTEN.decode()+'%u: footprint', kopf)
+        self.assertEqual(set(re.findall(r'"([^"]+)"', re.search(r'mp_names\[MP_KINDS\] = \{(.*?)\}', kopf)[1]))-set(speicher.NAMEN), set())
+        self.assertIn('"'+speicher.ZIELE.decode(), (HIER.parents[2]/'crates/winmac-gpu/src/metal/targets.rs').read_text(encoding='utf-8'))
+        k, r = fahrt(3, range(50), 0)               # nur 215 MB mehr
+        self.assertEqual((k['growth']['minutes'], 'it grew' in r['text'], speicher.text(None), speicher.text({})), (45, False, '', ''))
+
     def test_tonausgabe_und_pausen(self):
         """Spieler hoerten nach dem Pausenmenue den Ton neben dem Bild. Wann das Spiel seine Tonausgabe schloss und warum, und was nach jeder Pause fehlte, steht unter einer Ueberschrift"""
         uhr = lambda zeit, text='x: weiter': '2026-12-24T%s.000000Z  INFO %s' % (zeit, text)
@@ -976,6 +1402,38 @@ class Teilen(MitLauf):
         for teil in ('"winmac_ton strom=%u angelegt: %u Hz, %u Kanaele, %u Bit, Ereignis %d, Takt %u Bilder,', '"winmac_ton strom=%u holt keinen Ton mehr, neu gestartet: %d (Geraet %u)', '"winmac_ton strom=%u geparkt (', '"winmac_ton strom=%u wieder gebraucht: '):
             self.assertIn(teil, q)
 
+    def test_die_uhr_des_spiels(self):
+        """Unter 15 echten Bildern je Sekunde laeuft das Spiel in Zeitlupe, und der Ton normal. Gezaehlt wird jede volle Minute in der Welt, gesagt erst unter 97 %. Die Zeile kommt aus dem
+        Quelltext des Programms, damit es auffaellt, wenn es sie einmal anders schreibt"""
+        q = (HIER.parents[2]/'crates/winmac-hle/src/modules/sound_picture.rs').read_text(encoding='utf-8')
+        muster = re.search(r'"(\{wall:\.2\} s: [^"]*the picture\'s clock [^"]*)"', q)[1]
+        self.assertIn('"{line}, a minute of the world"', q)
+        def minute(echt, spiel, ende=', a minute of the world'):
+            zahlen = iter((655, 655, 375., spiel, 11251, 11250., echt, 29.))
+            return '2026-12-24T10:20:00.000000Z  INFO winmac_hle::modules::sound_picture: sound and picture: '+re.sub(
+                r'\{(?:wall)?(?::\.(\d))?\}', lambda m: '%.*f' % (int(m[1] or 0), echt if 'wall' in m[0] else next(zahlen)), muster)+ende+'\n'
+        self.assertIn(": 60.00 s: 655 frames in 655 steps, longest 375 ms, the picture's clock 43.56 s; 11251 of 11250 blocks, ", minute(60, 43.56))
+        warum = ', because below 15 real frames per second its clock falls behind'
+        for nr, (zeilen, zahlen, soll) in enumerate((
+                ([minute(60, 60)]*9+[minute(60, 24)]*2, dict(real_s=660, game_s=588, pct=89.1), 'the game ran at 89 % of real time'),
+                ([minute(60.01, 42.87)]*14+[minute(30, 1, '; 30.0 s after it: picture -29.00 s, sound +0.00 s'), minute(60, 1)[:-9]+'\n'], dict(real_s=840, game_s=600, pct=71.4), 'the game ran at 71 % of real time'),
+                ([minute(60, 60)]*5+[minute(8*3600+60, 60.07)], dict(real_s=300, game_s=300, pct=100.0), ''),       # Der Mac schlief acht Stunden
+                ([minute(60, 58)]*5, dict(real_s=300, game_s=290, pct=96.7), ''), ([minute(60, 20)], {}, ''), ([], {}, ''))):
+            run = self.lauf(bilder=9000, stufe='medium', name='20261224-10000%d-000001_Hybrid_1' % nr)
+            log = (run/'Spiel.log').read_text()
+            (run/'Spiel.log').write_text(log+''.join(zeilen))
+            p = Path(protokoll.packen(run, self.orte)['path'])
+            s, text, _ = protokoll.lesen(p)
+            r = bericht.machen(p, self.orte, 'world')
+            self.assertEqual((s['game_clock'], bericht.spieltempo(s)), (zahlen, soll and soll+warum))
+            stellen = (text, r['text'], bericht.ausdauer(s, s['benchmark']), '\n'.join(bericht.eckdaten(s)))
+            self.assertEqual([re.findall('(?i)the game ran at .*? of real time', x) for x in stellen], [[soll[0].upper()+soll[1:]], [soll], [soll], [soll]] if soll else [[]]*4)
+            self.assertEqual([re.findall('(?i)slow motion|real time', x) for x in stellen] if not soll else [], [[]]*4 if not soll else [])
+        for wert, grenze in ((None, 15), ('', 15), ('0.1', 10), ('0.25', 4), ('x', 0), ('0', 0)):       # wo sie liegt, sagt der Schalter. Ein Log von frueher hatte ihn leer
+            self.assertEqual(bericht.spieltempo(dict(s, game_clock=dict(pct=71.4), switches=dict(WINMAC_TIME_STEP_MAX=wert) if wert is not None else {})),
+                             'the game ran at 71 % of real time'+warum.replace('15', str(grenze))*bool(grenze))
+        self.assertEqual(bericht.spieltempo({n: x for n, x in s.items() if n != 'game_clock'}), '')          # ein Log von frueher
+
     def test_was_im_menue_umgestellt_wurde(self):
         """Womit das Spiel anfing, steht bei den Einstellungen. Was danach kam, stand nur mitten im Protokoll, auch wenn die Karte gleich darauf stehen blieb"""
         zeile = 'settings       menu: %s %s -> %s, at once; written to C:\\users\\crossover\\AppData\\Local\\winmac\\data\\settings.ini'
@@ -985,20 +1443,32 @@ class Teilen(MitLauf):
         p.write_text(p.read_text()+'\n'.join([
             uhr % (20, 0), zeile % ('upscaler', "default (launcher's)", 'temporal'), uhr % (21, 0), zeile % ('frame_generation', "default (launcher's)", 'metalfx'), uhr % (21, 2),
             zeile % ('frame_generation', 'metalfx', 'redstone'), uhr % (21, 6), self.BRUECKE[0], *self.BRUECKE[2:4], uhr % (21, 50), self.BRUECKE[5],
-            uhr % (22, 0), zeile % ('frame_generation', 'redstone', 'off'), self.BRUECKE[-3]])+'\n')
+            uhr % (22, 0), zeile % ('frame_generation', 'redstone', 'off'), self.BRUECKE[-3], uhr % (23, 0), 'first person   on'])+'\n')       # das letzte mit F7
         r = bericht.teilen(Path(protokoll.packen(run, self.orte)['path']), self.orte)
         for text in (r['text'], r['log']['summary']):
             self.assertRegex(text, r'submission 161340 \(main queue\), hang, 123 ms on the graphics chip, 4 s after frame generation metalfx -> redstone in the menu\n')
             self.assertRegex(text, r'submission 161341 \(main queue\), innocent victim, under 1 ms on the graphics chip\n')         # da war es lange her
             self.assertRegex(text, r'submission 161460 \(main queue\), hang, 133 ms on the graphics chip, less than 1 s after frame generation redstone -> off in the menu\n')
-            self.assertRegex(text, r'(Menu      |  Changed in the menu ) upscaler default -> temporal in minute \d+, frame generation default -> metalfx -> redstone in minute \d+, '
-                                   r'frame generation redstone -> off in minute \d+\n')
+            self.assertRegex(text, r'(Changed   |  Changed in the game ) upscaler default -> temporal in minute \d+, frame generation default -> metalfx -> redstone in minute \d+, '
+                                   r'frame generation redstone -> off in minute \d+, first person off -> on in minute \d+\n')
         self.assertEqual(menue.text([dict(s=60*i, option='x', old=str(i), new=str(i+1)) for i in range(6)]), '2 more, then '+', '.join('x %d -> %d in minute %d' % (i, i+1, i+1) for i in range(2, 6)))
         self.assertEqual((menue.text([]), menue.text(None), menue.text([dict(s=None, option='x', old='1', new='2')]), menue.Menue().eben(3.)), ('', '', 'x 1 -> 2', ''))
         v = verloren.Verloren()     # Von vielen wird der erste genannt und der gleich nach dem Wechsel
         for n in range(1, 5):
             v.zeile(b'[winmac-hang] order of submission %d (main queue, kind 4) ended with error 1, inner 3, hang: it began' % n, 1, '3 s after x 1 -> 2 in the menu'*(n == 4))
         self.assertEqual([a['submission'] for a in v.ergebnis()], [1, 2, 4])
+        # F7 schaltet First person am Menue vorbei. Beim Start nennt eine aehnliche Zeile nur, womit das Spiel beginnt
+        m = menue.Menue()
+        for z, s in ((b'first person   off (F7, the menu, or both shoulders and the d-pad down)\n', 1.), (b'first person   on\n', 70.), (b'first person   off\r\n', 130.)):
+            m.zeile(z, s)
+        self.assertEqual((menue.text(m.wechsel), m.eben(135.)), ('first person off -> on in minute 2, first person on -> off in minute 3', '5 s after first person on -> off'))
+        self.assertIn('println!("%s{}", if on { "on" } else { "off" });' % menue.ICH.decode(), (HIER.parents[2]/'crates/winmac-hle/src/first_person.rs').read_text(encoding='utf-8'))
+        # Im Ergebnis des Benchmarks steht es, denn die anderen fuhren ihn ohne das
+        s = protokoll.lesen(Path(protokoll.packen(self.lauf(bilder=9000, name='20261224-130000-000001_Hybrid_1'), self.orte)['path']))[0]
+        for wechsel, soll in (([], []), (m.wechsel[:1], ['please note: changed while it ran, so it may not compare with others: first person off -> on in minute 2'])):
+            t = bericht.text(dict(s, menu_changes=wechsel, benchmark_run=dict(profile='x', differs=[], finished=True, front_pct=100)), s['benchmark'], 'world')
+            self.assertEqual([z for z in t.split('\n') if z.startswith('please note')], soll)
+        self.assertNotIn('changed while it ran', bericht.text(dict(s, menu_changes=m.wechsel), s['benchmark'], 'world'))        # sonst waehlt jeder, was er will
         # Die Zeile, wie das Programm sie schreibt
         self.assertIn('"%s{} {} -> {}, at once; {saved}"' % menue.ANFANG.decode(), (HIER.parents[2]/'crates/winmac-hle/src/settings/menu.rs').read_text(encoding='utf-8'))
 
@@ -1073,7 +1543,7 @@ class Benchmark(MitLauf):
         self.assertEqual({(z[1], z[2], z[3]) for z in zeilen}, {('19.9', '50.0', '90')})
         self.assertEqual(sorted((int(z[4]) for z in zeilen), reverse=True), [int(z[4]) for z in zeilen])       # der Takt faellt, und man sieht es
         # Daran erkennt der Auswerter andere Fassungen, Zwischenbilder und Fehler. Nichts davon darf zufaellig dastehen.
-        for falsch in ('winmac', 'macbox', 'frame generation on', 'interpolation', 'cpu_union', 'lock_held', 'working_set', 'bvh', 'code 3', 'code 4'):
+        for falsch in ('winmac', 'macbox', 'frame generation on', 'interpolation', 'cpu_union', 'lock_held', 'working_set', 'bvh', 'code 3', 'code 4', 'built-in', 'scripted', 'headless', 'no rt', 'outofmemory', 'custom build'):
             self.assertNotIn(falsch, t.lower())
 
     def test_mehr_als_30_verlangt_das_spiel_nicht(self):
@@ -1160,7 +1630,7 @@ class Benchmark(MitLauf):
         self.assertEqual(s['trial_result'], dict(when='a dropout', ways=[
             dict(way='asis', dropouts=2, without_error=1, seconds=231.9, pictures=14496, first_seconds=dict(dropouts=1, without_error=0, seconds=8.1, pictures=504), out=False),
             dict(way='calm', dropouts=0, without_error=0, seconds=291.9, pictures=12746, first_seconds=dict(dropouts=0, without_error=0, seconds=8.1, pictures=504), out=True)]))
-        soll = ['asis (the usual way): 3 dropouts (1 without an error, 1 in the first second of a turn) in 4.0 min and 15000 pictures', 'calm: 0 dropouts in 5.0 min and 13250 pictures, then it was left out']
+        soll = ['asis (the usual way): 3 dropouts (1 without an error, 1 in the first second of a turn) in 4.0 min and 15000 pictures, 0.20 in 1,000 pictures', 'calm: 0 dropouts in 5.0 min and 13250 pictures, 0.00 in 1,000 pictures, then it was left out']
         zahlen = bericht.zaehlen([(i, int(i*4e7), 40., 39., 1., 0, 5, 0) for i in range(7200)])
         self.assertEqual((re.findall('(?m)^Result     (.*)$', protokoll.als_text(s)), re.findall('(?m)^result of the trial, (.*)$', bericht.text(s, zahlen, 'world')),
                           [z[11:] for z in bericht.eckdaten(s) if z.startswith('Result')]), (soll,)*3)
@@ -1260,6 +1730,23 @@ class Benchmark(MitLauf):
             self.assertIn('limited by: '+soll, '\n'.join(bericht.eckdaten(s)))
             self.assertIn('Limited by the screen, with frame generation.' if da else 'Limited by the processor.', self.auswerten(p))
 
+    def test_die_karte_war_fast_immer_voll(self):
+        """Zwei Logs sagten "processor", obwohl die Karte an fast jedem Bild 81 von 90 ms rechnete: Einmal zogen Menues das Mittel herunter, einmal lange Bilder, in denen sie nichts zu
+        tun hatte. Es zaehlt nur die Welt, und dort die Zeit"""
+        def reihe(mal, *teile):
+            aus, t = [(i, i*33340000, 33.34, 5, 28.34, 0, 2, 0) for i in range(1, 1501)], 1500*33340000
+            for anzahl, ms, karte, menge in teile*mal:
+                for _ in range(anzahl):
+                    t += int(ms*1e6)
+                    aus.append((len(aus)+1, t, ms, karte, ms-karte, 0, menge, 0))
+            return aus
+        for name, b, last, soll in (
+                ('immer', reihe(100, (40, 90.3, 82, 9)), 90.8, 'graphics chip'), ('mit Menues', reihe(4, (1000, 90.3, 82, 9), (1000, 33.34, 2, 2)), 90.8, 'graphics chip'),
+                ('mit langen leeren Bildern', reihe(60, (65, 90.3, 82, 9), (1, 660, 60, 9)), 82.5, 'graphics chip'), ('gut die halbe Zeit', reihe(200, (21, 40, 39, 9), (20, 40, 25, 9)), 80.4, 'graphics chip'),
+                ('nicht einmal die halbe', reihe(200, (20, 40, 39, 9), (21, 40, 25, 9)), 79.6, 'processor'), ('nie', reihe(100, (80, 50, 42, 9)), 84., 'processor')):
+            z = protokoll.kennzahlen(b, (), 30)
+            self.assertEqual((z['gpu_busy_pct'], z['limited_by'], bericht.messen(b)['limited_by']), (last, soll, soll), name)
+
     def test_metalfx_ist_arbeit(self):
         """Hochrechnen mit MetalFX hat eine eigene Zeile. Seine Zeit zaehlt als Arbeit der Karte, aber nicht als Auftrag des Bildes: Sonst waere ein Menue mit sechs die Welt. Das Muster
         kommt aus dem Quelltext der Bruecke."""
@@ -1311,7 +1798,7 @@ class Benchmark(MitLauf):
             self.assertEqual((s['performance']['limited_by'], s['benchmark']['limited_by']), (grenze, grenze), rate)
             self.assertIn('limited by: '+grenze+'\n', r['text'])
             self.assertEqual('limited by: %s\n  %s\n' % (grenze, satz) in text, bool(satz), text)
-            self.assertEqual((r['text'].count('\n'+satz+'\n'), metrik.endswith('frame generation off, '+satz)) if satz else ('frame limit' in r['text'], 'limit' in metrik),
+            self.assertEqual((r['text'].count('\n'+satz+'\n'), metrik.endswith(' min after 2 min warm-up, '+satz)) if satz else ('frame limit' in r['text'], 'limit' in metrik),
                              (1, True) if satz else (False, False), r['text'])
             self.assertEqual(bericht.ANFANG in text, bool(satz))
             self.assertIn('\nMeasured: every real frame of the game world the graphics chip finished, from 2 minutes after the world was loaded to the end, without menus.\n', r['text'])
@@ -1398,6 +1885,8 @@ class Benchmark(MitLauf):
         Ergebnis und in der Tabelle des Auswerters. Die Laenge in der Liste ist die ganze Sitzung"""
         ohne = self.lauf(bilder=9000, stufe='medium', name='20261224-100000-000001_Hybrid_1', jedes=60)
         mit = self.lauf(bilder=18000, stufe='medium', name='20261224-110000-000001_Hybrid_1', jedes=60, menue=range(4000, 13000), zwischen=1)
+        with (mit/'Spiel.log').open('a') as log:        # gleich nach dem Menue. Gemessen an den Bildern dort, die 33 ms dauern, waere es ein Ruckler
+            log.write('2026-12-24T10:00:00Z  INFO metal hitch: x frame=13005 ms=90 guard_wait_ms=0 submit_ms=0 gpu_ms=80 upload_ms=0 new_pipelines=[0, 0, 0, 0] new_wraps=0\n')
         (a, sa, ta), (b, sb, tb) = ((p, *protokoll.lesen(p)[:2]) for p in (Path(protokoll.packen(run, self.orte)['path']) for run in (ohne, mit)))
         gleich = 'average_fps', 'median_ms', 'gpu_busy_pct', 'limited_by'
         self.assertEqual([sb['performance'][n] for n in gleich], [sa['performance'][n] for n in gleich])
@@ -1411,6 +1900,10 @@ class Benchmark(MitLauf):
         self.assertEqual({x[3] for x in sb['benchmark']['rows']}, {1600})
         k = json.loads(self.auswerten('--json', b))[0]
         self.assertEqual((k['fps'], k['minutes']), (16.67, round(sb['performance']['seconds']/60, 1)))
+        self.assertEqual({n: sb['stutters'][n] for n in ('over_ms', 'over_ms_from', 'over_ms_to', 'count', 'long')},
+                         dict(over_ms=120, over_ms_from=120, over_ms_to=120, count=0, long=dict(over_ms=50, count=1, by_cause={'graphics chip': 1})))
+        self.zip_aendern(b, lambda s, teile: s.update(stutters=dict(s['stutters']['long'], worst=[])))        # so zaehlte es bis 2026-12-29
+        self.assertEqual([json.loads(self.auswerten('--json', b))[0][n] for n in ('stutter_over_ms', 'stutters_per_minute')], [120, 0])
         # Ein Log von davor: Seine Zusammenfassung zaehlte sie mit, die Bilder darin wissen es besser
         self.zip_aendern(a, lambda s, teile: (s['performance'].pop('menu_seconds'), s['benchmark'].update(average_fps=26.4)))
         self.assertIn('native_fps=16.67 ', bericht.machen(a, self.orte, 'world')['text'])
@@ -1554,9 +2047,8 @@ class Benchmark(MitLauf):
         kurz = protokoll.packen(self.lauf(bilder=6000), self.orte)
         self.assertIn('Too short', kurz['benchmark']['reason'])
         mit = protokoll.packen(self.lauf(bilder=9000, name='20261224-110000-000001_Hybrid_1'), self.orte)
-        for art in ('on', 'redstone'):
-            self.zip_aendern(mit['path'], lambda s, teile: s['settings'].update(frame_generation=art))
-            self.assertIn('Frame generation was on', protokoll.angaben(Path(mit['path']))['benchmark']['reason'])
+        self.zip_aendern(mit['path'], lambda s, teile: (s.update(benchmark_run=dict(profile='x', differs=[], finished=True)), s['performance'].update(generated_frames=9)))
+        self.assertIn('Frame generation was switched on', protokoll.angaben(Path(mit['path']))['benchmark']['reason'])      # der eingebaute soll ueberall gleich sein
         for a, szene in ((kurz, 'world'), (mit, 'world')):
             with self.assertRaises(ValueError):
                 bericht.machen(Path(a['path']), self.orte, szene)
@@ -1580,15 +2072,124 @@ class Benchmark(MitLauf):
             teile = urllib.parse.urlsplit(r['link'])
             f = {k: v[0] for k, v in urllib.parse.parse_qs(teile.query, strict_parsing=True).items()}
             self.assertEqual((teile.netloc, teile.path), ('github.com', '/metalwatch-vi/metalwatch-vi.github.io/issues/new'))
-            self.assertEqual((f['template'], f['profile'], f['scene'], f['ray_tracing'], f['track']),
-                             ('benchmark_report.yml', 'Xbox Series X', bericht.SZENEN['street'], bericht.STRAHLEN['on'], bericht.ART))
+            self.assertEqual((f['template'], f['profile'], f['scene'], f['ray_tracing'], f['track'], f['fg_mode'], f['build_type']),
+                             ('benchmark_report.yml', 'Xbox Series X', bericht.SZENEN['street'], bericht.STRAHLEN['on'], bericht.ART, bericht.ZWISCHEN[False], bericht.BAU[False]))
             self.assertEqual(f['title'], '[Mac Test] HybridMac on M5 Pro / 24 GB: Prologue, 19.9 native FPS')
             self.assertTrue(f['source_url'].endswith('/HybridMac (commit %s)' % stand[:7]))
-            self.assertIn('19.9 native FPS avg, 20.0 median (50.0 ms)', f['metrics'])
+            self.assertEqual(f['metrics'], '19.9 avg / 20.0 median native FPS (50.0 ms frame, 45.0 ms GPU, 1% low 12.5, p10 19.9, slowest 5s 19.9, 0 frames >100 ms), 4 min after 2 min warm-up')
+            self.assertEqual(f['stability'], '4m measured / 5m total crash-free, 0 frames >100 ms, 16.0 GB peak RAM, +0.0 GB swap delta, thermal level 0, 0 GPU errors')
             self.assertIn('commit='+stand, f['notes'])
-            self.assertEqual('minute' in f['notes'], ganz)
+            self.assertEqual('minute    FPS' in f['notes'], ganz)
         lang = bericht.messen([(i, i*33*10**6, 33.3, 30., 3.3, 0, 8, 0) for i in range(3*108000)])
         self.assertEqual((len(lang['rows']), lang['minutes_per_row'], lang['windows']['n']), (12, 15, (3*108000-1500-3604)//151))        # 151 Bilder sind fuenf Sekunden
+
+    # Was MetalWatchs Formular zur Auswahl stellt (.github/ISSUE_TEMPLATE/benchmark_report.yml, 28.12.2026), ohne das, was wir nie nehmen. Aendert es sich, bleibt bei jedem
+    # das Feld leer: dann hier und in bericht.py nachziehen
+    FORMULAR = dict(
+        build_type={'Stock release / unmodified main', 'Custom build (open PRs, local patches, or custom branch)', 'Not sure'},
+        track={'Hybrid - Wine (Native ARM64 CrossArch or Rosetta 2) + Direct Metal (WinMac, Florida Driving Sim, HybridMac, MacBox GDK, ZverDVD, Silica)'},
+        profile={'Xbox Series S', 'Xbox Series X'},
+        scene={'Built-in Port Benchmark (e.g., HybridMac 4m, WinMac 5m)', 'Menus / Intro / Cutscene (non-gameplay)', 'Prologue - Cell / Corridor (light interior)',
+               'Prologue - Interior / Rooftop / Street Chase (mixed)', 'Chapter 1 - Boat & Water Sequence (GPU-heavy exterior)', 'Open World - Free Roam / Driving / City / Highway (heaviest)',
+               'Automated Replay / Headless (e.g., fixed-camera / frame replay)'},
+        ray_tracing={'Stock defaults / Not sure', 'Hardware Metal RT (M3+ ray queries - Full or Indoors)', 'RT / BVH Disabled (RT Off / BVH_BUILDER=0)'},
+        fg_mode={'Frame Generation OFF (preferred - pure native FPS)', 'FG ON during run, reporting rendered-only native FPS (includes FG GPU cost)'})
+    PFLICHT = {'project', 'source_url', 'hardware', 'track', 'profile', 'scene', 'ray_tracing', 'fg_mode', 'metrics'}
+
+    def felder(self, link):
+        return {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(link).query, strict_parsing=True).items()}
+
+    def test_die_auswahl_des_formulars(self):
+        """Woertlich, sonst bleibt das Feld leer. Und jedes Pflichtfeld ist da, auch wenn der Link zu lang wird"""
+        self.assertEqual(self.FORMULAR, dict(build_type=set(bericht.BAU.values()), track={bericht.ART}, profile=set(bericht.KONSOLE.values()), scene={bericht.EINGEBAUT, *bericht.SZENEN.values()},
+                                             ray_tracing=set(bericht.STRAHLEN.values()), fg_mode=set(bericht.ZWISCHEN.values())))
+        p = Path(protokoll.packen(self.lauf(bilder=9000), self.orte)['path'])
+        s = protokoll.lesen(p)[0]
+        def mit(szene='world', **mehr):
+            neu = {**s, **{n: dict(s[n], **x) if isinstance(x, dict) else x for n, x in mehr.items()}}
+            return self.felder(bericht.link(neu, s['benchmark'], szene, bericht.text(neu, s['benchmark'], szene, '\U0001f3ae'*200)))
+        fest = dict(profile='x', save='1', differs=[], finished=True)
+        for mehr, feld, soll in ((dict(version=dict(commit='')), 'build_type', 'Not sure'), (dict(version=dict(commit='abc'*4+'-0a1b2c')), 'build_type', 'Custom build (open PRs, local patches, or custom branch)'),
+                                 (dict(version=dict(commit='abc'*4)), 'build_type', 'Stock release / unmodified main'), (dict(benchmark_run=fest), 'scene', 'Built-in Port Benchmark (e.g., HybridMac 4m, WinMac 5m)'),
+                                 (dict(settings=dict(raytracing='off')), 'ray_tracing', 'RT / BVH Disabled (RT Off / BVH_BUILDER=0)'), (dict(guard=dict(without_rays=True)), 'ray_tracing', 'Stock defaults / Not sure'),
+                                 (dict(confirmed_by_log=dict(raytracing=False)), 'ray_tracing', 'Stock defaults / Not sure'),
+                                 (dict(settings=dict(frame_generation='redstone')), 'fg_mode', 'FG ON during run, reporting rendered-only native FPS (includes FG GPU cost)'),
+                                 (dict(settings=dict(console='s')), 'profile', 'Xbox Series S')):
+            f = mit(**mehr)
+            self.assertEqual((f[feld], self.PFLICHT-{k for k, v in f.items() if v.strip()}), (soll, set()), mehr)
+            self.assertEqual({k: v for k, v in f.items() if k in self.FORMULAR and v not in self.FORMULAR[k]}, {})
+        # So viel, dass nicht einmal der Kopf des Textes ganz hineinpasst: Die Felder bleiben, und der Text wird von hinten kuerzer
+        eng = lambda n: mock.patch.object(bericht, 'LINK_MAX', n)
+        ganz = bericht.text(s, s['benchmark'], 'world')
+        voll = self.felder(bericht.link(s, s['benchmark'], 'world', ganz))
+        for grenze in (6800, 5500, 4700, 4000):
+            with eng(grenze):
+                url = bericht.link(s, s['benchmark'], 'world', ganz)
+            f = self.felder(url)
+            self.assertLessEqual(len(urllib.parse.quote(url, safe='')), grenze)
+            self.assertEqual({k: v for k, v in f.items() if k != 'notes'}, {k: v for k, v in voll.items() if k != 'notes'})
+            self.assertIn(f['notes'][:-4], voll['notes'])
+            self.assertTrue(f['notes'].startswith('```text\nHybridMac') and f['notes'].endswith('\n```'))
+
+    def test_mit_zwischenbildern(self):
+        """So spielen viele, und das Formular will es so: gezaehlt nur die echten Bilder, und dass die anderen an waren, steht dabei. Auch wenn sie erst im Spiel dazukamen"""
+        ohne = bericht.machen(Path(protokoll.packen(self.lauf(bilder=9000, name='20261224-100001-000001_Hybrid_1'), self.orte)['path']), self.orte, 'world')
+        for nr, (art, name) in enumerate((('redstone', 'AMD Redstone'), ('on', 'Apple MetalFX'), ('off', 'switched on in the game'))):
+            a = protokoll.packen(self.lauf(bilder=9000, zwischen=1, name='20261224-11000%d-000001_Hybrid_1' % nr, frame_generation=art), self.orte)
+            self.assertEqual(a['benchmark']['reason'], '')
+            r = bericht.machen(Path(a['path']), self.orte, 'world')
+            f, zeilen = self.felder(r['link']), r['text'].split('\n')
+            self.assertEqual((zeilen[0], ' | fg=ON' in r['text'], 'fg=OFF' in r['text']), (
+                'HybridMac session log: rendered-only native FPS. Frame generation was ON (%s), its frames are not counted here' % name, True, False))
+            self.assertIn('\nframe generation made 19.9 more frames per second in between, and that takes time on the graphics chip\n', r['text'])
+            self.assertEqual((f['fg_mode'], [z for z in zeilen if 'native_fps=' in z]), (bericht.ZWISCHEN[True], [z for z in ohne['text'].split('\n') if 'native_fps=' in z]))
+            self.assertEqual(f['metrics'].replace(' [FG excluded]', ''), self.felder(ohne['link'])['metrics'])
+            self.assertIn(' [FG excluded]', f['metrics'])
+
+    def test_ausdauer(self):
+        """Nur was gemessen wurde, und "crash-free" nur nach einem richtigen Ende"""
+        run = self.lauf(bilder=9000, zwischen=1)
+        ram = (run/'ram.tsv').read_text().split('\n')
+        w = [z.split('\t') for z in ram[1:-1]]
+        for i, z in enumerate(w):
+            z[3], z[6] = str(2**30+min(i, 100)*2**30//200), str(2*(i == 50))          # ein GB war schon ausgelagert, ein halbes kam dazu
+        (run/'ram.tsv').write_text('\n'.join([ram[0], *map('\t'.join, w)])+'\n')
+        for datei, quelle in (('Start.json', 'power adapter'), ('Ende.json', 'power adapter')):
+            (run/datei).write_text(json.dumps(dict(json.loads((run/datei).read_text()), strom=dict(source=quelle))))
+        s = protokoll.lesen(Path(protokoll.packen(run, self.orte)['path']))[0]
+        self.assertEqual((s['memory']['swap_GB'], s['memory']['swap_delta_GB']), (1.5, .5))
+        self.assertIn('\nmemory: peak_ram_gib=16.0 | 1.5 GB swap at most, +0.5 GB of it while it ran | thermal level 2 of macOS (0 = normal)\n', bericht.text(s, s['benchmark'], 'world'))
+        gut = '4m measured / 5m total crash-free, 0 frames >100 ms, 16.0 GB peak RAM, +0.5 GB swap delta, thermal level 2, 0 GPU errors, AC power'
+        weg = lambda d, *n: {k: v for k, v in d.items() if k not in n}
+        for neu, soll in (({}, gut), (dict(ended='stopped by you'), gut), (dict(ended='quit from outside'), gut), (dict(ended='error'), gut.replace('crash-free', 'ended by an error')),
+                          (dict(ended='hang', hang='x'), gut.replace('crash-free', 'ended by a hang of the graphics chip')), (dict(ended='still running or lost'), gut.replace('crash-free', 'no end in the log')),
+                          (dict(guard=dict(s['guard'], dropouts_survived=3), gpu_errors=5), gut.replace('0 GPU errors', '5 GPU errors, the graphics chip stopped for a moment 3 times and the game went on')),
+                          (dict(guard=dict(s['guard'], dropouts_survived=1, at_the_end=True), gpu_errors=1), gut.replace('0 GPU errors', '1 GPU errors, the graphics chip stopped for a moment 1 time, the last one right before the game was quit')),
+                          (dict(left_out_MB=9), gut.replace('GPU errors', 'GPU errors in the part of the log that is left')), (dict(ended_utc=''), gut.replace(' / 5m total', ',')),
+                          (dict(memory=dict(s['memory'], peak_GB=0)), '4m measured / 5m total crash-free, 0 frames >100 ms, 0 GPU errors, AC power'),
+                          (dict(power=dict(start=dict(source='power adapter'), end=dict(source='battery'))), gut.replace('AC power', 'partly on battery')), (dict(power={}), gut.replace(', AC power', ''))):
+            self.assertEqual(bericht.ausdauer(dict(s, **neu), s['benchmark']), soll, neu)
+        # Ein Log von frueher kennt manches davon nicht: Dann fehlt es, und es steht keine 0 da
+        alt = dict(weg(s, 'gpu_errors'), memory=weg(s['memory'], 'swap_delta_GB'), benchmark=weg(s['benchmark'], 'over_100_ms'))
+        self.assertEqual(bericht.ausdauer(alt, alt['benchmark']), '4m measured / 5m total crash-free, 16.0 GB peak RAM, thermal level 2, AC power')
+        t = bericht.text(alt, alt['benchmark'], 'world')
+        self.assertNotRegex(t+bericht.link(alt, alt['benchmark'], 'world', t), 'frames >100|frames%20%3E100|gpu_errors|of it while')
+        self.assertIn('\nmemory, swap and heat: not measured\n', bericht.text(dict(s, memory=dict(s['memory'], peak_GB=0)), s['benchmark'], 'world'))
+        langsam = [(i, i*50*10**6, 150. if i % 50 == 0 else 100. if i % 50 == 1 else 48., 40., 1., 0, 6, 0) for i in range(8000)]
+        self.assertEqual((bericht.zaehlen(langsam)['over_100_ms'], protokoll.werte(langsam)['over_100_ms']), (160, 160))        # 100 ms genau zaehlen nicht
+
+    def test_der_mac_schlief(self):
+        """Acht Stunden mit geschlossenem Deckel sind keine gespielte Zeit, und eine Uhr, die jemand zurueckstellt, macht aus einer Sitzung keine kuerzere"""
+        for nr, ende in enumerate(('2026-12-24T18:05:00+00:00', '2026-12-24T09:05:00+00:00', None)):
+            run = self.lauf(bilder=9000, name='20261224-10000%d-000001_Hybrid_1' % nr)
+            alt = json.loads((run/'Ende.json').read_text())
+            (run/'Ende.json').write_text(json.dumps(dict(alt, exit_utc=ende, exit_monotonic_ns=10**12+301*10**9) if ende else alt))        # ohne die zweite Uhr gilt die erste
+            a = protokoll.packen(run, self.orte)
+            s = protokoll.lesen(Path(a['path']))[0]
+            self.assertEqual(bericht.ausdauer(s, s['benchmark']).split(',')[0], '4m measured / 5m total crash-free')
+            self.assertIn('\nwhole session: 5 minutes, with loading and menus\n', bericht.text(s, s['benchmark'], 'world'))
+            self.assertEqual(protokoll.dauer_s(s), 301 if ende else 300)
+        self.assertEqual([(x['sessions'], x['seconds']) for x in s['earlier']], [(2, 602)])
 
     def test_im_terminal(self):
         a = protokoll.packen(self.lauf(bilder=9000), self.orte)
@@ -1784,6 +2385,22 @@ class LangeSitzung(MitLauf):
         self.assertEqual(nummern(danach), list(range(200000-len(danach), 200000)))
         self.assertEqual(rohlog.glaetten(p), 0)         # jetzt ist es eine gewoehnliche Datei
 
+    def test_was_in_den_speicher_zurueckkam(self):
+        """monitor.py zaehlt es seit jeher, aber im Protokoll fehlte es. Je Sekunde, was dazukam, und zwar hinten: Wer die Spalten nach ihrer Stelle liest, liest weiter dasselbe. Ein
+        Lauf ohne diese Zaehler hat dort leere Felder"""
+        run = self.lauf(bilder=600)
+        lesen = lambda: [dict(zip(protokoll.SEKUNDEN, z)) for z in protokoll.sekunden(run, [], 10**12)]
+        self.assertEqual({(z['game_page_ins'], z['decompressed_MB'], z['swapped_in_MB']) for z in lesen()}, {('', '', '')})
+        vorher = [list(z.values())[:-3] for z in lesen()]
+        kopf, *zeilen = (run/'ram.tsv').read_text().splitlines()
+        zaehler = [(7, 5*2**20, 2**30), (7, 8*2**20, 2**30), (107, 8*2**20, 2**30+3*2**19), (3, 9*2**20, 2**30+3*2**19)]        # zuletzt laeuft einer rueckwaerts: Das waere ein anderer Prozess
+        self.assertGreater(len(zeilen), len(zaehler))
+        (run/'ram.tsv').write_text('\n'.join([kopf+'\tpageins\tdecompressed_B\tswapin_B', *('%s\t%d\t%d\t%d' % (z, *zaehler[min(i, 3)]) for i, z in enumerate(zeilen))])+'\n')
+        self.assertEqual([(z['game_page_ins'], z['decompressed_MB'], z['swapped_in_MB']) for z in lesen()][:4], [('', '', ''), (0, 3, 0), (100, 0, 1.5), (0, 1, 0)])
+        self.assertEqual([list(z.values())[:-3] for z in lesen()], vorher)
+        self.assertEqual(protokoll.SEKUNDEN[-4:], ['generated_fps', 'game_page_ins', 'decompressed_MB', 'swapped_in_MB'])
+        self.assertTrue({'pageins', 'decompressed_B', 'swapin_B'} <= {*monitor.SPALTEN})
+
     def test_die_zahlen_bleiben_richtig(self):
         run = self.lauf(bilder=20000)
         self.assertTrue(rohlog.kuerzen(run/'Spiel.log'))
@@ -1808,6 +2425,268 @@ class LangeSitzung(MitLauf):
         with zipfile.ZipFile(protokoll.packen(run, self.orte)['path']) as z:
             alt = json.loads(z.read('summary.json'))
         self.assertEqual((alt['left_out_MB'], alt['performance']), (s['left_out_MB'], s['performance']))
+
+
+    def wild(self, bilder, saat):
+        """Ein rohes Protokoll, in dem alles vorkommt, was eine Grenze zwischen zwei Stuecken schwierig macht: Auftraege, die ueber das Ende ihres Bildes hinaus rechnen, verlorene mit und
+        ohne Zeit, verlorene Bilder, Menues, Zwischenbilder, MetalFX, eine zerrissene Zeile und dazwischen alles, was sonst jemand liest"""
+        z, r, t, uhr = [], random.Random(saat), 10**12, dt.datetime(2026, 12, 24, 10)
+        for i in range(1, bilder+1):
+            von, t = t, t+r.randrange(25, 60)*10**6+r.randrange(10**6)
+            menge, teile = (3 if i % 1000 < 80 else r.randrange(8, 20)), []
+            for k in range(menge):
+                an = von+(t-von)*k//menge+r.randrange(9)
+                bis = an+r.randrange((t-von)//menge*(3 if r.random() < .1 else 1))+1
+                wie = '1' if r.random() > .004 else '0 %d' % r.choice((0, 3, 4))
+                teile.append((bis, 'GPUCLOCK %s %d %d %d %d %d %s\n' % (r.choice('4ib'), i+(k == menge-1 and r.random() < .2), an-r.randrange(10**6), an if wie[-1] != '4' else 0, bis if wie[-1] != '4' else 0, bis+9, wie)))
+            teile += [(t-10**6, 'GPUCLOCK mfx %d %d %d %d %d\n' % (i, von, t-3*10**6, t-10**6, t))]*(r.random() < .5)
+            teile += [(t-9000, 'GPUCLOCK g %d %d %d %d %d %d\n' % (i, von, t-10**6, t-9000, t, r.random() > .01))]*(i % 5000 > 900)
+            teile += [(t, 'GPUCLOCK p %d %d %d %d %d %s\n' % (i, t-3*10**6, t-10**6, t, t+9, '1' if r.random() > .004 else '0 3'))]
+            z += [x for _, x in sorted(teile, key=lambda x: x[0]+r.randrange(2*10**5))]
+            zeit = (uhr+dt.timedelta(microseconds=(t-10**12)/1e3)).strftime('%Y-%m-%dT%H:%M:%S.%fZ')
+            if t-von > 50*10**6:
+                z.append(zeit+'  WARN winmac_gpu::metal: metal hitch: lange frame=%d ms=%d guard_wait_ms=1 submit_ms=2 gpu_ms=%d upload_ms=%d new_pipelines=[0, %d]\n' % (
+                    i, (t-von)//10**6, r.randrange(60), r.randrange(30), r.random() < .1))
+            if i % 100 == 0:
+                z.append('winmac_metal: frame generation (5 s): 9 made; planned: 9 of 99, off by 1 ms, which waited for the window %d times; 3 real ones alone\n' % r.randrange(150))
+                z.append(zeit+'  INFO winmac_hle::modules::audio_watch: audio watch: 5.00 s; mixer 187.5 blocks/s, %d missing, longest gap %d.5, late(12/16/24) 0/%d/0\n' % (
+                    r.randrange(9), r.randrange(40), r.randrange(3)))
+                z.append(zeit+'  INFO winmac_gpu::pipeline: shader translated hash=1 cached=false\n')
+                z.append(zeit+'  WARN winmac_gpu::x: etwas %s n=%d\n' % (r.choice('abc')*3, i))
+                z.append('fertig: 9 %%\rGPUCLOCK p %d %d %d %d %d 1\n' % (i, t-9, t-8, t+7, t+9))         # ein \r macht keine neue Zeile
+            if i % 700 == 0:
+                z.append('settings       menu: anti_lag on -> off, at once; default on\n')
+                z += ['[winmac-hang] order of submission %d (main queue, kind 4) ended with error 1, inner 3, hang: it began on the GPU 0.10 ms after it was handed over and ended 137.72 ms later; reported\n' % i,
+                      '[winmac-hang] order of submission %d (main queue) in words: 14 drawing passes with 26 calls\n' % i,
+                      '[winmac-hang] order of submission %d (main queue): every pass had ended: all 25 have the mark at their end\n' % i]
+            if i == bilder//2:
+                z += [zeit+'  INFO winmac_gpu::frame: frame interval raised interval=8.333ms\n', 'GPUCLOCK 4 77 12\n']
+        return ''.join(z).encode()
+
+    def spielen(self, roh, saat, stop=1.):
+        """Das Spiel schreibt, der Starter raeumt daneben auf, bis zum Anteil `stop`. Danach ist er tot, und das Spiel schreibt allein weiter"""
+        run = self.w/('lauf%d' % saat)
+        run.mkdir()
+        p, r, i = run/'Spiel.log', random.Random(saat), 0
+        p.touch()
+        raffer = mitte.Raffer(p)
+        with p.open('ab', buffering=0) as h:
+            while i < len(roh):
+                k = r.randrange(1000, 2**19)
+                h.write(roh[i:i+k])
+                i += k
+                if i < stop*len(roh):
+                    rohlog.kuerzen(p, raffer)
+        raffer.close()
+        self.assertTrue(raffer.heil)
+        return p
+
+    def lesen(self, p):
+        d = protokoll.protokoll_lesen(p, self.w/'text', lambda x: x, (10**9, 10**9))
+        d['zeiten'] = None
+        return dict(d, text=(self.w/'text').read_bytes(), bildrate=nachher.bildrate(p))
+
+    def test_keine_zahl_ist_eine_andere(self):
+        """Dieselbe Sitzung, einmal ganz auf der Platte und einmal so, wie sie wirklich dort liegt: jedes Bild, jeder Fehler, jede Zeile. Auch wenn der Starter unterwegs starb"""
+        for name, wert in (('HOECHSTENS', 3*2**20), ('KOPF', 2**20)):
+            setattr(rohlog, name, wert)
+        roh = self.wild(9000, 1)
+        ganz = self.w/'ganz.log'
+        ganz.write_bytes(roh)
+        soll = self.lesen(ganz)
+        self.assertGreater(soll['fehler'], 200)
+        self.assertGreater(len(roh), 3*rohlog.HOECHSTENS)
+        for saat, stop in ((1, 1.), (2, 1.), (3, .6)):
+            with self.subTest(saat):
+                p = self.spielen(roh, saat, stop)
+                self.assertLess(p.stat().st_blocks*512, .7*len(roh))
+                self.assertEqual(rohlog.glaetten(p), 0)
+                self.assertFalse(mitte.neben(p).exists())
+                self.assertLess(p.stat().st_size, .7*len(roh))
+                ist = self.lesen(p)
+                von, bis = ist.pop('aus_der_mitte')
+                self.assertGreater(bis-von, 2000)
+                # Ein Zwischenbild an der Grenze zaehlt bildrate() nach seiner Zeile und die Mitte nach seiner Zeit, und die andere Grenze gilt ein paar Bilder frueher oder spaeter
+                self.assertAlmostEqual(ist['bildrate'].pop('erzeugt'), soll['bildrate']['erzeugt'], delta=3)
+                self.assertAlmostEqual(ist['bildrate'].pop('erzeugt_fps'), soll['bildrate']['erzeugt_fps'], 1)
+                self.assertAlmostEqual(ist.pop('schneller_ab'), soll['schneller_ab'], delta=5)
+                self.assertEqual({n: soll['bildrate'][n] for n in ist['bildrate']}, ist.pop('bildrate'))
+                self.assertEqual([n for n in ist if ist[n] != soll[n]], [])
+                a, b = (list(nachher.auftraege(x)) for x in (ganz, p))      # die Ausgabe jedes Bildes, und wie lange die Karte arbeitete
+                self.assertEqual([x for x in a if x[2]], [x for x in b if x[2]])
+                voll = lambda liste: nachher.gebremst(liste, [(10**12+s*10**9, 1400) for s in range(500)])
+                self.assertEqual(voll(a), voll(b))
+                self.assertEqual(rohlog.glaetten(p), 0)
+
+    def test_was_nicht_ganz_da_ist(self):
+        """Der Mac ging aus, und die Nebendatei hoert mitten in einem Stueck auf, oder ein Byte darin ist falsch: Bis dorthin zaehlt alles, einmal, und was fehlt, steht da"""
+        roh = self.wild(9000, 2)
+        ganz = self.w/'ganz.log'
+        ganz.write_bytes(roh)
+        soll = {b[0]: b for b in self.lesen(ganz)['bilder']}
+        for saat, kaputt in enumerate((lambda x: x[:len(x)//2], lambda x: x[:len(x)//2]+b'?'+x[len(x)//2+1:], lambda x: x[:10], lambda x: b'')):
+            with self.subTest(saat):
+                p = self.spielen(roh, saat)
+                m = mitte.neben(p)
+                m.write_bytes(kaputt(m.read_bytes()))
+                weg = rohlog.glaetten(p)
+                ist = self.lesen(p)
+                nummern = [b[0] for b in ist['bilder']]
+                self.assertGreater(weg, 10**6)
+                self.assertAlmostEqual(ist['fehlt_MB'], weg/1e6, 1)
+                self.assertEqual(len(ist['luecken']), 1)
+                self.assertEqual(len(nummern), len(set(nummern)))
+                self.assertEqual([b for b in ist['bilder'] if soll.get(b[0]) != b][3:], [])     # die letzten drei vor der Luecke warten noch auf Auftraege, die fehlen
+                self.assertEqual(bool(ist['aus_der_mitte']), saat < 2)
+
+    def test_ein_sturm_von_meldungen(self):
+        """Schreibt etwas mehr, als sich nebenbei lesen laesst, oder immer wieder dasselbe: Dann fehlt von da an die Mitte, aber die Platte laeuft nicht voll, auch nach dem Spiel nicht"""
+        roh = self.wild(3000, 8)
+        meldung = b'0024:err:some_library:some_function the same message again and again\n'
+        for fall, je, text in (('zu schnell', 4, 2**30), ('zu viel', 1, 6*2**20)):
+            with self.subTest(fall), mock.patch.object(mitte, 'JE_MAL', 2**18), mock.patch.object(mitte, 'TEXT', text):
+                p = self.w/fall/'Spiel.log'
+                p.parent.mkdir()
+                p.write_bytes(roh)
+                hoechstens, am_anfang = 0, []
+                with contextlib.closing(mitte.Raffer(p)) as raffer, p.open('ab', buffering=0) as h:
+                    for mal in range(100):
+                        if mal == 20:
+                            am_anfang.append(raffer.heil)
+                        if mal >= 20:       # bis dahin liest er, was das Spiel schrieb
+                            h.write(meldung*(je*2**18//len(meldung)-9))
+                            hoechstens = max(hoechstens, p.stat().st_blocks*512)
+                        rohlog.kuerzen(p, raffer)
+                    self.assertEqual([*am_anfang, raffer.heil], [True, False])
+                self.assertLessEqual(hoechstens, 2*rohlog.HOECHSTENS+je*2**18*2)
+                weg = rohlog.glaetten(p)
+                self.assertGreater(weg, 2**22)
+                self.assertLess(p.stat().st_size, rohlog.HOECHSTENS*2+min(text, 2**23))
+                d = self.lesen(p)
+                self.assertAlmostEqual(d['fehlt_MB'], weg/1e6, 1)
+                self.assertTrue(d['aus_der_mitte'])
+                self.assertGreater(len(d['bilder']), 2900)      # was vor dem Sturm war, ist noch da
+
+    def test_eine_volle_platte(self):
+        """Laesst sich nichts aufheben, wird das Protokoll trotzdem kurz gehalten, wie vorher, und das Spiel merkt nichts davon"""
+        p = self.w/'Spiel.log'
+        p.write_bytes(self.wild(4000, 3))
+        for fall in ('fremd', 'voll'):
+            with self.subTest(fall):
+                raffer = mitte.Raffer(p)
+                if fall == 'fremd':
+                    raffer.nummer += 1      # `glaetten` hat schon eine neue Datei daraus gemacht
+                with mock.patch.object(mitte, 'HOECHSTENS', 1000):
+                    self.assertEqual(rohlog.kuerzen(p, raffer), fall == 'voll')
+                self.assertEqual(raffer.heil, fall == 'fremd')
+                raffer.close()
+        self.assertGreater(rohlog.glaetten(p), 10**6)
+        self.assertGreater(self.lesen(p)['fehlt_MB'], 1)
+
+    def test_erst_auf_die_platte_dann_weg(self):
+        """Geht der Strom aus, darf nicht beides fehlen: Vor jedem Stanzen ist alles Aufgehobene wirklich auf der Platte. Geht das nicht, gilt es nicht als aufgehoben"""
+        roh, was, echt, neben = self.wild(6000, 5), [], fcntl.fcntl, self.w/'lauf5'/mitte.NAME
+        def merken(h, befehl, *mehr):
+            if befehl in (mitte.F_BARRIERFSYNC, rohlog.F_PUNCHHOLE):
+                was.append((befehl, neben.stat().st_size))
+            return echt(h, befehl, *mehr)
+        with mock.patch.object(fcntl, 'fcntl', merken):
+            self.spielen(roh, 5)
+        self.assertGreater(len(was), 2)
+        self.assertEqual([x for paar in zip(was[::2], was[1::2]) for x in paar], [x for _, n in was[1::2] for x in ((mitte.F_BARRIERFSYNC, n), (rohlog.F_PUNCHHOLE, n))])
+        p, was, ersetzen = self.w/'lauf5/Spiel.log', [], os.replace     # und am Ende die neue Datei, bevor es die beiden alten nicht mehr gibt
+        with mock.patch.object(fcntl, 'fcntl', lambda h, befehl, *mehr: (was.append((befehl, os.fstat(h.fileno()).st_size)), echt(h, befehl, *mehr))[1]), \
+                mock.patch.object(os, 'replace', lambda a, b: (was.append(('ersetzt', a.stat().st_size)), self.assertTrue(neben.exists()), ersetzen(a, b))):
+            self.assertEqual(rohlog.glaetten(p), 0)
+        self.assertEqual(was, [(mitte.F_BARRIERFSYNC, p.stat().st_size), ('ersetzt', p.stat().st_size)])
+        p = self.w/'Spiel.log'
+        p.write_bytes(roh)
+        with contextlib.closing(mitte.Raffer(p)) as raffer, mock.patch.object(mitte, 'F_BARRIERFSYNC', -1):
+            self.assertTrue(rohlog.kuerzen(p, raffer))      # kurz bleibt es trotzdem
+            self.assertFalse(raffer.heil)
+
+    def test_jede_grenze(self):
+        """Ein kurzes Protokoll mit vielen Fehlern, an 600 Stellen geteilt, auch mitten in einer Zeile: das Stueck dazwischen wie aus der Mitte, der Rest wie er war. Immer dieselben Bilder,
+        dieselben Fehler, und dahinter geht es genauso weiter"""
+        r, p = random.Random(6), self.w/'Spiel.log'
+        roh = re.sub(rb'(?m)^(GPUCLOCK [4ib] .*) 1$', lambda m: m[1]+(b' 0 3' if r.random() < .1 else b' 1'), self.wild(150, 6))
+        p.write_bytes(roh)
+        def lesen(text):
+            a = protokoll.Auftraege()
+            for z in io.BytesIO(text):
+                (a.gerafft if z.startswith((mitte.BILD, mitte.STAND)) else a.zeile)(z)
+            a.schluss()
+            return [b[:-1] for b in a.bilder], sum(b[-1] for b in a.bilder), a.fehler, a.gruende
+        soll = lesen(roh)
+        self.assertGreater(soll[2], 100)
+        for ab, bis in (sorted(r.randrange(2000, len(roh)-2000) for _ in range(2)) for _ in range(600)):
+            with p.open('rb') as h, contextlib.closing(mitte.Raffer(p)) as raffer:
+                raffer.weiter(h.fileno(), ab, bis)
+            with contextlib.closing(mitte.Kette(p)) as kette:
+                aus = io.BytesIO()
+                stelle = kette.schreiben(aus, bis) if kette else ab
+                self.assertEqual(lesen(roh[:kette.ab]+aus.getvalue()+roh[stelle:]) if kette else soll, soll, (ab, bis))
+            mitte.neben(p).unlink(missing_ok=True)
+
+    def test_ein_verdecktes_fenster(self):
+        """Dann kommt minutenlang kein Bild, und die Karte rechnet weiter. Im Speicher sammelt sich davon nichts an, und danach zaehlen die Bilder wie vorher"""
+        p = self.w/'Spiel.log'
+        p.touch()
+        with contextlib.closing(mitte.Raffer(p)) as raffer, mock.patch.object(mitte, 'OHNE_BILD', 5000):
+            raffer.a = protokoll.Auftraege()
+            nr, aus = 0, b''
+            for bild in [*range(1, 20), *[20]*3000, *range(21, 40)]:
+                for k in range(10):
+                    nr += 1
+                    aus += b'GPUCLOCK 4 %d %d %d %d %d 1\n' % (bild, nr*10**6, nr*10**6, nr*10**6+9*10**5, nr*10**6+9*10**5)
+                if bild != 20:
+                    aus += b'GPUCLOCK p %d %d %d %d %d 1\n' % (bild, nr*10**6, nr*10**6+9*10**5, nr*10**6+95*10**4, nr*10**6+95*10**4)
+                if len(aus) > 10**5 or bild == 39:
+                    aus = b''.join(raffer.zeilen(aus))
+                    self.assertLess(len(raffer.a.offen), 7000)
+                    aus = b''
+
+    def test_ein_langes_log(self):
+        """Im Paket: alle Minuten zaehlen, jede Sekunde hat ihre Bilder, die Zeilen zu Aussetzern sind da, auch die aus der Mitte, und das Log ist nicht groesser als vorher"""
+        rohlog.KOPF = 2**20
+        run = self.lauf(bilder=1)
+        roh = self.wild(9000, 4)
+        p = self.spielen(roh, 4)
+        for q in p.parent.iterdir():
+            q.replace(run/q.name)
+        ende = 10**12+9000*45*10**6
+        (run/'ram.tsv').write_text((run/'ram.tsv').read_text().splitlines(True)[0]+''.join('%d\t%d\t%d\t0\t0\t1\t0\t4.0\t0.5\t40\n' % (t, 2**30, 2**30) for t in range(10**12, ende, 10**9)))
+        with mock.patch.object(protokoll, 'ENDE_LANG', 10**5):
+            a = protokoll.packen(run, self.orte)
+            protokoll.protokoll_lesen(run/'Spiel.log', self.w/'text', lambda x: x, (10**5, 10**9))
+        kurz = (self.w/'text').read_bytes()
+        with zipfile.ZipFile(a['path']) as z:
+            s, text = json.loads(z.read('summary.json')), z.read('game.log')
+            bilder, sek = ([*csv.DictReader(io.StringIO(z.read(n).decode()))] for n in ('frames.csv', 'seconds.csv'))
+        n = s['frames_only_counted']
+        self.assertEqual((s['left_out_MB'], n['frames'] > 2000, 0 < n['from_min'] < n['to_min'] < 7), (0, True, True))
+        self.assertAlmostEqual(s['performance']['seconds']+s['performance']['menu_seconds'], float(bilder[-1]['t_s'])*7500/9000, delta=5)
+        self.assertGreater(s['performance']['frames'], len(bilder)-1500)
+        self.assertNotIn('', {x['fps'] for x in sek})
+        self.assertIn('A long session, and all of it counts here. Only frames.csv and game.log are shorter: they leave out most of what was between minute %d and %d.' % (n['from_min'], n['to_min']), a['summary'])
+        self.assertNotIn('GPUFRAME', text.decode())
+        self.assertNotIn('GPUSTATE', text.decode())
+        self.assertEqual([len(re.findall(rb'ended with error 1, inner 3, hang', x)) for x in (text, kurz)], [9000//700]*2)
+        self.assertLess(kurz.count(b'audio watch'), 45)         # was nicht zu Aussetzern gehoert, bleibt aus der Mitte weg
+        self.assertIn(b'MB left out here ...]', kurz)
+        self.assertEqual(len(s['menu_changes']), 9000//700)
+        self.assertIn('Minutes in the game world', self.auswerten(a['path']))
+
+    def test_aussetzer_haben_ihren_platz(self):
+        """Tausende Zeilen anderer Art nehmen den Zeilen zu Aussetzern keinen Platz weg"""
+        q = self.w/'viel.log'
+        with q.open('wb') as h:
+            for i in range(4000):
+                h.write(b'sound and picture: %d %s\n' % (i, b'x'*2000)+b'[winmac-hang] nr %d\n' % i)
+        protokoll.protokoll_lesen(q, self.w/'text', lambda x: x, (10**4, 10**4))
+        text = (self.w/'text').read_bytes()
+        self.assertEqual(text.count(b'[winmac-hang] nr '), 4000)
+        self.assertLess(len(text), protokoll.BLEIBT_HOECHSTENS+2*10**5)
 
 
 class VerloreneBilder(MitLauf):

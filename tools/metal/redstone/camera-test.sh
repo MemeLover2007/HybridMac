@@ -18,6 +18,7 @@ cat > "$work/test.cpp" <<'CPP'
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <array>
 using namespace std;
 typedef unsigned uint;
 #define thread
@@ -41,13 +42,14 @@ static Axes axes(const Cam &c)
     return {r0 * cr + u0 * sr, u0 * cr - r0 * sr, f};
 }
 static const double NAH = 0.1;
+static double SEITEN = 16 / 9.0;                             // what the title sees: how many times as wide as it is high
 static bool project(const Cam &c, V p, double &x, double &y, double &d)
 {
     const Axes a = axes(c);
     const V q = p - c.pos;
     const double z = dot(q, a.f), t = tan(c.fov / 2);
     if (z < 1e-3) return false;
-    x = dot(q, a.r) / (z * t * 16 / 9);
+    x = dot(q, a.r) / (z * t * SEITEN);
     y = dot(q, a.u) / (z * t);
     d = NAH / z;
     return true;
@@ -59,7 +61,7 @@ static bool strahl(const Szene &s, const Cam &c, double x, double y, V &p, V &ge
 {
     const Axes a = axes(c);
     const double t = tan(c.fov / 2);
-    const V dir = a.f + a.r * (x * t * 16 / 9) + a.u * (y * t);
+    const V dir = a.f + a.r * (x * t * SEITEN) + a.u * (y * t);
     double best = 1e30;
     geht = {0, 0, 0};
     if (s.boden && dir.y < -1e-6) best = -c.pos.y / dir.y;
@@ -223,6 +225,15 @@ int main(int argc, char **argv)
         const string groesse = to_string(w) + "x" + to_string(h) + " to " + to_string(oh);
         sag((groesse + ", fast turn of 6 degrees").c_str(), s, c, um(c, {0, 0, 0}, 6, 0.5), 0.1);
         sag((groesse + ", drive in a bend, traffic").c_str(), a, c, um(c, {0.05, 0, 1.0}, 1.8, 0, 0.3), 0.1);
+    }
+    // 16:10 and 21:9: the title sees more, and the picture shown says how much. Nothing may take it for 16:9.
+    for (const auto &[ow, oh, w, h] : {array{1920, 1200, 960, 600}, array{1920, 1200, 1280, 800}, array{2560, 1600, 1472, 920}, array{3456, 2160, 1280, 800}, array{3456, 2160, 1664, 1040},
+                                       array{2560, 1080, 1288, 544}, array{2560, 1080, 1720, 720},
+                                       array{3440, 1440, 1328, 560}, array{3440, 1440, 1720, 720}, array{3840, 1600, 1920, 800}}) {
+        W = w; H = h; OW = ow; OH = oh; SEITEN = double(ow) / oh;
+        const string groesse = to_string(w) + "x" + to_string(h) + " to " + to_string(ow) + "x" + to_string(oh);
+        sag((groesse + ", fast turn").c_str(), s, c, um(c, {0, 0, 0}, 6, 0.5), 0.1);
+        sag((groesse + ", bend, traffic").c_str(), a, c, um(c, {0.05, 0, 1.0}, 1.8, 0, 0.3), 0.1);
     }
     printf("%d bad\n", schlecht);
     return schlecht != 0;

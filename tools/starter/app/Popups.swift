@@ -9,13 +9,15 @@ extension Status {
     struct Popup: Decodable, Sendable, Identifiable {
         /// Is it meant for this Mac? `level`: yes or no
         struct Advice: Decodable, Sendable { let level, text: String }
-        /// `go`: where the window goes afterwards, "shaders", "native" (it makes them at once), "update", "amd" or nowhere
+        /// `go`: where the window goes afterwards, "shaders", "native" (it makes them at once), "update", "amd", "share" (a form in the browser) or nowhere
         struct Button: Decodable, Sendable, Identifiable { let id, title: String; let main: Bool; let go: String }
         let id, title, text: String
         let points: [String]
         let advice: Advice?
         let wait: Int
         let buttons: [Button]
+        var log: String?        // the name of the session log it is about, if it is about one
+        var shapes: Shapes?     // of the one with the screens (Shapes.swift)
     }
 
     /// Right after an update the files are newer than the window that is still open. If it cannot read these, it goes on without them.
@@ -26,22 +28,31 @@ extension Status {
 }
 
 extension Starter {
-    /// The one to show next, the first of the core. None while something runs or anything else is open, and none before the core has answered: the
-    /// game may have been started in Terminal meanwhile. One that was answered stays away for an hour, whatever the core says: if it could not write
-    /// the answer down, nobody is asked again and again. Before all others comes the one about new shaders. It comes with what the core says about those, once, and not
-    /// before the window of an update was opened anew.
-    var due: Status.Popup? {
-        guard core != nil, popup == nil, reading == 0, !replying, !busy, !checking, status?.running == false, installer.page == .none, openLog == nil, importing == nil, goingBack == nil,
-              notice == nil, switchTo == nil, question == nil, !showingKeys else { return nil }
-        if mustPrepare, !justUpdated, let first = shaders?.popups?.list.first(where: { !$0.buttons.isEmpty && answered[$0.id] == nil }) { return first }
-        return status?.popups?.list.first { !$0.buttons.isEmpty && (answered[$0.id].map { Date.now.timeIntervalSince($0) > 3600 } ?? true) }
+    /// Nothing runs and nothing is open. Not before the core has answered: the game may have been started in Terminal meanwhile.
+    var free: Bool {
+        core != nil && popup == nil && reading == 0 && !replying && !busy && !checking && status?.running == false && installer.page == .none && openLog == nil && importing == nil
+            && goingBack == nil && notice == nil && switchTo == nil && question == nil && !showingKeys && changingKeys == nil
     }
 
-    /// Opens it, if really nothing lies over the window: no sheet or question of a single card, no menu and no file dialog.
+    /// The one to show next, the first of the core. None while something runs or anything else is open. One that was answered stays away for an hour, whatever the
+    /// core says: if it could not write the answer down, nobody is asked again and again. Before all others comes the one about new shaders. It comes with what the core
+    /// says about those, once, and not before the window of an update was opened anew. Only why that happened comes earlier still, and how the picture should fill the
+    /// screen: that is said in a moment, and the shaders take long.
+    /// The question about a session never comes right after another window, and the log of that session opens by itself when the game ends. So it only comes when somebody
+    /// opens this window or comes back to it, with nothing else open in the minute before or since then, and not before it is known that there is no update.
+    var due: Status.Popup? {
+        guard free, newer == nil else { return nil }
+        let calm = quiet == nil && back.timeIntervalSince(closed) > 60
+        let next = status?.popups?.list.first { !$0.buttons.isEmpty && ($0.log == nil || calm) && (answered[$0.id].map { Date.now.timeIntervalSince($0) > 3600 } ?? true) }
+        if !["updated", "aspect"].contains(next?.id), mustPrepare, !justUpdated, let first = shaders?.popups?.list.first(where: { !$0.buttons.isEmpty && answered[$0.id] == nil }) { return first }
+        return next
+    }
+
+    /// Opens it, if really nothing lies over the window: no sheet or question of a single card, no menu and no file dialog. Then is also the moment for a new window.
     func showPopup() {
         let app = NSApplication.shared, mode = RunLoop.main.currentMode
-        guard let due, mode != .eventTracking, mode != .modalPanel, app.modalWindow == nil, app.windows.allSatisfy({ $0.attachedSheet == nil }) else { return }
-        popup = due
+        guard mode != .eventTracking, mode != .modalPanel, app.modalWindow == nil, app.windows.allSatisfy({ $0.attachedSheet == nil }) else { return }
+        if renews { renew() } else if let due { popup = due }
     }
 
     /// The window goes at once where the answer can be seen. The core writes it down and does what the button says.
@@ -54,8 +65,15 @@ extension Starter {
             if button.go == "native" { prepareShaders(all: true) }
             if button.go == "update" { install() }
             if button.go == "amd" { getAMD() }
+            if button.go == "share" { await openForm(for: popup.log) }
             replying = false
         }
+    }
+
+    /// MetalWatch's form with the numbers of this session in it. Only once "Share…" was clicked, and only the player can send it.
+    private func openForm(for name: String?) async {
+        guard let log = status?.logs.list.first(where: { $0.name == name }), let report = await report("world", "", on: log) else { return }
+        installer.outside.browse(report.link)
     }
 
     /// May HybridMac look for updates by itself?
@@ -77,7 +95,7 @@ struct OpenPopup: ViewModifier {
     @Held private var room = CGFloat.infinity
 
     func body(content: Content) -> some View {
-        let next = front && !popover ? starter.due?.id : nil
+        let next = !front || popover ? nil : starter.renews ? "new window" : starter.due?.id
         content
             .background(InFront { (front, popover) = ($0, popover && $0) })
             .onReceive(NotificationCenter.default.publisher(for: NSPopover.willShowNotification)) { _ in popover = true }
@@ -89,7 +107,9 @@ struct OpenPopup: ViewModifier {
                     if !Task.isCancelled, NSEvent.pressedMouseButtons == 0 { starter.showPopup() }      // not into a click. Then `next` is nil, and this ends
                 }
             }
-            .sheet(item: Binding { starter.popup } set: { _ in }) { PopupSheet(popup: $0, room: room).id($0.id) }
+            .sheet(item: Binding { starter.popup } set: { _ in }) { popup in
+                Group { if let shapes = popup.shapes { ShapeSheet(popup: popup, shapes: shapes) } else { PopupSheet(popup: popup, room: room) } }.id(popup.id)
+            }
     }
 }
 
@@ -167,13 +187,14 @@ struct PopupSheet: View {
             counted(popup.wait).hidden().overlay { counted(left).fixedSize() }          // always as wide as with the number, or it would move just before a click
         }
         .monospacedDigit()
-        .buttonStyle(.push(button.main ? .main : .normal)).keyboardShortcut(!awake ? nil : button.main ? .defaultAction : .cancelAction).disabled(left > 0)
+        // What opens a form with the numbers of a session or changes the settings needs a click: nobody does that by accident, with a Return that was meant for something else
+        .buttonStyle(.push(button.main ? .main : .normal)).keyboardShortcut(!awake || button.go == "share" || button.id == "use" ? nil : button.main ? .defaultAction : .cancelAction).disabled(left > 0)
         .accessibilityLabel(button.title).accessibilityHint(left > 0 ? "Please read this first. The buttons work after \(popup.wait) seconds." : "")
     }
 }
 
 /// As long as a sheet is open macOS lets nobody quit the app or shut down the Mac. This one does: it was not answered then, and comes again.
-private struct NotInTheWay: NSViewRepresentable {
+struct NotInTheWay: NSViewRepresentable {
     final class Place: NSView {
         override func viewDidMoveToWindow() { window?.preventsApplicationTerminationWhenModal = false }
     }

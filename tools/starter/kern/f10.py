@@ -19,12 +19,17 @@ from . import kopie, optionen as o, umstieg, wache
 # Name in settings.ini: (Option im Fenster, {Wert unter F10: Wert im Fenster})
 AN_AUS = {'on': 'on', 'off': 'off'}
 IM_FENSTER = {'frame_generation': ('frame_generation', {'off': 'off', 'metalfx': 'on', 'redstone': 'redstone'}), 'anti_lag': ('anti_lag', AN_AUS),
-              'first_person': ('first_person', AN_AUS)}
+              'first_person': ('first_person', AN_AUS), 'mouse_speed': ('mouse_speed', {'%gx' % n: n for n in (0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0)}),
+              'mouse_updown': ('mouse_updown', {'%gx' % n: n for n in (0.5, 0.75, 1.0, 1.25, 1.5, 2.0)}),
+              'mouse_aim': ('mouse_aim', {'%gx' % n: n for n in (0.25, 0.5, 0.75, 1.0, 1.25, 1.5)}), **{n: (n, AN_AUS) for n in o.WEICH},
+              'vignette': ('vignette', {'%d%%' % n: n for n in range(0, 101, 10)})}
 # Name in settings.ini: (Abschnitt, wie es unter F10 heisst, Option im Fenster, der es vorgeht, was ohnehin gilt: Das zu waehlen ist wie "default")
 ALLEIN = {'upscaler': ('picture', 'Upscaler', 'fsr4', 'temporal'), 'present_filter': ('picture', 'Window scaling', '', 'metalfx'),
           'frame_counter': ('picture', 'Frame-rate counter', 'hud', 'off'), 'hdr_look': ('picture', 'HDR: dark tones, colours', '', 'like SDR'),
-          'mouse_speed': ('controls', 'Mouse look speed', '', '1x'), 'control_scheme': ('controls', 'Control scheme in the game', '', '')}
-WERT = re.compile(r'[\w.+-][\w .+-]{0,31}')
+          'control_scheme': ('controls', 'Control scheme in the game', '', '')}
+# Was sich auch im Fenster waehlen laesst, mit denselben Werten wie unter F10 (options.rs). Der erste ist die Vorgabe
+AUCH_HIER = {'control_scheme': ('default', 'classic')}
+WERT = re.compile(r'[\w.+-][\w .+%-]{0,31}')
 
 
 def datei(orte):
@@ -62,13 +67,36 @@ def _gemerkt(orte):
     return {}, {}
 
 
+def tempo(orte):
+    """Bis es den Regler im Fenster gab, stand das Tempo der Maus hier. Es gilt, bis auswahl.json eines hat: {'mouse_speed': 2.0}, oder nichts"""
+    with contextlib.suppress(OSError, ValueError, LookupError, TypeError, AttributeError):
+        return {'mouse_speed': IM_FENSTER['mouse_speed'][1][json.loads(datei(orte).read_text(encoding='utf-8'))['lines']['mouse_speed']]}
+    return {}
+
+
 def _gilt(orte):
     """{Name: Wert}, womit der naechste Start beginnt. Bei einem aelteren Programm (nach einem Update mit "Later") bleibt ein anderer Hochrechner so lange liegen: orte.py, hochrechner_bleibt"""
     zeilen = _gemerkt(orte)[0]
     return {n: w for n, w in zeilen.items() if n != 'upscaler'} if ohne_fsr4(zeilen) and not orte.hybrid.hochrechner_bleibt else zeilen
 
 
+def gewaehlt(orte, name):
+    """Womit der naechste Start beginnt, '' = mit der Vorgabe"""
+    return _gilt(orte).get(name, '')
+
+
+def waehlen(orte, name, wert):
+    """Im Fenster gewaehlt. Ein Spiel, das gerade laeuft, behaelt seines, und danach wird nur aufgehoben, was dort jemand umgestellt hat (aufheben)"""
+    if wert not in AUCH_HIER.get(name, ()):
+        raise ValueError('"%s" is %s, not "%s".' % (name, ', '.join(AUCH_HIER[name]), wert) if name in AUCH_HIER else 'There is no "%s" to choose here. There is %s.' % (name, ' and '.join(AUCH_HIER)))
+    zeilen, neben = _gemerkt(orte)
+    zeilen.pop(name, None)
+    _merken(orte, dict(zeilen, **({name: wert} if wert != AUCH_HIER[name][0] else {})), neben)
+
+
 def _merken(orte, zeilen, neben):
+    if 'mouse_speed' not in _auswahl(orte):
+        zeilen = dict(zeilen, **{n: '%gx' % w for n, w in tempo(orte).items()})
     if zeilen:
         wache.ablegen(datei(orte), dict(lines=zeilen, beside={n: w for n, w in neben.items() if n in zeilen}))
     else:
@@ -107,7 +135,7 @@ def aufheben(orte, profil, ziel, wahl, davor, sauber):
     # Hat jemand im Fenster dieselbe Option umgestellt, waehrend das Spiel lief, gilt, was spaeter kam
     spaeter = bool(auswahl) and wo.stat().st_mtime_ns > p.stat().st_mtime_ns
     ueberholt = lambda n: spaeter and n in auswahl and auswahl[n] != damals.get(n, auswahl[n])
-    neu = {n: w for n, w in neu.items() if n in auswahl and auswahl[n] != w and not ueberholt(n)}
+    neu = {n: w for n, w in neu.items() if auswahl and auswahl.get(n, wahl[n]) != w and not ueberholt(n)}
     if neu:
         auswahl = dict(auswahl, **neu)
         wache.ablegen(wo, auswahl)
@@ -142,6 +170,11 @@ def satz(orte):
 def ohne_fsr4(zeilen):
     """Rechnet damit weder FSR 4 noch MetalFX "temporal"? Dann sagt auch das Protokoll nichts von FSR 4, und das ist kein Fehler"""
     return (zeilen or {}).get('upscaler') in ('spatial', 'bilinear')
+
+
+def anderer_hochrechner(orte):
+    """Hat jemand im Spiel einen gewaehlt, der FSR 4 und MetalFX vorgeht? Auch wenn ihn das Programm von jetzt noch nicht behaelt (_gilt): Mit dem naechsten gilt er wieder"""
+    return ohne_fsr4(_gemerkt(orte)[0])
 
 
 def neben(orte, option, geht=True):

@@ -8,6 +8,7 @@
 #import <Metal/Metal.h>
 #include <stdatomic.h>
 #include <math.h>
+#include <string.h>
 
 enum { IG_PAD = 1, IG_KEYS, IG_DRIVE, IG_CLASSIC, IG_CLASSIC_DRIVE, IG_COUNT };
 enum { IG_W = 760, IG_H = 46, IG_SCALE = 2, IG_COLS = IG_W * IG_SCALE, IG_ROWS = IG_H * IG_SCALE };
@@ -77,8 +78,33 @@ static void ig_shape(CGContextRef c, int i, double x, double y)
     CGContextStrokePath(c);
 }
 
-// RGBA with straight alpha, as the bridge's existing overlay sampler expects.
-static NSData *ig_pixels(int layout)
+// Keys of the player's own (WINMAC_KEY_BINDINGS): what stands on the eight keys of a keyboard's layout.
+enum { IG_KEYS_SHOWN = 8, IG_NAMES_MAX = 256 };
+
+static NSArray<NSString *> *ig_words(const char *names, size_t length)
+{
+    if (!names || !length || length >= IG_NAMES_MAX) return nil;
+    NSString *all = [[NSString alloc] initWithBytes:names length:length encoding:NSUTF8StringEncoding];
+    NSArray<NSString *> *words = [all componentsSeparatedByString:@"\t"];
+    return words.count == IG_KEYS_SHOWN ? words : nil;
+}
+
+// `size` or as much less as `word` needs to fit into `room`.
+static CTFontRef ig_fitting(NSString *word, double size, double room)
+{
+    CTFontRef font = CTFontCreateUIFontForLanguage(kCTFontUIFontEmphasizedSystem, size, NULL);
+    if (!font) return NULL;
+    NSAttributedString *text = [[NSAttributedString alloc] initWithString:word attributes:@{(__bridge NSString *)kCTFontAttributeName: (__bridge id)font}];
+    CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)text);
+    double wide = CTLineGetTypographicBounds(line, NULL, NULL, NULL);
+    CFRelease(line);
+    if (wide <= room) return font;
+    CFRelease(font);
+    return CTFontCreateUIFontForLanguage(kCTFontUIFontEmphasizedSystem, size * room / wide, NULL);
+}
+
+// RGBA with straight alpha, as the bridge's existing overlay sampler expects. `own`: what stands on the keys, or nil.
+static NSData *ig_drawn(int layout, NSArray<NSString *> *own)
 {
     if (layout <= 0 || layout >= IG_COUNT) return nil;
     const BOOL pad = layout == IG_PAD;
@@ -92,6 +118,7 @@ static NSData *ig_pixels(int layout)
         keys[1] = @"R";
         keys[2] = drive ? @"C" : @"Space";
     }
+    for (int i = 0; own && i < IG_KEYS_SHOWN; ++i) keys[i] = own[i];
     NSMutableData *img = [NSMutableData dataWithLength:IG_COLS * IG_ROWS * 4];
     CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     CGContextRef c = CGBitmapContextCreate(img.mutableBytes, IG_COLS, IG_ROWS, 8, IG_COLS * 4, space,
@@ -126,7 +153,9 @@ static NSData *ig_pixels(int layout)
             double w = keys[i].length > 3 ? 50 : keys[i].length > 1 ? 36 : 28;
             ig_box(c, CGRectMake(mid - w / 2, 8, w, 29), 6, 0.51, 0.60, 0.72, 1);
             ig_box(c, CGRectMake(mid - w / 2, 10.5, w, 26.5), 6, 0.94, 0.96, 0.99, 1);
-            ig_word(c, keys[i].length > 1 ? small : font, keys[i], mid, 24, 0x0b1626);
+            CTFontRef fitting = own ? ig_fitting(keys[i], keys[i].length > 1 ? 12.5 : 14.0, w - 5) : NULL;
+            ig_word(c, fitting ? fitting : keys[i].length > 1 ? small : font, keys[i], mid, 24, 0x0b1626);
+            if (fitting) CFRelease(fitting);
         }
     }
     CFRelease(small); CFRelease(font); CGContextRelease(c);
@@ -138,11 +167,77 @@ static NSData *ig_pixels(int layout)
     return img;
 }
 
+static NSData *ig_pixels(int layout)
+{
+    return ig_drawn(layout, nil);
+}
+
+static id<MTLTexture> ig_made(id<MTLDevice> gpu, NSData *pixels)
+{
+    MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+        width:IG_COLS height:IG_ROWS mipmapped:NO];
+    desc.storageMode = MTLStorageModeShared;
+    desc.usage = MTLTextureUsageShaderRead;
+    id<MTLTexture> t = pixels ? [gpu newTextureWithDescriptor:desc] : nil;
+    [t replaceRegion:MTLRegionMake2D(0, 0, IG_COLS, IG_ROWS) mipmapLevel:0 withBytes:pixels.bytes bytesPerRow:IG_COLS * 4];
+    return t;
+}
+
+// The names of now, and the pictures of the last few: getting in and out of a car goes back and forth between two. Only the
+// serialized presenter writes here; the worker has the picture and its phase alone.
+enum { IG_OWN = 8 };
+static char ig_names[IG_NAMES_MAX];
+static struct { char names[IG_NAMES_MAX]; int layout; } ig_own[IG_OWN];
+static _Atomic int ig_own_phase[IG_OWN];  // as in ig_texture
+static id<MTLTexture> ig_own_image[IG_OWN];
+
+// Eight words with a tab between them, or none for the keys that are drawn here anyway.
+static int ig_name(const char *names, size_t length)
+{
+    ig_names[0] = 0;
+    if (!length) return 1;
+    if (!ig_words(names, length) || memchr(names, 0, length)) return 0;
+    memcpy(ig_names, names, length);
+    ig_names[length] = 0;
+    return 1;
+}
+
+static NSData *ig_pixels_named(int layout, const char *names)
+{
+    return ig_drawn(layout, ig_words(names, strlen(names)));
+}
+
+// The picture of a keyboard's layout with the names of now. A place is only used again when seven others have come after it, and
+// that takes seconds: no frame on its way still reads its texture.
+static id<MTLTexture> ig_texture_named(id<MTLDevice> gpu, int layout)
+{
+    static unsigned next;
+    int at = 0;
+    while (at < IG_OWN && (ig_own[at].layout != layout || strcmp(ig_own[at].names, ig_names))) at++;
+    if (at < IG_OWN) return atomic_load_explicit(&ig_own_phase[at], memory_order_acquire) == 2 ? ig_own_image[at] : nil;
+    at = (int)(next % IG_OWN);
+    if (atomic_load_explicit(&ig_own_phase[at], memory_order_acquire) == 1) return nil;
+    next++;
+    ig_own[at].layout = layout;
+    memcpy(ig_own[at].names, ig_names, sizeof ig_names);
+    atomic_store_explicit(&ig_own_phase[at], 1, memory_order_relaxed);
+    NSString *names = @(ig_names);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        @autoreleasepool {
+            id<MTLTexture> t = ig_made(gpu, ig_pixels_named(layout, names.UTF8String));
+            ig_own_image[at] = t;
+            atomic_store_explicit(&ig_own_phase[at], t ? 2 : 3, memory_order_release);
+        }
+    });
+    return nil;
+}
+
 // Only the serialized presenter asks. A worker prepares a layout once. Never modify a texture
 // the GPU may still be reading. At most five small textures for the one device of this bridge.
 static id<MTLTexture> ig_texture(id<MTLDevice> gpu, int layout)
 {
     if (!gpu || layout <= 0 || layout >= IG_COUNT) return nil;
+    if (ig_names[0] && layout != IG_PAD) return ig_texture_named(gpu, layout);
     static _Atomic int phase[IG_COUNT];  // 0 cold, 1 preparing, 2 available, 3 failed
     static id<MTLTexture> images[IG_COUNT];
     int status = atomic_load_explicit(&phase[layout], memory_order_acquire);
@@ -151,17 +246,8 @@ static id<MTLTexture> ig_texture(id<MTLDevice> gpu, int layout)
     atomic_store_explicit(&phase[layout], 1, memory_order_relaxed);
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         @autoreleasepool {
-            NSData *pixels = ig_pixels(layout);
-            MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
-                width:IG_COLS height:IG_ROWS mipmapped:NO];
-            desc.storageMode = MTLStorageModeShared;
-            desc.usage = MTLTextureUsageShaderRead;
-            id<MTLTexture> t = pixels ? [gpu newTextureWithDescriptor:desc] : nil;
-            if (t) {
-                [t replaceRegion:MTLRegionMake2D(0, 0, IG_COLS, IG_ROWS) mipmapLevel:0
-                       withBytes:pixels.bytes bytesPerRow:IG_COLS * 4];
-                images[layout] = t;
-            }
+            id<MTLTexture> t = ig_made(gpu, ig_pixels(layout));
+            if (t) images[layout] = t;
             atomic_store_explicit(&phase[layout], t ? 2 : 3, memory_order_release);
         }
     });

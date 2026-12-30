@@ -3,17 +3,18 @@
 //!
 //! One message of UTF-8 text, its fields apart by [`SEP`], the items of a field that is a list by [`PART`]:
 //!
-//! 1. `HM2`
+//! 1. `HM3`
 //! 2. the pages' names (a list), and which one is shown
 //! 3. the row the cursor is on, of those sent
 //! 4. what the menu does: 0 it shows a page, 1 a value is being chosen, 2 it asks, 3 the game is closing
 //! 5. how many rows follow
 //! 6. the text below them, a line on how the option stands, 1 if that line is a warning
 //! 7. the line above the keys
-//! 8. four fields a row: the option's key (for its symbol), its name, its value and how that is drawn: `on` and `off` (a switch),
+//! 8. whose keys or buttons the last line names (`super::Hand`): 0 all of them, 1 the keyboard's, 2 PlayStation's, 3 Xbox's, 4 Nintendo's
+//! 9. four fields a row: the option's key (for its symbol), its name, its value and how that is drawn: `on` and `off` (a switch),
 //!    `choice`, `action` (it does something), `none`, or `ask` with the number of the answer the cursor is on (the value is the list
 //!    of answers)
-//! 9. a controller's buttons and their keys, two fields each
+//! 10. a controller's buttons and their keys, two fields each
 //!
 //! `None` where something does not go into that form: the classic panel is shown.
 
@@ -54,6 +55,9 @@ fn inherited(opt: &Opt) -> String {
         Target::HdrLook => now(Live::HdrLook),
         Target::AntiLag => now(Live::AntiLag),
         Target::FirstPerson => Some(u32::from(crate::first_person::on())),
+        Target::Effect(effect) => Some(u32::from(winmac_gpu::screen_effects::there(effect))),
+        // (The window has more steps than the menu.)
+        Target::Vignette => return format!("{}%", winmac_gpu::vignette::percent()),
         Target::Upscaler | Target::Control(_) => None,
     };
     value
@@ -69,8 +73,8 @@ fn setting(opt: &Opt, edit: Option<usize>) -> [String; 4] {
         None => inherited(opt),
     };
     let style = match (opt.def.target, value.as_str()) {
-        (Target::FrameCounter | Target::FirstPerson | Target::AntiLag, "On") => "on",
-        (Target::FrameCounter | Target::FirstPerson | Target::AntiLag, "Off") => "off",
+        (Target::FrameCounter | Target::FirstPerson | Target::AntiLag | Target::Effect(_), "On") => "on",
+        (Target::FrameCounter | Target::FirstPerson | Target::AntiLag | Target::Effect(_), "Off") => "off",
         _ => "choice",
     };
     [opt.def.key.to_owned(), opt.def.label.to_owned(), value, style.to_owned()]
@@ -114,7 +118,7 @@ pub(super) fn message(s: &State, keys: &[(&'static str, String)]) -> Option<Vec<
         Item::Quit => (if mode == 2 { QUESTION[1] } else { QUIT_ABOUT }, String::new()),
     };
     let mut fields = vec![
-        "HM2".to_owned(),
+        "HM3".to_owned(),
         PAGES.map(page_name).join(PART),
         page.to_string(),
         at.checked_sub(top)?.to_string(),
@@ -124,6 +128,7 @@ pub(super) fn message(s: &State, keys: &[(&'static str, String)]) -> Option<Vec<
         s.menu.note.clone().unwrap_or(status),
         u8::from(s.menu.note.is_some()).to_string(),
         KEYS_TITLE.to_owned(),
+        (s.menu.hand as u8).to_string(),
     ];
     for (i, item) in rows.iter().enumerate() {
         fields.extend(match *item {
@@ -142,11 +147,11 @@ pub(super) fn message(s: &State, keys: &[(&'static str, String)]) -> Option<Vec<
 #[cfg(test)]
 mod tests {
     use super::super::super::SETTINGS;
-    use super::super::{Menu, Page, on_page};
+    use super::super::{Hand, Menu, Page, on_page};
     use super::*;
 
     /// Where the rows begin.
-    const FIRST: usize = 10;
+    const FIRST: usize = 11;
 
     fn fresh() -> State {
         let opts = SETTINGS.iter().map(|def| Opt { def, wanted: None }).collect();
@@ -171,11 +176,11 @@ mod tests {
         for (page, classic, place) in (0..PAGES.len()).flat_map(|p| [(p, false, 0), (p, true, 0), (p, false, 1), (p, true, 1)]) {
             let mut s = fresh();
             s.menu.page = page;
-            let keys = if PAGES[page] == Page::Controls { crate::modules::gameinput::keys_of_buttons(classic, true, |_| place) } else { Vec::new() };
+            let keys = if PAGES[page] == Page::Controls { crate::modules::gameinput::keys_of_buttons(classic, true, false, |_| place) } else { Vec::new() };
             for at in 0..items(&s, page).len() {
                 s.menu.cursor[page] = at;
                 let f = fields(&s, &keys);
-                assert_eq!((f[0].as_str(), f[1].as_str()), ("HM2", "Picture\x1eControls\x1eGame"));
+                assert_eq!((f[0].as_str(), f[1].as_str()), ("HM3", "Picture\x1eControls\x1eGame"));
                 assert_eq!((&f[2], &f[3], f[4].as_str()), (&page.to_string(), &at.to_string(), "0"));
                 let names: Vec<_> = f[FIRST..].chunks(4).take(f[5].parse().unwrap()).map(|r| r[1].clone()).collect();
                 let mut all: Vec<_> = on_page(&s, page).iter().map(|&o| s.opts[o].def.label.to_owned()).collect();
@@ -196,7 +201,7 @@ mod tests {
         for page in 0..PAGES.len() {
             let mut s = fresh();
             s.menu.page = page;
-            let keys = if PAGES[page] == Page::Controls { crate::modules::gameinput::keys_of_buttons(false, true, |_| 0) } else { Vec::new() };
+            let keys = if PAGES[page] == Page::Controls { crate::modules::gameinput::keys_of_buttons(false, true, false, |_| 0) } else { Vec::new() };
             for (at, o) in on_page(&s, page).into_iter().enumerate() {
                 s.menu.cursor[page] = at;
                 for edit in 0..=s.opts[o].def.choices.len() {
@@ -226,6 +231,15 @@ mod tests {
         }
     }
 
+    /// The window has more steps than the menu, so at default the row has the number itself.
+    #[test]
+    fn the_vignette_row_says_how_much_there_is() {
+        let def = SETTINGS.iter().find(|d| d.target == Target::Vignette).unwrap();
+        let [key, label, now, style] = setting(&Opt { def, wanted: None }, None);
+        assert_eq!((key.as_str(), label.as_str(), style.as_str()), ("vignette", "Vignette", "choice"));
+        assert!(now.strip_suffix('%').is_some_and(|n| n.parse::<u32>().is_ok_and(|n| n <= 100)), "{now}");
+    }
+
     /// The way out, its question with Cancel first, and the moment in which the game closes.
     #[test]
     fn quitting_shows_the_question_and_its_answers() {
@@ -243,6 +257,13 @@ mod tests {
             assert_eq!((f[4].as_str(), f[6].as_str()), ("2", QUESTION[1]));
             keep(&format!("ask-{answer}"), &s, &[]);
         }
+        for hand in [Hand::Keys, Hand::PlayStation, Hand::Xbox, Hand::Nintendo] {
+            (s.menu.hand, s.menu.asked) = (hand, None);
+            keep(&format!("hand-{hand:?}"), &s, &[]);
+            s.menu.asked = Some(0);
+            keep(&format!("hand-ask-{hand:?}"), &s, &[]);
+        }
+        s.menu.hand = Hand::Any;
         (s.menu.asked, s.menu.ending) = (None, true);
         assert_eq!(row(&s), ["quit", "Closing the game.", "", "none"]);
         assert_eq!(fields(&s, &[])[4], "3");

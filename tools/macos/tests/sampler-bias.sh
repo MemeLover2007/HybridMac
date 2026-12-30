@@ -1,11 +1,13 @@
 #!/bin/sh
-# Which level of a texture is read by a sampler with a level-of-detail bias, with WINMAC_M4_LODBIAS=1 and without. Needs an M5 or newer and Apple's toolkit, no game.
+# Which level of a texture is read by a sampler with a level-of-detail bias, with WINMAC_M4_LODBIAS=1 and without. Needs Apple's toolkit, no game, and an M5 or newer, or an older chip
+# whose driver says that a sampler can hold the bias (M4 Pro and M4 Max in macOS 27.2.1).
 #
 # Builds the Objective-C source inside metal-bridge.sh with a main of its own, and takes its real way from DXIL to a Metal program (convert) and its real samplers
-# (make_sampler). Level k of the texture holds the number k, so what a program reads is the level. Three ways are compared:
+# (make_sampler). Level k of the texture holds the number k, so what a program reads is the level. These ways are compared:
 #   M1 to M4            the converter puts code into the programs that adds the bias it finds beside the heap's entry
 #   M5, switch off      the converter leaves that code out, the bias is lost
 #   M5 and M6, switch on     the bias is in the Metal sampler
+#   M4, switch on            the programs have that code, but find a bias of 0 beside the entry: the sampler alone adds it, and only once
 # From one column to the next the programs ask for a level 1/8 further on. So a bias of -1.5 is right if each column reads what the one 12 columns before it reads
 # without a bias: that holds for the limits of the levels too, which come after the bias.
 #
@@ -191,7 +193,10 @@ int main(int argc, char **argv)
     struct init_args i = { ABI, 0, (u64)(uintptr_t)&completion, (u64)(uintptr_t)&errors, (u64)(uintptr_t)&gpu_ns };
     init(&i);
     if (!i.ok) { printf("skipped: no Metal here (%s)\n", i.err); return 77; }
-    if (gpu_family < 1010) { printf("skipped: %s adds a bias in the programs, the switch is for M5 and newer\n", device.name.UTF8String); return 77; }
+    // The starter asks the same (tools/einrichten/geraet.py). It is not in Apple's headers.
+    const SEL can = NSSelectorFromString(@"supportsExtendedSamplerLODBiasRange");
+    const int m5 = gpu_family >= 1010, holds = m5 || ([device respondsToSelector:can] && ((BOOL (*)(id, SEL))[(NSObject *)device methodForSelector:can])(device, can));
+    if (!holds) { printf("skipped: %s adds a bias in the programs, and its driver does not say that a sampler can hold it\n", device.name.UTF8String); return 77; }
     asks = [device newCommandQueue];
     NSError *e = nil;
     id<MTLLibrary> l = [device newLibraryWithSource:@"[[vertex]] metal::float4 corner(metal::uint i [[vertex_id]]) { return metal::float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 0, 1); }" options:nil error:&e];
@@ -217,14 +222,15 @@ int main(int argc, char **argv)
         for (int fixed = 0; fixed < 2; fixed++) for (int b = 0; b < (fixed ? 1 : 4); b++) for (int least = 0; least < 2; least++) @autoreleasepool {
             if (fixed && read == 4) continue;
             const float bias = biases[b], low = least ? 1.25f : 0;
-            float plain[COLUMNS], older[COLUMNS], off[COLUMNS], on[COLUMNS], next[COLUMNS];
+            float plain[COLUMNS], older[COLUMNS], off[COLUMNS], on[COLUMNS], next[COLUMNS], m4[COLUMNS];
             NSString *folder = @(argv[1]);
-            if (!reads(folder, compute, read, fixed, 1010, 1, 0, low, plain) || !reads(folder, compute, read, fixed, 1009, 0, bias, low, older) || !reads(folder, compute, read, fixed, 1010, 0, bias, low, off)
-                || !reads(folder, compute, read, fixed, 1010, 1, bias, low, on) || !reads(folder, compute, read, fixed, 1011, 1, bias, low, next)) return 1;
+            // An older chip does not take programs made for an M5.
+            if (!reads(folder, compute, read, fixed, m5 ? 1010 : 1009, 1, 0, low, plain) || !reads(folder, compute, read, fixed, 1009, 0, bias, low, older) || !reads(folder, compute, read, fixed, 1009, 1, bias, low, m4)) return 1;
+            if (m5 && (!reads(folder, compute, read, fixed, 1010, 0, bias, low, off) || !reads(folder, compute, read, fixed, 1010, 1, bias, low, on) || !reads(folder, compute, read, fixed, 1011, 1, bias, low, next))) return 1;
             const int columns = (int)lroundf(bias * 8);
             of++;
-            if (!moved(on, plain, columns) || !moved(next, plain, columns)) { wrong++; printf("  %s in %s, bias %g, %s sampler: NOT the level it asks for\n", names[read], compute ? "compute" : "pixels", bias, fixed ? "static" : "heap"); }
-            lost += moved(off, plain, 0);
+            if (!moved(m4, plain, columns) || (m5 && (!moved(on, plain, columns) || !moved(next, plain, columns)))) { wrong++; printf("  %s in %s, bias %g, %s sampler: NOT the level it asks for\n", names[read], compute ? "compute" : "pixels", bias, fixed ? "static" : "heap"); }
+            lost += !m5 || moved(off, plain, 0);
             older_adds &= moved(older, plain, columns);
             older_leaves &= moved(older, plain, 0);
         }
@@ -233,7 +239,8 @@ int main(int argc, char **argv)
         printf("  %-22s in %-7s M1 to M4: %s\n", names[read], compute ? "compute" : "pixels", older_adds ? "the same levels" : older_leaves ? "leave the bias out" : "SOMETHING ELSE");
         if (gradients ? !older_adds && !older_leaves : !older_adds) wrong++;
     }
-    printf("M5 with the switch: %d of %d cases read the level asked for with the bias; without it %d of %d lose the bias\n", of - wrong, of, lost, of);
+    if (m5) printf("M4, M5 and M6 with the switch: %d of %d cases read the level asked for with the bias; without it %d of %d on an M5 lose the bias\n", of - wrong, of, lost, of);
+    else printf("M4 with the switch: %d of %d cases read the level asked for with the bias\n", of - wrong, of);
     return wrong || lost != of;       // without the switch nothing may change, or this proves nothing
 }
 TEST
@@ -241,7 +248,7 @@ TEST
 
 xcrun clang++ -arch arm64 -std=c++20 -mmacosx-version-min=26.0 -O1 -fobjc-arc -w -I"$root/tools/metal/bridge" -x objective-c++ -c "$root/tools/metal/bridge/redstone-glue.h" -o "$tmp/redstone.o"
 xcrun clang -arch arm64 -O1 -mmacosx-version-min=26.0 -fobjc-arc -w -I"$root/tools/metal/bridge" "$tmp/check.m" "$root/tools/macos/dualsense.m" "$tmp/redstone.o" -o "$tmp/check" \
-    -framework Metal -framework MetalFX -framework QuartzCore -framework Foundation -framework AppKit -framework GameController -framework CoreHaptics -framework IOKit -lz -lc++
+    -framework Metal -framework MetalFX -framework QuartzCore -framework Foundation -framework AppKit -framework GameController -framework CoreHaptics -framework ImageIO -framework IOKit -lz -lc++
 r=0
 env WINMAC_METAL_NO_CACHE=1 WINMAC_MSC_LIB="$lib/libmetalirconverter.dylib" "$tmp/check" "$tmp" > "$tmp/said" 2>&1 || r=$?
 grep -v -e '^winmac_metal' -e '^GPUCLOCK' -e '^\[metal-shaderconverter\]' "$tmp/said" || true

@@ -25,7 +25,7 @@ LOG_AN = 'The session log is on from now on: after a game you can share with one
 SATZ_LOG = LOG_AN+' You can switch it off on the tab Performance.'
 SATZ_HDR = ('HDR is on from now on, if your screen can show it: brighter sun, sky and lamps. How bright they get you choose in the game, under Settings, Display, HDR calibration. '
             'You can switch it off on the tab Picture.')
-SATZ_REDSTONE = ('Frame generation is on from now on, with AMD Redstone: it is ready, and we recommend it for your Mac. If you like it better without, choose "Off" or '
+SATZ_REDSTONE = ('Frame generation is on from now on, with AMD Redstone: it is ready, and I recommend it for your Mac. If you like it better without, choose "Off" or '
                  '"Apple MetalFX".')
 NUR_DUALSENSE = 'This version takes a DualSense only. For another one choose "Controller (backup)", or run Setup once.'
 
@@ -71,8 +71,10 @@ def redstone_merker(orte):
 
 
 def redstone_kommt(lage, wunsch):
-    """Geht Redstone hier von selbst an, sobald es da ist?"""
-    return lage.fuer_redstone and wunsch['frame_generation'] == 'off' and not lage.bilder_gewaehlt and not redstone_merker(lage.orte).exists()
+    """Geht Redstone hier von selbst an, sobald es da ist? Nur in den Formaten, in denen es im Spiel schon lief (optionen.REDSTONE_GEFAHREN): 16:9 und 16:10. 16:9 ist es auch, wenn
+    das Programm hier das gewaehlte Format nicht kann."""
+    lief = wunsch['aspect'] in {form for form, _, _ in o.REDSTONE_GEFAHREN}
+    return lage.fuer_redstone and (lief or bool(o.sperre('aspect', wunsch['aspect'], wunsch, lage))) and wunsch['frame_generation'] == 'off' and not lage.bilder_gewaehlt and not redstone_merker(lage.orte).exists()
 
 
 def gelesen(lage, wunsch, klar=()):

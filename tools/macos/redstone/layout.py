@@ -5,11 +5,15 @@
 derselben Tafel entstehen die Gewichte (weights.py), die Zahlen in unseren Kernen (metal) und der Plan (plan.py). Alles in Bytes.
 
 Orte und Abstaende sind bei jeder Ausgabe dieselben: Der Arbeitspuffer reicht fuer 3840x2160, eine kleinere Ausgabe fuellt von jedem Feld nur die linke obere Ecke. Mit der Ausgabe
-aendert sich, wie viele Punkte ein Feld hat, mit der inneren Groesse nur, wie gross Tiefe und Bewegung herein kommen."""
+aendert sich, wie viele Punkte ein Feld hat, mit der inneren Groesse nur, wie gross Tiefe und Bewegung herein kommen.
+
+Breiter als 3840 oder hoeher als 2160 geht es nicht: Dafuer hat AMD ein zweites Netz mit groesseren Feldern, das hier nicht dabei ist. Fuer 16:10 endet es also bei 3456x2160, fuer
+21:9 bei 3840x1620. Ob ein Feld passt und keines ein anderes trifft, rechnet pruefen/test_redstone.py fuer jede Ausgabe nach (Room)."""
 from collections import namedtuple
 
-# Was gezeigt wird. Die erste Ausgabe und die innere Groesse gelten, solange der Uebersetzer nichts anderes hoert, und nur fuer sie gibt es unseren eigenen letzten Schritt.
-DISPLAYS = ((1920, 1080), (2560, 1440), (3840, 2160))
+# Was gezeigt wird, zuerst 16:9. Nur hier steht es: Der Plan nennt der Bruecke, wofuer er Schritte hat. Die erste Ausgabe und die innere Groesse gelten, solange der Uebersetzer
+# nichts anderes hoert, und nur fuer sie gibt es unseren eigenen letzten Schritt.
+DISPLAYS = ((1920, 1080), (2560, 1440), (3840, 2160), (1920, 1200), (2560, 1600), (3456, 2160), (2560, 1080), (3440, 1440), (3840, 1600))
 RENDER = (1280, 720)
 SCRATCH = 58397248
 

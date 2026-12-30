@@ -29,6 +29,7 @@
   "tools/einrichten/mips.patch": "the six lines this fork adds to one of these files, without any line of the file itself",
   "tools/starter/README.md": "how to use the starter",
   "tools/starter/profiles.json": "the profiles of the starter, our own settings",
+  "tools/starter/kern/trigger.json": "how strong the triggers of a DualSense are as they come, in percent, for the program and the starter",
   "tools/starter/kern/grundschalter.json": "switches of WinMac and their values, as in our test drives; no paths, no list of programs",
   "tools/shader-werkstatt/README.md": "what the shader workshop does and how to use it",
   "tools/shader-werkstatt/beweis/soll.json": "which differences the arithmetic tests of the workshop may show; no program is named",
@@ -87,6 +88,10 @@
    "sum": "0f452ed1a0fa ba423a65d479",
    "why": "our own kernels for the layers of the network of AMD's frame generation: matrix products, rounding and the zeros around a field; no weights and no line of AMD's programs in it"
   },
+  "tools/macos/redstone/neural_text.py": {
+   "sum": "ff00a1fc2c6b",
+   "why": "our own four kernels that carry numbers between the graphics chip's working memory and the Neural Engine's surfaces: a copy and one division; no line of AMD's programs in it"
+  },
   "tools/macos/redstone/picture.py": {
    "sum": "03d685c840d4",
    "why": "no program: the line at which it cuts the head off the text of spirv-cross"
@@ -119,6 +124,10 @@
    "sum": "5f223a79b081",
    "why": "our own programs of the check of indirect mesh draws: they count how many draws run which number of groups"
   },
+  "tools/macos/tests/group-check-chip.sh": {
+   "sum": "2da0b58866b1",
+   "why": "our own programs of the check of numbers of groups: three write such a number, and one writes down what it was told"
+  },
   "tools/macos/tests/stages.sh": {
    "sum": "677546da6e78",
    "why": "our own programs of the check of the Metal 4 fences: they fill a picture or a buffer, and two take long for its measurement"
@@ -126,6 +135,10 @@
   "tools/macos/fsr4/build.sh": {
    "sum": "819d30b82bea",
    "why": "a colour copy of the layer around the FSR 4 runtime (winmac_color), from the public WinMac v0.1.4 and later"
+  },
+  "tools/macos/tests/fg-marks.sh": {
+   "sum": "cd0a647afdc5 fd9f4c3bebc3",
+   "why": "the check of our own search for marks: it takes the steps out of fg-marks.h and runs them as C++, no program of its own but a stand-in"
   },
   "tools/macos/tests/sampler-bias.sh": {
    "sum": "611d1b15be11",
@@ -143,6 +156,18 @@
    "sum": "f41823121a3b",
    "why": "our own text for the wide last step of FSR 4 on the M5: the matrix product, which lane takes which pixel and the check of that; the rest of the step and its numbers are read on the player's Mac"
   },
+  "tools/macos/tests/mfx-direct-chip.sh": {
+   "sum": "41f27786f1cb",
+   "why": "our own two programs of the check of MetalFX inside the picture's own order: one draws a made-up picture, one writes down what came out"
+  },
+  "tools/macos/tests/mfx-drops.sh": {
+   "sum": "9f333e5d381d",
+   "why": "runs the two passes of mfx-drops.h as C++ on made-up pictures: no program of its own"
+  },
+  "tools/macos/tests/mfx-motion.sh": {
+   "sum": "0ffecb49cfd4",
+   "why": "runs the two passes of mfx-motion.h as C++ and takes the bridge's mfx_finish out of metal-bridge.sh to compare: only the names of it are here"
+  },
   "tools/macos/tests/wide-post.sh": {
    "sum": "0ae3e7401007",
    "why": "made-up lines in the place of two steps, for the check of wide.py"
@@ -156,7 +181,7 @@
    "why": "the guard of a made picture for frame generation, from the public WinMac, 667c877; the part for HDR is our own"
   },
   "tools/metal/bridge/fg-marks.h": {
-   "sum": "84950b253073",
+   "sum": "84950b253073 510ab925657d",
    "why": "our own programs for frame generation: they find small marks that stand alone among the displays of a title and draw them half way on a made picture"
   },
   "tools/metal/bridge/hdr-fg-programs.h": {
@@ -174,6 +199,14 @@
   "tools/metal/bridge/hdr.h": {
    "sum": "a2ea334721b3",
    "why": "puts the programs of the present step and of HDR output into one text; no program of its own"
+  },
+  "tools/metal/bridge/mfx-drops.h": {
+   "sum": "8027eaf31caf",
+   "why": "our own two passes for WINMAC_METALFX_DROPS: a depth picture for MetalFX in which a raindrop is as far away as what is behind it"
+  },
+  "tools/metal/bridge/mfx-motion.h": {
+   "sum": "49077a279d11 128db49c85de",
+   "why": "our own two passes for WINMAC_METALFX_MOTION_SHARP: the bridge's sharpening of MetalFX's picture, by how far each point has moved"
   },
   "tools/metal/bridge/redstone-glue.h": {
    "sum": "2b6785c55b4e",
@@ -303,6 +336,16 @@
    "why": "It names a number of the game. Setup makes title notes from it on every Mac (tools/einrichten/notizen.py)."
   },
   {
+   "path": "crates/winmac-hle/src/modules/title_controls.rs",
+   "sha256": "c4761eef5d7e050a6b0650c31e4da5c26cecab5d686032215861db3283450812",
+   "why": "It names places in the program of the game. Setup makes title notes from it on every Mac (tools/einrichten/notizen.py)."
+  },
+  {
+   "path": "apps/winmac/src/vehicle_brake.rs",
+   "sha256": "3a61aaf2e22188893f205011bfd2a023bc39fef2447b75082f44d6b01632d640",
+   "why": "It names places in the program of the game. Setup makes title notes from it on every Mac (tools/einrichten/notizen.py)."
+  },
+  {
    "path": "apps/winmac/src/run.rs",
    "sha256": "ecb2b054cdd84ac4a57aeba0420184dd69f4e09253971a7ce382c38a6177918a",
    "ours": true,
@@ -383,6 +426,12 @@
    "words": ["55936a7a7f8b9815", "84660653a6c6f924", "e51699fd8d2e5f2b", "ea85cd23dd5a408d"],
    "in": "crates/winmac-shader/same-key.txt",
    "why": "checksums of our own source, the keys of the shader cache"
+  },
+  {
+   "rule": "short-id",
+   "words": ["#12836386735d", "#24f4c75cbcb5", "#e5a245678aaa", "#581f97405f22", "#475ee124c471", "#335301d39d95", "#5ab2d8cccff6", "#d61368d47f01", "#c41c256ba780", "#aa239c5e98fb", "#3704c010c093", "#dddc5992859c", "#af37dc3cca5f", "#54ce1f1ad255", "#1f9681f9a697", "#4607346ef30d"],
+   "in": "crates/winmac-loader/tests/sixteen_nine.rs",
+   "why": "checksums of what our loader writes into the made-up title of this test, no shader's"
   },
   {
    "rule": "program-name",
@@ -475,9 +524,20 @@
    "why": "AMD's notice, which this file puts next to what it takes out of AMD's file on the player's Mac"
   },
   {
+   "rule": "short-id",
+   "words": ["#43bee8e15333"],
+   "why": "no number: the public name of who brought the idea to run AMD's two networks on the Neural Engine, in issue 73"
+  },
+  {
    "rule": "email",
    "words": ["noreply@anthropic.com"],
    "why": "nobody's address: it marks commits that were written with an assistant"
+  },
+  {
+   "rule": "email",
+   "words": ["217193249+MemeLover2007@users.noreply.github.com"],
+   "in": "commit",
+   "why": "GitHub-provided public noreply address used for contributor attribution"
   }
  ]
 }

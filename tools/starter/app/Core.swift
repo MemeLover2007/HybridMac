@@ -9,7 +9,7 @@ struct Trouble: LocalizedError {
     var errorDescription: String? { text }
 }
 
-/// One line the core prints while it works. `art` is its kind: text, step, note, running, hang, end, log, progress,
+/// One line the core prints while it works. `art` is its kind: text, step, note, running, hang, end, log, photos, progress,
 /// question, confirm, done, paused, error, and from Setup plan, you, waiting. Update checks answer with the fields from `state` on.
 struct Message: Decodable, Sendable, Identifiable {
     let id = UUID()
@@ -37,11 +37,12 @@ struct Message: Decodable, Sendable, Identifiable {
     var posten: [Download]? // what a question about downloads is about
     var protokoll: String?  // the file with the whole output of what failed
     var datei: String?      // the name of a file that is not Apple's toolkit
+    var photo: String?      // the last photo of this session from the game's photo mode
 
     struct Part: Decodable, Sendable { let id, text: String }
 
     enum CodingKeys: String, CodingKey {
-        case art, text, code, log, offer, now, fertig, gesamt, rest_s, state, subjects, newest, installed, title, yes, no, setup, must, teil, teile, posten, protokoll, datei
+        case art, text, code, log, offer, now, fertig, gesamt, rest_s, state, subjects, newest, installed, title, yes, no, setup, must, teil, teile, posten, protokoll, datei, photo
         case version = "id"
     }
 }
@@ -66,6 +67,7 @@ struct Core: Sendable {
     enum Script: String { case starter = "tools/starter/starter.py", update = "tools/update/update.py" }
     let repo: URL
     var paths: String?      // another pfade.json, only for tests
+    var screens = Screens.now, letters = Letters.now
 
     /// The place noted when this app was built. An app that was downloaded has none: it only installs, and then hands over to the one built here.
     static let noted = (Bundle.main.object(forInfoDictionaryKey: "WinMacRepo") as? String).map { URL(filePath: $0) }
@@ -95,8 +97,9 @@ struct Core: Sendable {
 
     private func process(_ script: Script, _ words: [String], _ more: [String: String] = [:]) -> Process {
         let p = Process()
-        // Where a popup can lead to that the first window did not know (kern/popups.py), and which source this window is from (kern/quelle.py)
-        let buttons = ["WINMAC_HYBRID_BUTTONS": "amd", "WINMAC_HYBRID_WINDOW": Core.source]
+        // Where a popup can lead to and what it can show that the first window did not know, and "use": Return does not press that button (kern/popups.py). Which source
+        // this window is from (kern/quelle.py), that it makes room for a newer one by itself (kern/wechsel.py), the screens of this Mac (kern/bildformat.py), and what stands on its keys (kern/tasten.py)
+        let buttons = ["WINMAC_HYBRID_BUTTONS": "amd share use aspect", "WINMAC_HYBRID_SCREENS": screens(), "WINMAC_HYBRID_LETTERS": letters(), "WINMAC_HYBRID_WINDOW": Core.source, "WINMAC_HYBRID_RENEWS": "1"]
         p.environment = ProcessInfo.processInfo.environment.merging(buttons) { $1 }.merging(more) { $1 }
         p.executableURL = URL(filePath: "/usr/bin/python3")
         p.arguments = ["-I", "-B", "-S", "-u", repo.appending(path: script.rawValue).path] + (paths.map { ["--pfade", $0] } ?? []) + words
@@ -121,7 +124,7 @@ struct Core: Sendable {
                     }
                     if let answer = try? JSONDecoder().decode(Answer.self, from: line) { return answer }
                     throw Trouble(text: line.first == UInt8(ascii: "{") || line.first == UInt8(ascii: "[") ?
-                        "This window is older than its files. Please quit HybridMac and open Start.command in \(repo.path) once." :
+                        "This window is older than its files. Quit HybridMac with ⌘Q, then open it again. If this comes back, open Start.command in \(repo.path) once." :
                         "The files in \(repo.path) do not answer. If macOS asked for access to this folder, allow it in System Settings, "
                         + "Privacy & Security, Files & Folders.\n\n\(String(decoding: line.prefix(300), as: UTF8.self))")
                 })

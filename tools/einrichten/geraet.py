@@ -29,8 +29,7 @@ TESTED = 'M5 Pro'                                                    # the only 
 ROSETTA = Path('/Library/Apple/usr/libexec/oah/libRosettaRuntime')
 TABLES = ('Metal Feature Set Tables, 23 October 2026', 'https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf')
 BRIDGE = 'tools/macos/metal-bridge.sh'
-FSR4_VOR_M5 = ('Never run on a chip before the M5. These chips compute it in another way, and that takes the graphics chip longer than on an M5. '
-               'If the game gets slower, choose Off.')
+FSR4_VOR_M5 = 'A chip before the M5 computes it in another way, and that takes the graphics chip longer. Players use it on M2 Max, M3 and M4.'
 
 
 def code(datei, stelle):
@@ -91,10 +90,12 @@ def metal():
         ctypes.CDLL('/System/Library/Frameworks/MetalFX.framework/MetalFX')
         objc.objc_getClass.restype, objc.objc_getClass.argtypes = ctypes.c_void_p, [ctypes.c_char_p]
         frames = objc.objc_getClass(b'MTLFXFrameInterpolatorDescriptor')                  # not there before macOS 26
+        frage = 'supportsExtendedSamplerLODBiasRange'                                     # not in Apple's headers, so it may be gone one day
+        bias = call(dev, 'respondsToSelector:', ctypes.c_bool, (ctypes.c_void_p, objc.sel_registerName(frage.encode()))) and call(dev, frage, ctypes.c_bool)
         return dict(gpu=text(call(dev, 'name', ctypes.c_void_p)),
                     architektur=text(call(call(dev, 'architecture', ctypes.c_void_p), 'name', ctypes.c_void_p)),
                     familie=next((f for f in range(1015, 1000, -1) if family(f)), None), metal4=family(5002),
-                    raytracing_api=bool(call(dev, 'supportsRaytracing', ctypes.c_bool)),
+                    raytracing_api=bool(call(dev, 'supportsRaytracing', ctypes.c_bool)), sampler_bias=bool(bias),
                     zwischenbilder=bool(frames and call(frames, 'supportsDevice:', ctypes.c_bool, (ctypes.c_void_p, dev))))
     except (OSError, AttributeError, ValueError):
         return {}
@@ -137,7 +138,7 @@ def lesen():
                          ram_gib=round(int(s['hw.memsize'])/2**30) if s['hw.memsize'].isdigit() else None,
                          macos=s['kern.osproductversion'], build=s['kern.osversion'], modell=modell[1] if modell else '',
                          modell_id=s['hw.model'], metal4=bool(m.get('metal4')), raytracing_api=m.get('raytracing_api'),
-                         zwischenbilder=m.get('zwischenbilder'),
+                         zwischenbilder=m.get('zwischenbilder'), sampler_bias=m.get('sampler_bias'),
                          seite_4k=seite, cross_arch=cross_arch(), rosetta=ROSETTA.exists()))
 
 
@@ -152,7 +153,7 @@ def angenommen(text):
     v = version(macos)
     return ergaenzt(dict(chip=chip, generation=generation, klasse=klasse, familie=FAMILY.get(generation, 1005+generation),
                          architektur=None, gpu_kerne=None, cpu_kerne={}, ram_gib=int(t[1]), macos=macos, build='', modell='Mac',
-                         modell_id='', metal4=v >= (26,), raytracing_api=True, zwischenbilder=None, seite_4k=v >= (26,), cross_arch=v >= (27,),
+                         modell_id='', metal4=v >= (26,), raytracing_api=True, zwischenbilder=None, sampler_bias=None, seite_4k=v >= (26,), cross_arch=v >= (27,),
                          rosetta=True))
 
 
@@ -160,7 +161,7 @@ def ergaenzt(g):
     g['modell_kurz'] = re.sub(r'\s*\(.*', '', g['modell'])
     g['familie_name'] = 'Apple%d' % (g['familie']-1000) if g['familie'] else None
     g['hw_raytracing'] = bool(g['familie'] and g['familie'] >= 1009)
-    g['neuer_als_geprueft'] = bool(g['familie'] and g['familie'] > 1010)
+    g['neuer_als_geprueft'] = bool(g['familie'] and g['familie'] > 1010 and (g['generation'], g['klasse']) != (6, 'base'))     # on the plain M6 players have measured it
     g['geprueft'] = bool(re.match(r'Apple %s\b' % TESTED, g['chip'] or ''))
     return g
 
@@ -208,7 +209,7 @@ def optionen(g):
          FSR4_VOR_M5 if fam < 1010 else '')
     dazu('metalfx', 'MetalFX upscaling', apple_silicon or ('Needs macOS 15.' if mac < (15,) else ''), 'any Apple chip',
          [table('MetalFX temporal upscaling from Apple7 (M1)'), code(BRIDGE, 'MTLFXTemporalScaler')],
-         'Works according to the source, but every run so far used FSR 4.', geprueft=False)
+         'Players use it on M1 to M4. The test drives on an %s used FSR 4, except for a few minutes.' % TESTED, geprueft=False)
     dazu('frame_generation', 'Frame generation',
          apple_silicon or ('Needs macOS 26.' if mac < (26,) else '') or
          ('MetalFX does not offer it for this graphics chip.' if g['zwischenbilder'] is False else ''),

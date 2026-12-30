@@ -53,7 +53,7 @@ extension Click {
         let working = view(all, .shaders), high = [view(ready), view(all), view(full), working].map(height)
         check("the button keeps its size \(high)", Set(high.map(\.height)).count == 1 && high.dropFirst().allSatisfy { abs($0.width - high[0].width) < 24 }
             && NSHostingController(rootView: PlayButton().environment(working)).sizeThatFits(in: CGSize(width: 60, height: 200)) == high[3])
-        check("while it works a double-click cannot stop it", button(working)?.title == "Make native" && button(working)?.isEnabled == false && PageName.allCases.map(working.topic) == [.working, .working, nil, .working, .working])
+        check("while it works a double-click cannot stop it", button(working)?.title == "Make native" && button(working)?.isEnabled == false && PageName.allCases.map(working.topic) == [.working, .working, .working, nil, .working, .working])
 
         // What it does. From here on the core says it
         let mac = URL(filePath: starter.core!.paths!).deletingLastPathComponent().deletingLastPathComponent(), stand = mac.appending(path: "werkstatt.json")

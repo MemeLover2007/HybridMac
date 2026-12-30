@@ -851,6 +851,21 @@ impl Layout {
             + u64::from(self.axes()[0][(x % bw) as usize])
     }
 
+    /// Tight `[lo, hi)` byte span of one row's elements relative to its row
+    /// base offset, for non-XOR swizzles: the non-XOR swizzle patterns place
+    /// X bits in ascending address-bit order, so column offsets increase with
+    /// X even across block boundaries — min at column 0, max at column
+    /// width-1. Constant time, no O(width) column scan.
+    fn row_column_bounds(&self, m: &Mip) -> Option<(usize, usize)> {
+        let n = self.desc.element_bytes as usize;
+        if self.desc.swizzle == Swizzle::LINEAR {
+            return Some((0, m.width as usize * n));
+        }
+        // Non-XOR swizzles only: X bits ascend with X even across blocks.
+        let last = m.width.checked_sub(1)?;
+        Some((self.column(m, 0) as usize, self.column(m, last) as usize + n))
+    }
+
     /// The byte offsets inside a block of each coordinate, per axis, of an
     /// addressable tiled layout.
     fn axes(&self) -> &'static [Box<[u32]>; 3] {
@@ -986,20 +1001,7 @@ impl Layout {
         let n = self.desc.element_bytes as usize;
         let linear = self.desc.swizzle == Swizzle::LINEAR;
         // A row's bytes lie in [row start + lo, row start + hi).
-        let (lo, hi) = if linear {
-            (0, m.width as usize * n)
-        } else {
-            let (mut lo, mut hi) = (usize::MAX, 0usize);
-            for x in 0..m.width {
-                let c = self.column(m, x) as usize;
-                lo = lo.min(c);
-                hi = hi.max(c + n);
-            }
-            if lo >= hi {
-                return None;
-            }
-            (lo, hi)
-        };
+        let (lo, hi) = self.row_column_bounds(m)?;
         let start = |z: u32, y: u32| {
             let (s, inner) = self.split(first + z);
             let base = u64::from(s) * self.slice_size + m.offset;
@@ -1056,20 +1058,7 @@ impl Layout {
         }
         let n = self.desc.element_bytes as usize;
         let linear = self.desc.swizzle == Swizzle::LINEAR;
-        let (lo, hi) = if linear {
-            (0, m.width as usize * n)
-        } else {
-            let (mut lo, mut hi) = (usize::MAX, 0usize);
-            for x in 0..m.width {
-                let c = self.column(m, x) as usize;
-                lo = lo.min(c);
-                hi = hi.max(c + n);
-            }
-            if lo >= hi {
-                return None;
-            }
-            (lo, hi)
-        };
+        let (lo, hi) = self.row_column_bounds(m)?;
         let (s, inner) = self.split(slice);
         let base = u64::from(s) * self.slice_size + m.offset;
         let row_start = |y: u32| -> usize {

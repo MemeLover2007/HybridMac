@@ -13,6 +13,7 @@ import signal
 import struct
 import subprocess as sp
 import sys
+import time
 from pathlib import Path
 
 HIER = Path(__file__).resolve().parent
@@ -48,6 +49,8 @@ for plan in "${WINMAC_FSR4_ROOT:-/nirgends}"/build/fsr412_*/bindings.json; do
 done
 k="${WINMAC_CODE_FIXES:-}"; k="${k#Z:}"; k="${k//\\//}"
 [ -z "$k" ] || { /bin/cat "$k" >/dev/null 2>&1 && echo "fixes: read" || echo "fixes: not readable"; }
+b="${WINMAC_KEY_BINDINGS:-}"; b="${b#Z:}"; b="${b//\\//}"
+[ -z "$b" ] || { /bin/cat "$b" >/dev/null 2>&1 && echo "keys: $(tr '\n' ' ' < "$b")" || echo "keys: not readable"; ( echo x >> "$b" ) 2>/dev/null && echo "ZAUN OFFEN: Schreiben"; }
 p="${WINMAC_DXIL_PACK:-}"; p="${p#Z:}"; p="${p//\\//}"
 [ -z "$p" ] || { /bin/cat "$p" >/dev/null 2>&1 && echo "packed shaders: read" || echo "packed shaders: not readable"; }
 s="$WINMAC_METAL_CACHE/shader-containers"
@@ -73,6 +76,7 @@ case "$art" in
   gut|still) exit 0 ;;
   falle) bilder 1 1500; echo "WinMac: first-chance exception 0xc000001d at title.dll+0x1000 (code 0f 0b cc)"
     echo '2026-12-24T10:00:01.000001Z  WARN winmac_loader::trap_returns: the title called a function that is nothing but a trap, as `delete` calls; the call returns 0 and the title goes on (WINMAC_TRAP_RETURNS) n=1 limit=32'; exit 0 ;;
+  voll) bilder 1 1500; echo 'winmac_metal: MTL4 command buffer 0 failed: code 1, The operation (MTL4CommandQueueErrorDomain error 1.), inner 8, out of memory'; exit 0 ;;
   benchmark|kurz) ( cd "$stand" && /usr/bin/find . -type f -exec /usr/bin/stat -f 'save: %N %z %m' {} + )
     welt 1 400 2; welt 401 3000 8
     [ "$art" = kurz ] && exit 0
@@ -257,9 +261,15 @@ def redstone_legen(zustand):
 
 def uebrig(w):
     """Programme, die nach einer Pruefung noch aus diesem Ordner laufen. Sie werden beendet. Beim echten Spiel waere jedes davon
-    schlimm: Es haette die Grafikkarte weiter in der Hand, und niemand passte mehr auf."""
-    r = sp.run(['/bin/ps', '-axo', 'pid=,command='], capture_output=True, text=True).stdout
-    da = [z.split(None, 1) for z in r.splitlines() if str(w)+'/' in z]
+    schlimm: Es haette die Grafikkarte weiter in der Hand, und niemand passte mehr auf. Nur das Loeschen eines alten Laufs, auf das
+    niemand wartet (lauf.wegwerfen), darf noch fertig werden: Auf einem vollen Mac dauert es laenger als die Pruefung."""
+    bis = time.monotonic()+20
+    while True:
+        r = sp.run(['/bin/ps', '-axo', 'pid=,command='], capture_output=True, text=True).stdout
+        da = [z.split(None, 1) for z in r.splitlines() if str(w)+'/' in z]
+        if not da or time.monotonic() > bis or any(not name.startswith('/bin/rm -rf ') for _, name in da):
+            break
+        time.sleep(.05)
     for pid, _ in da:
         try:
             os.kill(int(pid), signal.SIGKILL)
@@ -269,7 +279,7 @@ def uebrig(w):
 
 
 if __name__ == '__main__':
-    from kern import lage, lauf, nachher, nebenbei, protokoll, rohlog, wache, werkstatt
+    from kern import lage, lauf, loslassen, nachher, nebenbei, protokoll, rohlog, wache, werkstatt
     if os.environ.get('WINMAC_PRUEFUNG_KARTE'):         # wie beschaeftigt die Karte nach dem Spiel ist
         nachher.nach_haenger = functools.partial(nachher.nach_haenger, last=lambda: int(os.environ['WINMAC_PRUEFUNG_KARTE']), pause=0)
         wache.NACHSICHT = 3
@@ -281,13 +291,20 @@ if __name__ == '__main__':
         rohlog.HOECHSTENS, rohlog.KOPF, rohlog.ENDE, rohlog.TAKT = 2**22, 2**20, 2**20, .1       # vorn mehr als wache.GELADEN Bilder der Welt
     if os.environ.get('WINMAC_PRUEFUNG_M4'):
         GERAET.update(chip='Apple M4 Max', klasse='max', familie=1009)
+    if os.environ.get('WINMAC_PRUEFUNG_M2'):
+        GERAET.update(chip='Apple M2 Max', klasse='max', familie=1008)
     nebenbei.Fremdlast.pruefung_holen = lambda self: None
     hier = Path(sys.argv[sys.argv.index('--pfade')+1]).parents[1]
     werkstatt.DATEI = hier/'werkstatt.py' if (hier/'werkstatt.py').is_file() else werkstatt.DATEI
+    if not (hier/'loslassen.py').is_file():         # an den Controller dieses Macs geht die Pruefung nie: ein Punkt je Mal
+        (hier/'loslassen.py').write_text("from pathlib import Path\nPath(__file__).with_name('losgelassen').open('a').write('.')\n")
+    loslassen.__file__ = str(hier/'loslassen.py')
     zettel = hier/'nach vorn'
     nebenbei.starter_nach_vorn = lambda: zettel.open('a').write('.') and 'test'       # ein Punkt je Mal
     nebenbei.spiel_nach_vorn = lambda run, job, stand, spielmodus: None
     lauf.laeuft_schon = lambda namen: False         # ein fremdes probe.exe auf diesem Mac geht die Pruefung nichts an
+    offen = os.environ.get('WINMAC_PRUEFUNG_OFFEN')                 # und was sonst offen ist, auch nicht: Offen ist nur, was die Pruefung nennt
+    nebenbei.grosse_programme, nebenbei.speicher_knapp = lambda: [(1.5, offen)] if offen else [], lambda: bool(offen)
     lage.geraet_holen = lambda ordner=None, frisch=False: dict(geraet=GERAET, optionen={})
     sys.argv = sys.argv[1:]
     runpy.run_path(sys.argv[0], run_name='__main__')

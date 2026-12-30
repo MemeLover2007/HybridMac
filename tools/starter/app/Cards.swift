@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
-// The cards of the five pages. Which one lies where stands in Pages.swift, how they look in Look.swift. What can be chosen and why
+// The cards of the six pages. Which one lies where stands in Pages.swift, how they look in Look.swift. What can be chosen and why
 // something is not possible comes from the core.
 import SwiftUI
 
@@ -106,51 +106,63 @@ struct ProfileCard: View {
     }
 }
 
-/// A switch without a line of its own, beside a sign. The question mark next to it says what the sign stands for.
-struct SignSwitch: View {
-    let option: Status.Option
-    let symbol: String
-
-    var body: some View {
-        HStack(spacing: Look.Card.part) {
-            Image(systemName: symbol).lettering(.label).foregroundStyle(option.applies ? .text : .field).accessibilityHidden(true)
-            OptionControl(option: option).fixedSize().disabled(!option.applies)
-        }
-        .help(option.values.first { $0.id == "on" }.flatMap { $0.blocked.isEmpty ? nil : $0.blocked } ?? option.text)
-    }
-}
-
 struct PlayCard: View {
     @Environment(Starter.self) private var starter
     let options: [Status.Option]
     let fixed: String
-    let brief: Bool         // beside the original WinMac the page has one more card, and no room for the sentences about the controller and the symbols, so its lines are closer together
+    var isWide = false      // as wide as the page, with two columns
+    var isBrief = false     // for a page with less room, beside the original WinMac or below a message: the lines are closer together then, and what else there is to say stands behind the question marks
 
-    static let signs = ["input_guide": "gamecontroller", "first_person": "eye"]
-    /// The switch of the mouse. The brief card has no line left for it, so there it stands beside the controller
-    private var mouse: Status.Option? { brief ? options.first { $0.id == "mouse" && $0.applies } : nil }
-    /// Why first person or a look of the symbols is grey, once for both: mostly they lack the same
+    static let explained = ["controller", "input_guide", "button_symbols", "first_person"]
+    /// Why a look of the symbols is grey, once for all of them: they lack the same
     private var lacking: [String] {
-        options.filter { $0.applies && ["button_symbols", "first_person"].contains($0.id) }.flatMap(\.values).map(\.blocked)
-            .reduce(into: []) { if !$1.isEmpty, !$0.contains($1) { $0.append($1) } }
+        options.filter { $0.applies && $0.id == "button_symbols" }.flatMap(\.values).map(\.blocked).reduce(into: []) { if !$1.isEmpty, !$0.contains($1) { $0.append($1) } }
     }
 
     var body: some View {
-        let above = options.filter { Self.signs[$0.id] != nil }
-        Card(title: "Play with") {
-            Spacer(minLength: 0)
-            ForEach(above) { SignSwitch(option: $0, symbol: Self.signs[$0.id] ?? "") }
-            if !above.isEmpty { Explained(options: above, signs: Self.signs) }
-        } content: {
-            VStack(alignment: .leading, spacing: brief ? Look.Card.gap / 4 : Look.Card.gap) {
-                ForEach(options.filter { Self.signs[$0.id] == nil && !(brief && $0.id == "mouse") }) { option in
-                    OptionRow(option: option, note: option.id == "controller" && !brief ? option.text(of: starter.value(option)) : "",
-                              reasons: option.id != "button_symbols", explained: ["controller", "button_symbols"].contains(option.id), mouse: option.id == "controller" ? mouse : nil)
-                    if option.id == "button_symbols", !brief { ForEach(lacking, id: \.self) { Caption($0) } }
+        Card(title: "Play with") {} content: {
+            let first = isWide ? 2 : options.count
+            VStack(alignment: .leading, spacing: isBrief ? Look.Card.gap / 4 : Look.Card.gap) {
+                if !options.contains(where: { $0.id == "controller" }), starter.status?.option("controller") != nil { PlaysWith(isBrief: isBrief) }
+                HStack(alignment: .top, spacing: Look.Controls.apart) {
+                    rows(Array(options.prefix(first)))
+                    if isWide { rows(Array(options.dropFirst(first))) }
                 }
             }
             if !fixed.isEmpty { Caption(fixed) }
         }
+    }
+
+    private func rows(_ options: [Status.Option]) -> some View {
+        VStack(alignment: .leading, spacing: isBrief ? Look.Card.gap / 4 : Look.Card.gap) {
+            ForEach(options) { option in
+                OptionRow(option: option, note: option.id == "controller" && !isBrief ? option.text(of: starter.value(option)) : "", reasons: option.id != "button_symbols" && !(isBrief && option.id == "first_person"), explained: Self.explained.contains(option.id))
+                if option.id == "button_symbols" { ForEach(lacking, id: \.self) { Caption($0) } }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// What somebody plays with, on the page Game: only which it is, and the way to everything about it.
+struct PlaysWith: View {
+    @Environment(Starter.self) private var starter
+    var isBrief = false     // in one line
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Look.Card.part) {
+            Text("You play with").lettering(.label)
+            Text(name).lettering(.small).foregroundStyle(.textSoft).lineLimit(isBrief ? 1 : 2)
+            Spacer(minLength: 0)
+            Button("Change") { starter.page = .controls }.buttonStyle(.textLink).accessibilityHint("Opens the page Controls")
+        }
+        .frame(minHeight: Look.Card.row)
+    }
+
+    private var name: String {
+        guard let option = starter.status?.option("controller") else { return "" }
+        let chosen = starter.value(option).name, pad = starter.hub.newest.map(\.name)
+        return chosen == Starter.keyboard ? "Keyboard and mouse" : chosen == "xbox" ? "\(pad ?? "Controller") (backup)" : pad ?? (isBrief ? "Controller" : "Controller, none is connected")
     }
 }
 
@@ -206,19 +218,40 @@ struct SizeCard: View {
     let options: [Status.Option]
 
     var body: some View {
+        // The shape of the picture stands beside the title, like the menu of the frame generation: every size below goes with it, and a small window has no room for one more row
+        let shape = options.first { $0.id == "aspect" }
         Card(title: "Size and sharpness") {
+            if let shape {
+                Spacer(minLength: Look.Card.gap)
+                OptionControl(option: shape, saysWhy: true).disabled(!shape.applies).fixedSize().help(shape.text)
+            }
+        } content: {
             if !status.fixed.isEmpty { Caption(status.fixed) }
-            ForEach(options) { OptionRow(option: $0, note: $0.id == "inner" ? $0.isFixed ? "" : status.size : $0.text(of: starter.value($0))) }
+            if let shape, shape.applies {
+                let words = shape.isFixed ? shape.values.first { !$0.blocked.isEmpty }?.blocked ?? "" : shape.text(of: starter.value(shape))
+                if !words.isEmpty { Caption(words) }
+            }
+            VStack(alignment: .leading, spacing: Look.Card.gap) {
+                // The faster MetalFX has its line only while MetalFX draws. With FSR 4 it would be one grey line more in a small window
+                ForEach(options.filter { $0.id != "aspect" && ($0.id != "metalfx_direct" || $0.applies) }) { OptionRow(option: $0, note: $0.id == "inner" ? $0.isFixed ? "" : status.size : $0.text(of: starter.value($0)), explained: $0.id == "metalfx_direct") }
+            }
+            .padding(.top, shape == nil ? 0 : Look.Card.after)          // the menu is a little higher than the title
         }
     }
 }
 
 struct WorldCard: View {
+    @Environment(Starter.self) private var starter
     let options: [Status.Option]
+    let effects: [Status.Option]
     let fixed: String
+    /// The sentence below has one line, so what the full distance brings and costs takes its place while it is chosen
+    private var allTheWay: Bool { options.contains { $0.id == "draw_distance" && starter.value($0).number ?? 0 >= 1 } }
 
     var body: some View {
         Card(title: "World") {
+            Effects(options: effects)
+        } content: {
             Grid(alignment: .leading, horizontalSpacing: Look.Card.beside, verticalSpacing: Look.Card.gap) {
                 ForEach(options) { option in
                     GridRow {
@@ -230,9 +263,43 @@ struct WorldCard: View {
                     .help(option.text).disabled(!option.applies)
                 }
             }
-            Caption(fixed.isEmpty ? "The mark is the game's value. Crowds and cars cost CPU time." : fixed)
+            Caption(!fixed.isEmpty ? fixed : allTheWay ? "Far houses are finer at 100 %, for about 4 % graphics time." : "The mark is the game's value. Crowds and cars cost CPU time.")
                 .padding(.top, options.last?.badge.isEmpty == false ? Look.Card.part : 0)        // or "untested" would read like its first word
         }
+    }
+}
+
+/// What the game does to the finished picture: a switch each for what it draws soft, a slider for how dark it makes the corners. The page has no
+/// line left for them, so a button beside a title shows them. The question mark says what each of them is.
+struct Effects: View {
+    @Held private var showing = false
+    let options: [Status.Option]
+
+    var body: some View {
+        if !options.isEmpty {
+            Spacer(minLength: 0)
+            Explained(options: options)
+            Button("Effects") { showing = true }
+                .disabled(!options.contains(where: \.applies)).fixedSize()
+                .popover(isPresented: $showing, arrowEdge: .bottom) { EffectsPanel(options: options) }
+        }
+    }
+}
+
+struct EffectsPanel: View {
+    let options: [Status.Option]
+    /// Why a line is grey, once for all of them: mostly they lack the same
+    private var reasons: [String] {
+        options.filter(\.applies).flatMap(\.values).map(\.blocked).reduce(into: []) { if !$1.isEmpty, !$0.contains($1) { $0.append($1) } }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Look.Card.gap) {
+            ForEach(options) { OptionRow(option: $0, reasons: false).disabled($0.isFixed) }
+            ForEach(reasons, id: \.self) { Caption($0) }
+        }
+        .padding(Look.Popover.inside).frame(width: Look.Popover.width, alignment: .leading)
+        .look(on: .popover).presentationBackground(.popover)
     }
 }
 
@@ -242,6 +309,7 @@ struct SwitchCard: View {
     @Environment(Starter.self) private var starter
     let option: Status.Option
     var fixed = ""
+    var below: Status.Option?       // a switch that belongs to the chosen value: the page has no line left for it, so it is in the menu, and the question mark in the last line says what it is
     var more: Status.Option?        // belongs to it: at the end of the last line, while it does something
     var small: Status.Option?       // a switch that begins this line, whatever the option above says
 
@@ -257,11 +325,11 @@ struct SwitchCard: View {
             }
             .layoutPriority(1)
             Spacer(minLength: Look.Card.gap)
-            OptionControl(option: option, saysWhy: true).disabled(!option.applies).fixedSize()
+            OptionControl(option: option, saysWhy: true, below: below.flatMap { $0.applies ? $0 : nil }).disabled(!option.applies).fixedSize()
         } content: {
             Caption(fixed.isEmpty ? reason ?? text : fixed)
             GetButton(option: option)
-            LastLine(small: small.flatMap { $0.applies ? $0 : nil }, more: more.flatMap { $0.applies ? $0 : nil })
+            LastLine(small: small.flatMap { $0.applies ? $0 : nil }, more: more.flatMap { $0.applies ? $0 : nil }, inMenu: below.flatMap { $0.applies ? $0 : nil })
         }
         .help(option.text)
     }
@@ -269,14 +337,14 @@ struct SwitchCard: View {
 
 /// Anti-lag and the limit of the generated pictures. The page has no room for a line each, and in this card the limit needs only half of its name.
 private struct LastLine: View {
-    let small, more: Status.Option?
+    let small, more, inMenu: Status.Option?
 
     var body: some View {
         if small != nil || more != nil {
             HStack(spacing: Look.Card.gap) {
                 if let small {
                     Text(small.title).lettering(.label).foregroundStyle(.text)
-                    Explained(options: [small])
+                    Explained(options: [small] + [inMenu].compactMap(\.self))
                     OptionControl(option: small).fixedSize()
                 }
                 Spacer(minLength: Look.Card.beside)

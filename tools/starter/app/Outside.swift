@@ -12,6 +12,7 @@ struct Outside: Sendable {
     struct Answer: Sendable { let code: Int32; let text: String }
 
     var home = URL(filePath: NSHomeDirectory())
+    var applications = URL(filePath: "/Applications")
     var programs: URL?                                      // tests: a folder with stand-ins. Then nothing real is ever started
     var brew = URL(filePath: "/opt/homebrew/bin/brew")
     var rosetta = URL(filePath: "/Library/Apple/usr/libexec/oah/libRosettaRuntime")
@@ -22,6 +23,8 @@ struct Outside: Sendable {
     var pause = Duration.seconds(2)                         // between two looks
     /// From the run loop, never from inside a task: there the app would wait for `Closing`, and `Closing` for the end of that task.
     var quit: @MainActor @Sendable () -> Void = { RunLoop.main.perform { MainActor.assumeIsolated { NSApp.terminate(nil) } } }
+
+    var browse: @MainActor @Sendable (URL) -> Void = { NSWorkspace.shared.open($0) }       // a page in the browser
 
     static let packageBytes = 162_525_532                   // of Homebrew 7.0.22, only for the progress
     static let team = "927JGANW46"                          // whose signature Homebrew's package has to carry

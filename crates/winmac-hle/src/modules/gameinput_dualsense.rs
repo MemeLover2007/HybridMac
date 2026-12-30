@@ -14,6 +14,7 @@ use std::sync::OnceLock;
 
 use winmac_gpu::MetalPads;
 
+use super::padmap::{Extra, Kind, Light, Out};
 use super::{KeyState, PADS, PadState};
 
 fn enabled_from(value: Option<&str>) -> bool {
@@ -112,6 +113,40 @@ pub(super) enum Route {
 pub(super) struct Sample {
     pub(super) connected: bool,
     pub(super) pad: PadState,
+    /// What it is, and its buttons that the title's pad has no place for.
+    pub(super) extra: Extra,
+}
+
+/// What the bridge was told beside the rumble: a colour, and how hard the triggers are all the time (nothing but
+/// `WINMAC_DUALSENSE_RESIST` asks for that; what they do now and then is `super::triggers`'). `None`: nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Told {
+    light: Option<[f32; 3]>,
+    resist: Option<[f32; 2]>,
+}
+
+impl Told {
+    /// The launcher's own colour: for a light whose colour is taken back where nobody says another.
+    const USUAL: [f32; 3] = [0.0, 0.0, 0.25];
+
+    /// `out`: the player's own settings. Their light goes before `WINMAC_DUALSENSE_LIGHT` (`light`), and triggers that are
+    /// to do nothing do nothing with `WINMAC_DUALSENSE_RESIST` (`resist`) either.
+    fn wanted(out: &Out, light: Option<[f32; 3]>, resist: Option<[f32; 2]>) -> Told {
+        let light = match out.light {
+            Light::Auto => light,
+            Light::Off => Some([0.0; 3]),
+            Light::Colour(colour) => Some(colour),
+        };
+        Told { light, resist: resist.filter(|_| out.triggers) }
+    }
+
+    /// What to say to have `self` after `was`. `anew`: to a controller that has just come and has not heard anything.
+    fn news(&self, was: &Told, anew: bool) -> Told {
+        Told {
+            light: self.light.filter(|_| anew || self.light != was.light).or(was.light.filter(|_| self.light.is_none()).and(Some(Self::USUAL))),
+            resist: self.resist.filter(|_| anew || self.resist != was.resist).or(was.resist.filter(|_| self.resist.is_none()).and(Some([0.0; 2]))),
+        }
+    }
 }
 
 /// Native DualSense slot-0 router owned by `Host`.
@@ -121,7 +156,13 @@ pub(super) struct NativePad {
     pads: MetalPads,
     connected: bool,
     latest: PadState,
+    extra: Extra,
     configured: bool,
+    /// The settings and the kind of controller the bridge has heard of (`settings_edition`), and what it was told.
+    heard: (u32, Option<Kind>),
+    told: Told,
+    /// The title's rumble as it asked for it, while there is any.
+    asked: [f32; 4],
     /// The bridge's snapshot; a test's script in its place.
     #[cfg(windows)]
     pub(super) sample: fn(MetalPads) -> Option<Sample>,
@@ -130,7 +171,7 @@ pub(super) struct NativePad {
 /// The bridge's latest snapshot of the controller it reads of these; `None` without the Metal bridge.
 #[cfg(windows)]
 fn bridge_sample(pads: MetalPads) -> Option<Sample> {
-    winmac_gpu::metal_dualsense_poll(pads).map(|s| Sample {
+    winmac_gpu::metal_dualsense_poll(pads, super::padmap::in_use()[1]).map(|s| Sample {
         connected: s.connected,
         pad: PadState {
             buttons: s.buttons,
@@ -141,6 +182,8 @@ fn bridge_sample(pads: MetalPads) -> Option<Sample> {
             right_x: s.right_x,
             right_y: s.right_y,
         },
+        // A bridge from before the settings does not say what it reads.
+        extra: Extra { kind: Kind::from_number(s.kind).or((pads == MetalPads::DualSense).then_some(Kind::DualSense)), more: s.more },
     })
 }
 
@@ -157,7 +200,11 @@ impl NativePad {
             pads,
             connected: false,
             latest: PadState::default(),
+            extra: Extra::default(),
             configured: false,
+            heard: (0, None),
+            told: Told::default(),
+            asked: [0.0; 4],
             #[cfg(windows)]
             sample: bridge_sample,
         }
@@ -183,12 +230,15 @@ impl NativePad {
                         self.configured = false;
                     }
                     self.latest = s.pad;
+                    self.extra = s.extra;
                 }
                 _ => {
                     if self.connected {
                         tracing::info!("input: native controller disconnected; restoring Wine fallback");
                         self.connected = false;
                         self.latest = PadState::default();
+                        self.extra = Extra::default();
+                        self.asked = [0.0; 4];
                         self.configured = false;
                     }
                 }
@@ -204,6 +254,22 @@ impl NativePad {
         }
     }
 
+    /// What the controller in `slot` is and says beside its pad, while the native way has one.
+    pub(super) fn extra(&self, slot: usize) -> Option<Extra> {
+        (self.enabled && self.connected).then(|| if slot == 0 { self.extra } else { Extra::default() })
+    }
+
+    /// Whether the bridge is to be told something: of a controller that has just come (`Some(true)`), or because it is
+    /// another kind now or the settings are others.
+    fn to_tell(&mut self, edition: u32) -> Option<bool> {
+        let (now, anew) = ((edition, self.extra.kind), !self.configured);
+        if !self.connected || !anew && self.heard == now {
+            return None;
+        }
+        (self.configured, self.heard) = (true, now);
+        Some(anew)
+    }
+
     #[cfg(windows)]
     pub(super) fn poll_slot(&mut self, slot: usize) -> Route {
         if !self.enabled {
@@ -211,12 +277,20 @@ impl NativePad {
         }
         let sample = if slot == 0 { (self.sample)(self.pads) } else { None };
         let route = self.route_with_sample(slot, sample);
-        if slot == 0 && self.connected && !self.configured {
-            self.configured = true;
-            let light = light_from_env();
-            let resist = resist_from_env();
+        if slot == 0
+            && let Some(anew) = self.to_tell(super::padmap::settings_edition())
+        {
+            let out = super::padmap::out(self.extra.kind);
+            let wanted = Told::wanted(&out, light_from_env(), resist_from_env());
+            let Told { light, resist } = wanted.news(&self.told, anew);
+            self.told = wanted;
             if light.is_some() || resist.is_some() {
                 let _ = winmac_gpu::metal_dualsense_config(light, resist);
+            }
+            // What rumbles now does so as strongly as it is wanted from now on.
+            if !anew && self.asked != [0.0; 4] {
+                let [low, high, left_trigger, right_trigger] = out.rumble(self.asked);
+                let _ = winmac_gpu::metal_dualsense_rumble(low, high, left_trigger, right_trigger);
             }
         }
         route
@@ -235,6 +309,8 @@ impl NativePad {
             return false;
         }
         if slot == 0 {
+            self.asked = [low, high, left_trigger, right_trigger];
+            let [low, high, left_trigger, right_trigger] = super::padmap::out(self.extra.kind).rumble(self.asked);
             let _ = winmac_gpu::metal_dualsense_rumble(low, high, left_trigger, right_trigger);
         }
         true
@@ -254,6 +330,7 @@ impl Drop for NativePad {
 /// device still held (e.g. R2 trigger or Confirm button) is masked back to rest
 /// until that specific device is released, without blocking other devices; of
 /// the keyboard each key for itself, so that one that hangs blocks no other.
+/// A mouse is held by its buttons: one that only moves turns the camera at once.
 #[derive(Default)]
 pub(super) struct MenuRelease {
     was_taken: bool,
@@ -277,13 +354,15 @@ impl MenuRelease {
             self.hold_mouse = false;
             return;
         }
+        let moves = PadState { right_x: mouse.right_x, right_y: mouse.right_y, ..PadState::default() };
+        let clicks = PadState { right_x: 0.0, right_y: 0.0, ..*mouse }.pressed();
         if self.was_taken {
             self.was_taken = false;
             for (slot, pad) in pads.iter().enumerate() {
                 self.hold_pad[slot] = pad.is_some_and(|p| p.pressed());
             }
             self.hold_keys = keys.iter().map(|k| k.virtual_key).collect();
-            self.hold_mouse = mouse.pressed();
+            self.hold_mouse = clicks;
         }
         for (slot, pad) in pads.iter_mut().enumerate() {
             if self.hold_pad[slot] {
@@ -297,8 +376,8 @@ impl MenuRelease {
         self.hold_keys.retain(|&vk| keys.iter().any(|k| k.virtual_key == vk));
         keys.retain(|k| !self.hold_keys.contains(&k.virtual_key));
         if self.hold_mouse {
-            if mouse.pressed() {
-                *mouse = PadState::default();
+            if clicks {
+                *mouse = moves;
             } else {
                 self.hold_mouse = false;
             }
@@ -338,7 +417,7 @@ mod tests {
         let mut disabled = NativePad::new(false, MetalPads::Any);
         let pressed = PadState { buttons: A, right_trigger: 0.75, ..Default::default() };
         assert_eq!(
-            disabled.route_with_sample(0, Some(Sample { connected: true, pad: pressed })),
+            disabled.route_with_sample(0, Some(Sample { connected: true, pad: pressed, ..Default::default() })),
             Route::Wine
         );
 
@@ -349,7 +428,7 @@ mod tests {
         }
         // Connected -> Native on slot 0, Empty on slots 1..PADS (no XInput double-input).
         assert_eq!(
-            pad.route_with_sample(0, Some(Sample { connected: true, pad: pressed })),
+            pad.route_with_sample(0, Some(Sample { connected: true, pad: pressed, ..Default::default() })),
             Route::Native(pressed)
         );
         for s in 1..PADS {
@@ -360,6 +439,67 @@ mod tests {
         for s in 1..PADS {
             assert_eq!(pad.route_with_sample(s, None), Route::Wine);
         }
+    }
+
+    #[test]
+    fn light_and_triggers_as_the_player_wants_them() {
+        let (blue, red) = (Some([0.0, 0.0, 0.25]), [1.0, 0.0, 0.0]);
+        let out = |light, resist| Out { light, resist, ..Out::default() };
+        // As it comes: what the launcher says, and what nobody says is not said.
+        assert_eq!(Told::wanted(&Out::default(), blue, None), Told { light: blue, resist: None });
+        assert_eq!(Told::wanted(&Out::default(), None, Some([0.2, 0.3])), Told { light: None, resist: Some([0.2, 0.3]) });
+        assert_eq!(Told::wanted(&out(Light::Off, [0.0; 2]), blue, None).light, Some([0.0; 3]));
+        assert_eq!(Told::wanted(&out(Light::Colour(red), [0.0; 2]), blue, None).light, Some(red));
+        // How strong the triggers' effects are is not how hard the triggers are all the time.
+        assert_eq!(Told::wanted(&out(Light::Auto, [0.5, 1.0]), blue, None).resist, None);
+        assert_eq!(Told::wanted(&out(Light::Auto, [0.5, 1.0]), blue, Some([0.1, 0.2])).resist, Some([0.1, 0.2]));
+        // Switched off is off, whoever asks for it.
+        assert_eq!(Told::wanted(&Out { triggers: false, ..Out::default() }, blue, Some([0.1, 0.2])).resist, None);
+
+        let none = Told::default();
+        let as_it_comes = Told { light: blue, resist: None };
+        let own = Told { light: Some(red), resist: Some([0.5, 0.0]) };
+        // To each controller that comes the same as before there were settings; after that only what is new.
+        for anew in [false, true] {
+            assert_eq!(none.news(&none, anew), none);
+        }
+        assert_eq!(as_it_comes.news(&none, true), as_it_comes);
+        assert_eq!(as_it_comes.news(&as_it_comes, true), as_it_comes);
+        assert_eq!(as_it_comes.news(&as_it_comes, false), none);
+        assert_eq!(own.news(&as_it_comes, false), own);
+        assert_eq!(own.news(&own, false), none);
+        assert_eq!(own.news(&own, true), own);
+        // Taken back: the triggers let go, and the light is the launcher's.
+        for anew in [false, true] {
+            assert_eq!(as_it_comes.news(&own, anew), Told { light: blue, resist: Some([0.0; 2]) });
+            assert_eq!(none.news(&own, anew), Told { light: Some(Told::USUAL), resist: Some([0.0; 2]) });
+        }
+    }
+
+    #[test]
+    fn the_bridge_is_told_once_and_again_when_something_is_new() {
+        let mut pad = NativePad::new(true, MetalPads::Any);
+        let say = |pad: &mut NativePad, connected, kind| {
+            let extra = Extra { kind, more: 4 };
+            pad.route_with_sample(0, Some(Sample { connected, extra, ..Default::default() }));
+        };
+        assert_eq!(pad.extra(0), None);
+        assert_eq!(pad.to_tell(1), None);
+        say(&mut pad, true, Some(Kind::DualSense));
+        assert_eq!(pad.extra(0), Some(Extra { kind: Some(Kind::DualSense), more: 4 }));
+        assert_eq!(pad.extra(1), Some(Extra::default()));
+        assert_eq!(pad.to_tell(1), Some(true));
+        assert_eq!(pad.to_tell(1), None);
+        // The settings are others, and then another controller is read without the first one having gone.
+        assert_eq!(pad.to_tell(2), Some(false));
+        say(&mut pad, true, Some(Kind::Xbox));
+        assert_eq!(pad.to_tell(2), Some(false));
+        assert_eq!(pad.to_tell(2), None);
+        pad.asked = [1.0; 4];
+        say(&mut pad, false, Some(Kind::Xbox));
+        assert_eq!((pad.to_tell(3), pad.extra(0), pad.asked), (None, None, [0.0; 4]));
+        say(&mut pad, true, Some(Kind::Xbox));
+        assert_eq!(pad.to_tell(3), Some(true));
     }
 
     #[test]
@@ -390,6 +530,22 @@ mod tests {
         pads[0] = Some(PadState { buttons: A, ..Default::default() });
         gate.filter(false, &mut pads, &mut keys, &mut mouse);
         assert_eq!(pads[0], Some(PadState { buttons: A, ..Default::default() }));
+    }
+
+    #[test]
+    fn a_mouse_that_moves_when_the_menu_closes_turns_the_camera_at_once() {
+        let mut gate = MenuRelease::default();
+        let mut seen = |taken, mut mouse: PadState| {
+            gate.filter(taken, &mut [None; PADS], &mut Vec::new(), &mut mouse);
+            mouse
+        };
+        let moves = PadState { right_x: 0.6, right_y: -0.4, ..Default::default() };
+        let both = PadState { left_trigger: 1.0, ..moves };
+        seen(true, PadState::default());
+        assert_eq!(seen(false, moves), moves);
+        // A button that is still down from before waits until it is let go, and the camera does not.
+        seen(true, PadState::default());
+        assert_eq!([both, both, moves, both].map(|mouse| seen(false, mouse)), [moves, moves, moves, both]);
     }
 
     #[test]

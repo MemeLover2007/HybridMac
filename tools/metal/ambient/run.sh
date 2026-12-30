@@ -12,11 +12,10 @@ mkdir -p target/metal
     echo '#import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include <math.h>'
-    sed -n '/^static const char \*AMBIENT_SOURCE =/,/^static id<MTLComputePipelineState> ambient_pipeline/{
-        /^static id<MTLComputePipelineState>/!p
-    }' tools/macos/metal-bridge.sh
+    sed -n '/^static const char \*AMBIENT_SOURCE =/,/^    "}\\n";$/p' tools/macos/metal-bridge.sh
     cat <<'OBJC'
-enum { W = 1280, H = 720, POINT_FLOATS = 160*90*12, CELLS = 64*36, SAMPLES = 21, COPIES = 4 };
+// Twelve numbers a point, and two behind them all: the sky shut off there (none here) and how far away it is.
+enum { W = 1280, H = 720, POINT_FLOATS = 160*90*14, CELLS = 64*36, SAMPLES = 21, COPIES = 4 };
 
 static int compare(const void *a, const void *b) {
     double x = *(const double *)a, y = *(const double *)b;
@@ -71,13 +70,13 @@ int main(void) {
             fprintf(stderr, "32x32 exceeds the shading pipeline limit on this device\n");
             return 4;
         }
-        id<MTLBuffer> cells = [dev newBufferWithLength:(2*CELLS+2)*16 options:MTLResourceStorageModeShared];
+        id<MTLBuffer> cells = [dev newBufferWithLength:(3*CELLS+2+3+3*32)*16 options:MTLResourceStorageModeShared];
         id<MTLBuffer> points = [dev newBufferWithLength:POINT_FLOATS*4 options:MTLResourceStorageModeShared];
         id<MTLTexture> depth = texture(dev, MTLPixelFormatR32Float);
         id<MTLTexture> light = texture(dev, MTLPixelFormatR32Uint);
         if (!cells || !points || !depth || !light || !queue) return 1;
         // AmbientSet, with integer image dimensions in words 7 and 8.
-        float s[29] = {1, 1, 0.6f, 0.1f, 0.58f, [16]=0.2f, 1.2f, 0.2f, 2.5f};
+        float s[33] = {1, 1, 0.6f, 0.1f, 0.58f, [16]=0.2f, 1.2f, 0.2f, 2.5f};
         memcpy(s+7, (uint32_t[]){W, H}, 8);
         static float z[W*H], reference[POINT_FLOATS];
         static uint32_t image[2][W*H];

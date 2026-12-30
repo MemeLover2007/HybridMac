@@ -7,7 +7,7 @@
 //
 // So every order keeps a list of the places. After an error, and when the GPU has been at one order for seconds, the numbers that stand there now are read and said, in lines with [winmac-hang].
 // They may be newer than what the program took, if another order has written there since, or older, if the GPU still has the new one in a cache of its own. Garbage that is found is a proof, and
-// none found is not the opposite.
+// none found is not the opposite. A program that the processor has given the number itself (group-check.h, behind a wait) is in the list with that one.
 // Always on: a dispatch costs four stores, an order one copy of its list, and nothing that the GPU does is changed.
 enum { GC_MOST = 1024, GC_ORDERS = 64, GC_LINES = 8, GC_SAID = 24 };
 struct gc_place { const uint8_t *here; u64 there, program; uint32_t widest; };      // the number for the processor (NULL: it cannot see it) and for the GPU; the pipeline; how wide it may be told to run

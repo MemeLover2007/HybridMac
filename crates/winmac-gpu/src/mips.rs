@@ -1699,7 +1699,8 @@ impl Store {
                 let target = crate::metal::governor::figures().map_or(0, |f| f.target());
                 let reclaim = crate::metal::governor::tex_heaps_reclaim_on();
                 let residency_b = crate::metal::governor::residency_bytes();
-                let gov_over = crate::metal::governor::over();
+                // Its own excess, not that of `crate::metal::tight`, which has its share taken below.
+                let gov_over = if target == 0 { 0 } else { crate::metal::governor::over() };
                 let fp_brake = crate::metal::governor::footprint_brake_on();
                 let fp_raw = crate::metal::governor::footprint_pressure_level();
                 let fp_bytes = crate::metal::governor::footprint_bytes();
@@ -1714,6 +1715,11 @@ impl Store {
             let cap = kept_cap();
             let base = kept_reclaim_limit(target, cap, reclaim, residency_b, gov_over);
             self.limit = if cap.is_some() { base } else { kept_footprint_limit(base, fp_brake, fp_eff) };
+            // Also of a limit named at launch, which stands on every Mac with less than 20 GB: that is where it gets tight.
+            #[cfg(windows)]
+            {
+                self.limit = crate::tight::kept(self.limit, crate::metal::tight::level());
+            }
             // Always emit 5-s Store::kept telemetry (hits/reloads) independent of WINMAC_FOOTPRINT_BRAKE
             // so WINMAC_KEPT_MIPS_AUTO_MB=512 reload cost is visible on every drive.
             let now = std::time::Instant::now();

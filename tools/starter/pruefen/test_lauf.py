@@ -1370,6 +1370,9 @@ class Benchmark(Basis):
             soll = benchmark.wunsch(art, o.STANDARD)
             anders = {x.id for x in o.OPTIONEN for w in werte(x) if benchmark.wunsch(art, dict(o.STANDARD, **{x.id: w})) != soll}
             self.assertEqual(anders, set(benchmark.EIGEN)-{'version'})      # das Original kann ihn nicht fahren, da nimmt er den Hybrid
+            arm64ec = benchmark.wunsch(art, dict(o.STANDARD, engine='arm64ec'))
+            self.assertEqual(arm64ec['engine'], 'arm64ec')
+            self.assertIn('Engine ARM64EC (Experimental)', benchmark.anders(art, arm64ec))
         self.assertEqual({n: soll[n] for n in ('first_person', 'input_guide', 'frame_rate_shown')}, dict(first_person='off', input_guide='off', frame_rate_shown='max'))
 
     def test_was_ein_mac_nicht_kann(self):

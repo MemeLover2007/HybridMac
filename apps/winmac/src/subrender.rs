@@ -1023,7 +1023,7 @@ mod tests {
         for i in [8, 0, 8, 0] {
             assert_eq!(lookup(entry(i), 7, 1), expected(i, 7, 1));
         }
-        assert_eq!(callbacks() - before_collision, 3);
+        assert_eq!(callbacks() - before_collision, 4);
 
         let barrier = std::sync::Barrier::new(8);
         let workers = |collide: bool| std::thread::scope(|scope| {
@@ -1040,7 +1040,7 @@ mod tests {
             }
         });
         for i in 0..8 {
-            // A repeated collision admits the entry if it replaced a warm bucket.
+            // Restore the warm buckets after the collision sequence.
             for _ in 0..2 {
                 assert_eq!(lookup(entry(i), 6, 0), expected(i, 6, 0));
             }

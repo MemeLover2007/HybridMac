@@ -6,9 +6,6 @@
 .p2align 7
 winmac_track_cache_buckets:
     .zero 64 * 128
-.p2align 7
-winmac_track_admission_lanes:
-    .zero 64 * 128
 .text
 
 .globl winmac_track_cell
@@ -35,7 +32,7 @@ winmac_track_cell:
     test rax, rax
     jz .Ltrack_fill
     cmp [rax + 48], rdx
-    jne .Ltrack_admit
+    jne .Ltrack_fill
     mov rdx, [rsp + 40]
     sub rdx, 5
     jb .Ltrack_invalid                  # Rust owns overflow handling in checked builds
@@ -53,38 +50,6 @@ winmac_track_cell:
     popfq
     ret
 
-.Ltrack_admit:
-    # On occupied misses, only re-admit a thread's previous collision key.
-    # NT_TIB.Self identifies the writer; no title or replay TLS is used.
-    # An admission-lane hash conflict skips publication without spinning.
-    push r8
-    push r9
-    mov r8, gs:[0x30]
-    mov r9, r8
-    shr r9, 12
-    and r9d, 63
-    shl r9d, 7
-    lea rax, [rip + winmac_track_admission_lanes]
-    add r9, rax
-    mov rax, [r9]
-    cmp rax, r8
-    je .Ltrack_admit_owned
-    test rax, rax
-    jne .Ltrack_admit_skip
-    lock cmpxchg [r9], r8
-    jne .Ltrack_admit_skip
-    jmp .Ltrack_admit_first
-.Ltrack_admit_owned:
-    cmp [r9 + 8], rdx
-    je .Ltrack_admit_done
-.Ltrack_admit_first:
-    mov [r9 + 8], rdx                   # one writer, no RMW on an ordinary miss
-.Ltrack_admit_skip:
-    xor ecx, ecx
-.Ltrack_admit_done:
-    pop r9
-    pop r8
-    jmp .Ltrack_fill
 .Ltrack_invalid:
     xor ecx, ecx
 .Ltrack_fill:
